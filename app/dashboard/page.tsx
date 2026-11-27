@@ -168,18 +168,18 @@ export default function DashboardPage() {
     const sampleTextValues = [
       "Roberto",
       "Reyes",
-      "Dela Cruz",
+      "Perez",
       "Civil Engineer",
       "0917 234 5678",
       "123 Mabini St., Brgy. San Isidro, Makati City",
       "Maria",
       "Bautista",
-      "Santos",
+      "Lopez",
       "Public School Teacher",
       "0918 345 6789",
       "123 Mabini St., Brgy. San Isidro, Makati City",
       "2",
-      "Maria S. Dela Cruz",
+      "Maria L. Perez",
       "Mother",
       "0918 555 0192",
       "123 Mabini St., Brgy. San Isidro, Makati City",
@@ -206,11 +206,11 @@ export default function DashboardPage() {
       }
     });
     setUploadedFiles({
-      form138: "Form138_DelaCruz_Juan.pdf",
-      form137: "Form137_SF10_DelaCruz.pdf",
-      psa: "PSA_BirthCert_DelaCruz.pdf",
+      form138: "Form138_Perez_JohnDavid.pdf",
+      form137: "Form137_SF10_Perez.pdf",
+      psa: "PSA_BirthCert_Perez.pdf",
       goodMoral: "GoodMoral_ManilaSci.pdf",
-      idPhoto: "2x2_ID_DelaCruz.jpg",
+      idPhoto: "2x2_ID_Perez.jpg",
       shsDiploma: "SHS_Certification_2027.pdf",
     });
     setCredentialsSaved(false);

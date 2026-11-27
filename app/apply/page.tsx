@@ -98,9 +98,9 @@ export default function ApplyPage() {
         | null;
       if (el) el.value = value;
     };
-    setVal("lastName", "Dela Cruz");
-    setVal("firstName", "Juan");
-    setVal("middleName", "Santos");
+    setVal("lastName", "Perez");
+    setVal("firstName", "John David");
+    setVal("middleName", "L.");
     setVal("email", "applicant@jdjs.edu");
     setVal("mobile", "0917 123 4567");
     setVal("dob", "2008-05-14");
