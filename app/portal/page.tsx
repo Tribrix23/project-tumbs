@@ -125,7 +125,7 @@ export default function PortalPage() {
 
   const handleLogout = () => {
     sessionStorage.removeItem("jdjs_applicant");
-    router.push("/login");
+    router.push("/");
   };
 
   const handleFileChange = (key: string, fileName: string) => {

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { HARDCODED_APPLICANTS, type HardcodedUser } from "@/lib/db";
 
@@ -49,10 +48,50 @@ const EXAM_TIME_SLOTS = [
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+const REQUIRED_DOCUMENTS = [
+  {
+    key: "form138",
+    title: "Form 138 (SHS Report Card)",
+    description: "Certified copy of Grade 11 & Grade 12 Senior High School grades.",
+  },
+  {
+    key: "form137",
+    title: "Form 137 / SF10 (Permanent Record)",
+    description: "Official Senior High School Learner's Permanent Academic Record.",
+  },
+  {
+    key: "psa",
+    title: "PSA Birth Certificate",
+    description: "Clear scanned copy of Philippine Statistics Authority Birth Certificate.",
+  },
+  {
+    key: "goodMoral",
+    title: "Certificate of Good Moral Character",
+    description: "Issued by your Senior High School Principal or Guidance Office.",
+  },
+  {
+    key: "idPhoto",
+    title: "2x2 ID Picture (White Background)",
+    description: "Recent formal studio photo in PNG or JPG format.",
+  },
+  {
+    key: "shsDiploma",
+    title: "SHS Diploma / Certificate of Graduation",
+    description: "Or Certificate of Candidacy for Graduation if currently Grade 12.",
+  },
+];
+
 export default function DashboardPage() {
   const router = useRouter();
+  const credentialsFormRef = useRef<HTMLFormElement>(null);
+
   const [user, setUser] = useState<HardcodedUser>(HARDCODED_APPLICANTS[0]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeTab, setActiveTab] = useState<
+    "overview" | "calendar" | "credentials"
+  >("overview");
+
+  // Calendar state
   const [monthIdx, setMonthIdx] = useState(0);
   const [selectedDay, setSelectedDay] = useState<number>(17);
   const [selectedTime, setSelectedTime] = useState<string>(EXAM_TIME_SLOTS[0]);
@@ -61,7 +100,13 @@ export default function DashboardPage() {
     time: string;
   } | null>(null);
   const [showDatePanel, setShowDatePanel] = useState(true);
-  const [activeTab, setActiveTab] = useState<"overview" | "calendar">("overview");
+
+  // Credentials tab state
+  const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>({});
+  const [credentialsSaved, setCredentialsSaved] = useState(false);
+
+  // Logout confirmation modal state
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
     const rawUser = sessionStorage.getItem("jdjs_applicant");
@@ -78,6 +123,19 @@ export default function DashboardPage() {
         setConfirmedSchedule(
           JSON.parse(rawExam) as { dateLabel: string; time: string }
         );
+      } catch {
+        // ignore
+      }
+    }
+    const rawSub = sessionStorage.getItem("jdjs_submission");
+    if (rawSub) {
+      try {
+        const parsed = JSON.parse(rawSub) as {
+          uploadedFiles?: Record<string, string>;
+        };
+        if (parsed.uploadedFiles) {
+          setUploadedFiles(parsed.uploadedFiles);
+        }
       } catch {
         // ignore
       }
@@ -99,9 +157,76 @@ export default function DashboardPage() {
     sessionStorage.setItem("jdjs_exam_schedule", JSON.stringify(schedule));
   };
 
-  const handleLogout = () => {
+  const confirmLogout = () => {
     sessionStorage.removeItem("jdjs_applicant");
-    router.push("/login");
+    router.push("/");
+  };
+
+  const fillTestCredentials = () => {
+    const form = credentialsFormRef.current;
+    if (!form) return;
+    const sampleTextValues = [
+      "Roberto",
+      "Reyes",
+      "Dela Cruz",
+      "Civil Engineer",
+      "0917 234 5678",
+      "123 Mabini St., Brgy. San Isidro, Makati City",
+      "Maria",
+      "Bautista",
+      "Santos",
+      "Public School Teacher",
+      "0918 345 6789",
+      "123 Mabini St., Brgy. San Isidro, Makati City",
+      "2",
+      "Maria S. Dela Cruz",
+      "Mother",
+      "0918 555 0192",
+      "123 Mabini St., Brgy. San Isidro, Makati City",
+      "Manila Science High School",
+      "Taft Ave., Ermita, Manila",
+      "136542180094",
+      "94.25",
+      "2027",
+      "With High Honors",
+    ];
+    const inputs = form.querySelectorAll<HTMLInputElement>(
+      'input[type="text"], input[type="tel"], input[type="number"]'
+    );
+    inputs.forEach((input, idx) => {
+      if (sampleTextValues[idx] !== undefined) {
+        input.value = sampleTextValues[idx];
+      }
+    });
+    const selectDefaults = ["1st", "50k-100k", "science", "STEM"];
+    const selects = form.querySelectorAll<HTMLSelectElement>("select");
+    selects.forEach((select, idx) => {
+      if (selectDefaults[idx]) {
+        select.value = selectDefaults[idx];
+      }
+    });
+    setUploadedFiles({
+      form138: "Form138_DelaCruz_Juan.pdf",
+      form137: "Form137_SF10_DelaCruz.pdf",
+      psa: "PSA_BirthCert_DelaCruz.pdf",
+      goodMoral: "GoodMoral_ManilaSci.pdf",
+      idPhoto: "2x2_ID_DelaCruz.jpg",
+      shsDiploma: "SHS_Certification_2027.pdf",
+    });
+    setCredentialsSaved(false);
+  };
+
+  const handleSaveCredentials = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    sessionStorage.setItem(
+      "jdjs_submission",
+      JSON.stringify({
+        submittedAt: new Date().toISOString(),
+        documentsCount: Object.keys(uploadedFiles).length,
+        uploadedFiles,
+      })
+    );
+    setCredentialsSaved(true);
   };
 
   const leadingBlanks = Array.from({ length: currentMonth.startDayOfWeek });
@@ -110,9 +235,223 @@ export default function DashboardPage() {
     (_, i) => i + 1
   );
 
+  const renderCalendarSection = () => (
+    <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
+        <div>
+          <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+            Entrance Examination Scheduler
+          </p>
+          <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+            Select Your Exam Date
+          </h2>
+          <p className="mt-1 text-xs text-[#132337]/65">
+            Highlighted dates are official JDJS University examination dates.
+            Pick a date &amp; time, then click <strong>Set Date</strong>.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowDatePanel((prev) => !prev)}
+            className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+          >
+            {showDatePanel ? "Hide Date Details" : "Show the Date"}
+          </button>
+          <button
+            type="button"
+            onClick={handleSetDate}
+            className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            Set Date
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-7 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="font-serif text-xl font-semibold text-[#132337]">
+              {currentMonth.label}
+            </h3>
+            <div className="flex items-center gap-1.5">
+              {EXAM_MONTHS.map((m, idx) => (
+                <button
+                  key={m.label}
+                  type="button"
+                  onClick={() => handleMonthChange(idx)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    monthIdx === idx
+                      ? "bg-[#132337] text-white"
+                      : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
+                  }`}
+                >
+                  {m.label.split(" ")[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase tracking-wider text-[#132337]/55 mb-2">
+            {WEEKDAYS.map((day) => (
+              <div key={day} className="py-1.5">
+                {day}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5">
+            {leadingBlanks.map((_, i) => (
+              <div key={`blank-${i}`} className="h-11 rounded-lg" />
+            ))}
+            {monthDays.map((day) => {
+              const isAvailable = currentMonth.availableDays.includes(day);
+              const isSelected = selectedDay === day && isAvailable;
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  disabled={!isAvailable}
+                  onClick={() => setSelectedDay(day)}
+                  className={`h-11 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
+                    isSelected
+                      ? "bg-[#132337] text-white ring-2 ring-[#d4a037] shadow-sm cursor-pointer"
+                      : isAvailable
+                      ? "bg-[#d4a037]/20 text-[#132337] border border-[#d4a037] hover:bg-[#d4a037] hover:text-[#0c1826] cursor-pointer"
+                      : "bg-white text-[#132337]/35 border border-transparent cursor-not-allowed"
+                  }`}
+                >
+                  <span>{day}</span>
+                  {isAvailable && (
+                    <span
+                      className={`h-1 w-1 rounded-full mt-0.5 ${
+                        isSelected ? "bg-[#d4a037]" : "bg-[#132337]"
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-[#132337]/10 flex flex-wrap items-center gap-4 text-[11px] text-[#132337]/70">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded bg-[#d4a037]/30 border border-[#d4a037]" />
+              Available Exam Date
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded bg-[#132337] ring-1 ring-[#d4a037]" />
+              Selected Date
+            </span>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[#132337] mb-2">
+              Choose Exam Time Slot
+            </label>
+            <div className="space-y-2">
+              {EXAM_TIME_SLOTS.map((slot) => (
+                <label
+                  key={slot}
+                  className={`flex items-center gap-3 rounded-lg border p-3 text-xs font-medium cursor-pointer transition-colors ${
+                    selectedTime === slot
+                      ? "border-[#132337] bg-[#132337]/5 text-[#132337]"
+                      : "border-[#132337]/15 bg-white text-[#132337]/75"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="examTime"
+                    checked={selectedTime === slot}
+                    onChange={() => setSelectedTime(slot)}
+                  />
+                  <span>{slot}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {showDatePanel && (
+            <div className="rounded-xl bg-[#132337] text-white p-5 space-y-2.5 border-l-4 border-[#d4a037]">
+              <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-semibold">
+                {confirmedSchedule
+                  ? "Confirmed Exam Schedule"
+                  : "Selected Exam Preview"}
+              </p>
+              <p className="font-serif text-lg font-semibold">
+                {confirmedSchedule
+                  ? confirmedSchedule.dateLabel
+                  : `Saturday, ${currentMonth.label.split(" ")[0]} ${selectedDay}, ${currentMonth.year}`}
+              </p>
+              <p className="text-xs text-white/85">
+                Time:{" "}
+                <span className="font-semibold">
+                  {confirmedSchedule ? confirmedSchedule.time : selectedTime}
+                </span>
+              </p>
+              <p className="text-xs text-white/75">
+                Venue: JDJS University Main Campus – Testing Hall A
+              </p>
+
+              <div className="pt-2.5 border-t border-white/15">
+                <p className="text-[11px] text-white/65 mb-1.5">
+                  Available Dates in {currentMonth.label}:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {currentMonth.availableDays.map((d) => (
+                    <span
+                      key={d}
+                      className="rounded bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#d4a037]"
+                    >
+                      {currentMonth.label.split(" ")[0]} {d}, {currentMonth.year}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
-      {/* Collapsible Fixed-Height Sidebar (Open by default) */}
+      {/* Confirm Logout Modal */}
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15">
+            <h2 className="font-serif text-xl font-semibold text-[#132337]">
+              Confirm Logout
+            </h2>
+            <p className="mt-2 text-xs sm:text-sm text-[#132337]/75 leading-relaxed">
+              Are you sure you want to log out of your JDJS University applicant
+              session?
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogout}
+                className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Confirm Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Fixed-Height Sidebar */}
       <aside
         className={`bg-[#132337] text-white flex flex-col justify-between lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto transition-all duration-300 ease-in-out shrink-0 ${
           sidebarOpen
@@ -141,7 +480,6 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Student Name Card in Sidebar */}
           <div className="p-6 border-b border-white/10 bg-[#0c1826]/60">
             <p className="text-[10px] uppercase tracking-[0.18em] text-white/50">
               Applicant
@@ -152,7 +490,6 @@ export default function DashboardPage() {
             <p className="mt-1 text-xs text-[#d4a037]">{user.program}</p>
           </div>
 
-          {/* Sidebar Nav */}
           <nav className="p-4 space-y-1.5 text-sm">
             <button
               type="button"
@@ -181,24 +518,22 @@ export default function DashboardPage() {
             </button>
             <button
               type="button"
-              onClick={() => router.push("/portal")}
-              className="w-full text-left rounded-lg px-4 py-2.5 text-white/80 hover:bg-white/10 transition-colors cursor-pointer"
+              onClick={() => setActiveTab("credentials")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "credentials"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
             >
               Edit Credentials &amp; Docs
             </button>
-            <Link
-              href="/"
-              className="block rounded-lg px-4 py-2.5 text-white/80 hover:bg-white/10 transition-colors"
-            >
-              University Home
-            </Link>
           </nav>
         </div>
 
         <div className="p-4 border-t border-white/10 w-full lg:w-72">
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => setShowLogoutConfirm(true)}
             className="w-full rounded-lg border border-white/20 py-2 text-xs font-semibold text-white hover:bg-white hover:text-[#132337] transition-colors cursor-pointer"
           >
             Log Out
@@ -206,9 +541,9 @@ export default function DashboardPage() {
         </div>
       </aside>
 
-      {/* Main Student Content */}
+      {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Header: Sidebar Toggle on Left + Welcome [Name] & Initial Circle on Right */}
+        {/* Top Header */}
         <header className="sticky top-0 z-30 bg-white border-b border-[#132337]/10 px-6 sm:px-8 h-16 flex items-center justify-between">
           <button
             type="button"
@@ -244,326 +579,470 @@ export default function DashboardPage() {
           </div>
         </header>
 
-        {/* Centered Workspace Grid */}
+        {/* Tab-Specific Content */}
         <main className="flex-1 p-6 sm:p-8 max-w-7xl mx-auto w-full space-y-6">
-          {/* Email Notification Banner */}
-          <div className="rounded-2xl bg-[#132337] text-white p-5 sm:p-6 shadow-md border-l-4 border-[#d4a037] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                Submission Complete
-              </p>
-              <h1 className="mt-1 font-serif text-xl sm:text-2xl font-semibold">
-                Thank you, {user.firstName}! Your application is under review.
-              </h1>
-              <p className="mt-1 text-xs sm:text-sm text-white/80">
-                When your submission is verified by the Office of Admissions, you
-                will be notified via email at{" "}
-                <span className="font-semibold text-white underline">
-                  {user.email}
-                </span>
-                .
-              </p>
-            </div>
-            <span className="shrink-0 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-4 py-1.5 text-xs font-semibold">
-              Credentials Submitted
-            </span>
-          </div>
-
-          {/* 2-Column Balanced Layout: Left (Exam Calendar Moved Up) + Right (Applicant Info, Tool Guide & College Ads) */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* Left Main Column: Custom Visual Exam Calendar */}
-            <section className="xl:col-span-8 rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
+          {activeTab === "overview" && (
+            <>
+              <div className="rounded-2xl bg-[#132337] text-white p-5 sm:p-6 shadow-md border-l-4 border-[#d4a037] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                    Entrance Examination Scheduler
+                    Submission Complete
                   </p>
-                  <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
-                    Select Your Exam Date
-                  </h2>
-                  <p className="mt-1 text-xs text-[#132337]/65">
-                    Highlighted dates are official JDJS University examination
-                    dates. Pick a date &amp; time, then click{" "}
-                    <strong>Set Date</strong>.
+                  <h1 className="mt-1 font-serif text-xl sm:text-2xl font-semibold">
+                    Thank you, {user.firstName}! Your application is under
+                    review.
+                  </h1>
+                  <p className="mt-1 text-xs sm:text-sm text-white/80">
+                    When your submission is verified by the Office of
+                    Admissions, you will be notified via email at{" "}
+                    <span className="font-semibold text-white underline">
+                      {user.email}
+                    </span>
+                    .
                   </p>
                 </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowDatePanel((prev) => !prev)}
-                    className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
-                  >
-                    {showDatePanel ? "Hide Date Details" : "Show the Date"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSetDate}
-                    className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    Set Date
-                  </button>
-                </div>
+                <span className="shrink-0 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-4 py-1.5 text-xs font-semibold">
+                  Credentials Submitted
+                </span>
               </div>
 
-              <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Custom Visual Calendar Grid */}
-                <div className="lg:col-span-7 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-serif text-xl font-semibold text-[#132337]">
-                      {currentMonth.label}
-                    </h3>
-                    <div className="flex items-center gap-1.5">
-                      {EXAM_MONTHS.map((m, idx) => (
-                        <button
-                          key={m.label}
-                          type="button"
-                          onClick={() => handleMonthChange(idx)}
-                          className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                            monthIdx === idx
-                              ? "bg-[#132337] text-white"
-                              : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
-                          }`}
-                        >
-                          {m.label.split(" ")[0]}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                <div className="xl:col-span-8">{renderCalendarSection()}</div>
 
-                  <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase tracking-wider text-[#132337]/55 mb-2">
-                    {WEEKDAYS.map((day) => (
-                      <div key={day} className="py-1.5">
-                        {day}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-7 gap-1.5">
-                    {leadingBlanks.map((_, i) => (
-                      <div key={`blank-${i}`} className="h-11 rounded-lg" />
-                    ))}
-                    {monthDays.map((day) => {
-                      const isAvailable =
-                        currentMonth.availableDays.includes(day);
-                      const isSelected = selectedDay === day && isAvailable;
-                      return (
-                        <button
-                          key={day}
-                          type="button"
-                          disabled={!isAvailable}
-                          onClick={() => setSelectedDay(day)}
-                          className={`h-11 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
-                            isSelected
-                              ? "bg-[#132337] text-white ring-2 ring-[#d4a037] shadow-sm cursor-pointer"
-                              : isAvailable
-                              ? "bg-[#d4a037]/20 text-[#132337] border border-[#d4a037] hover:bg-[#d4a037] hover:text-[#0c1826] cursor-pointer"
-                              : "bg-white text-[#132337]/35 border border-transparent cursor-not-allowed"
-                          }`}
-                        >
-                          <span>{day}</span>
-                          {isAvailable && (
-                            <span
-                              className={`h-1 w-1 rounded-full mt-0.5 ${
-                                isSelected ? "bg-[#d4a037]" : "bg-[#132337]"
-                              }`}
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-[#132337]/10 flex flex-wrap items-center gap-4 text-[11px] text-[#132337]/70">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded bg-[#d4a037]/30 border border-[#d4a037]" />
-                      Available Exam Date
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded bg-[#132337] ring-1 ring-[#d4a037]" />
-                      Selected Date
-                    </span>
-                  </div>
-                </div>
-
-                {/* Time Slot + Show the Date Panel */}
-                <div className="lg:col-span-5 space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#132337] mb-2">
-                      Choose Exam Time Slot
-                    </label>
-                    <div className="space-y-2">
-                      {EXAM_TIME_SLOTS.map((slot) => (
-                        <label
-                          key={slot}
-                          className={`flex items-center gap-3 rounded-lg border p-3 text-xs font-medium cursor-pointer transition-colors ${
-                            selectedTime === slot
-                              ? "border-[#132337] bg-[#132337]/5 text-[#132337]"
-                              : "border-[#132337]/15 bg-white text-[#132337]/75"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="examTime"
-                            checked={selectedTime === slot}
-                            onChange={() => setSelectedTime(slot)}
-                          />
-                          <span>{slot}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-
-                  {showDatePanel && (
-                    <div className="rounded-xl bg-[#132337] text-white p-5 space-y-2.5 border-l-4 border-[#d4a037]">
-                      <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-semibold">
-                        {confirmedSchedule
-                          ? "Confirmed Exam Schedule"
-                          : "Selected Exam Preview"}
-                      </p>
-                      <p className="font-serif text-lg font-semibold">
-                        {confirmedSchedule
-                          ? confirmedSchedule.dateLabel
-                          : `Saturday, ${currentMonth.label.split(" ")[0]} ${selectedDay}, ${currentMonth.year}`}
-                      </p>
-                      <p className="text-xs text-white/85">
-                        Time:{" "}
-                        <span className="font-semibold">
-                          {confirmedSchedule
-                            ? confirmedSchedule.time
-                            : selectedTime}
+                <aside className="xl:col-span-4 space-y-5">
+                  <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs space-y-3">
+                    <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
+                      Application Summary
+                    </p>
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
+                        <span className="text-[#132337]/60">Degree Program</span>
+                        <span className="font-semibold text-right">
+                          {user.program}
                         </span>
-                      </p>
-                      <p className="text-xs text-white/75">
-                        Venue: JDJS University Main Campus – Testing Hall A
-                      </p>
-
-                      <div className="pt-2.5 border-t border-white/15">
-                        <p className="text-[11px] text-white/65 mb-1.5">
-                          Available Dates in {currentMonth.label}:
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {currentMonth.availableDays.map((d) => (
-                            <span
-                              key={d}
-                              className="rounded bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#d4a037]"
-                            >
-                              {currentMonth.label.split(" ")[0]} {d},{" "}
-                              {currentMonth.year}
-                            </span>
-                          ))}
-                        </div>
+                      </div>
+                      <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
+                        <span className="text-[#132337]/60">Intake Term</span>
+                        <span className="font-semibold text-right">
+                          {user.intake}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
+                        <span className="text-[#132337]/60">Status</span>
+                        <span className="font-semibold text-emerald-700 text-right">
+                          For Registrar Verification
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#132337]/60">Exam Date</span>
+                        <span className="font-semibold text-right">
+                          {confirmedSchedule
+                            ? confirmedSchedule.dateLabel
+                            : "Pending Selection"}
+                        </span>
                       </div>
                     </div>
-                  )}
-                </div>
-              </div>
-            </section>
+                  </div>
 
-            {/* Right Sidebar Info Column: Application Info, Tool Guide & College Highlights/Ads */}
-            <aside className="xl:col-span-4 space-y-5">
-              {/* Applicant Information Card */}
-              <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs space-y-3">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
-                  Application Summary
+                  <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs">
+                    <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
+                      Applicant Tool Guide
+                    </p>
+                    <h3 className="mt-1 font-serif text-lg font-semibold text-[#132337]">
+                      What to Bring on Exam Day
+                    </h3>
+                    <ul className="mt-3 space-y-2 text-xs text-[#132337]/80">
+                      <li>• Printed JDJS Exam Permit &amp; Valid School ID</li>
+                      <li>• Two (2) #2 Lead Pencils &amp; Eraser</li>
+                      <li>• Arrive 30 minutes before your selected time slot</li>
+                      <li>• Smart casual or Senior High School uniform</li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl overflow-hidden bg-[#132337] text-white shadow-sm border border-[#132337]/10">
+                    <div className="relative h-36 w-full">
+                      <Image
+                        src="/Collaborative University Robotics Lab.png"
+                        alt="JDJS University Robotics & Computing Labs"
+                        fill
+                        className="object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#132337] via-[#132337]/30 to-transparent" />
+                      <span className="absolute top-3 left-3 rounded-full bg-[#d4a037] text-[#0c1826] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                        College Spotlight
+                      </span>
+                    </div>
+                    <div className="p-4">
+                      <h3 className="font-serif text-base font-semibold">
+                        College of Computing &amp; Robotics
+                      </h3>
+                      <p className="mt-1 text-xs text-white/75 leading-relaxed">
+                        Hands-on hardware labs, AI research mentorship, and
+                        industry capstone projects starting Year 1.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl overflow-hidden bg-white shadow-xs border border-[#132337]/10">
+                    <div className="relative h-32 w-full">
+                      <Image
+                        src="/ChatGPT Image Nov 27, 2026, 05_24_50 PM.png"
+                        alt="JDJS University Merit Scholarships"
+                        fill
+                        className="object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                      <span className="absolute bottom-2.5 left-3 text-xs font-semibold text-white">
+                        AY 2027–2028 Merit Scholarships
+                      </span>
+                    </div>
+                    <div className="p-4">
+                      <p className="text-xs text-[#132337]/75 leading-relaxed">
+                        Top entrance examinees qualify for up to{" "}
+                        <strong className="text-[#132337]">
+                          100% Tuition &amp; Miscellaneous Grants
+                        </strong>{" "}
+                        at JDJS University.
+                      </p>
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            </>
+          )}
+
+          {activeTab === "calendar" && (
+            <div className="max-w-5xl mx-auto">{renderCalendarSection()}</div>
+          )}
+
+          {activeTab === "credentials" && (
+            <form
+              ref={credentialsFormRef}
+              onSubmit={handleSaveCredentials}
+              className="max-w-5xl mx-auto space-y-6"
+            >
+              <div className="flex items-center justify-between rounded-xl bg-white px-5 py-3.5 border border-[#d4a037]/50 shadow-xs">
+                <p className="text-xs text-[#132337]/75">
+                  Update your family, Senior High School, and Philippine college
+                  admission documents.
                 </p>
-                <div className="space-y-2.5 text-xs">
-                  <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
-                    <span className="text-[#132337]/60">Degree Program</span>
-                    <span className="font-semibold text-right">
-                      {user.program}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
-                    <span className="text-[#132337]/60">Intake Term</span>
-                    <span className="font-semibold text-right">
-                      {user.intake}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
-                    <span className="text-[#132337]/60">Status</span>
-                    <span className="font-semibold text-emerald-700 text-right">
-                      For Registrar Verification
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#132337]/60">Exam Date</span>
-                    <span className="font-semibold text-right">
-                      {confirmedSchedule
-                        ? confirmedSchedule.dateLabel
-                        : "Pending Selection"}
-                    </span>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={fillTestCredentials}
+                  className="shrink-0 rounded-md bg-[#d4a037] hover:bg-[#132337] text-[#0c1826] hover:text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Auto-fill Test Form
+                </button>
               </div>
 
-              {/* Exam Day Tool Guide */}
-              <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
-                  Applicant Tool Guide
-                </p>
-                <h3 className="mt-1 font-serif text-lg font-semibold text-[#132337]">
-                  What to Bring on Exam Day
-                </h3>
-                <ul className="mt-3 space-y-2 text-xs text-[#132337]/80">
-                  <li>• Printed JDJS Exam Permit &amp; Valid School ID</li>
-                  <li>• Two (2) #2 Lead Pencils &amp; Eraser</li>
-                  <li>• Arrive 30 minutes before your selected time slot</li>
-                  <li>• Smart casual or Senior High School uniform</li>
-                </ul>
-              </div>
+              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6">
+                <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                  Family &amp; Guardian Information
+                </h2>
 
-              {/* College Spotlight / Campus Ad 1 */}
-              <div className="rounded-2xl overflow-hidden bg-[#132337] text-white shadow-sm border border-[#132337]/10">
-                <div className="relative h-36 w-full">
-                  <Image
-                    src="/Collaborative University Robotics Lab.png"
-                    alt="JDJS University Robotics & Computing Labs"
-                    fill
-                    className="object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#132337] via-[#132337]/30 to-transparent" />
-                  <span className="absolute top-3 left-3 rounded-full bg-[#d4a037] text-[#0c1826] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                    College Spotlight
-                  </span>
-                </div>
-                <div className="p-4">
-                  <h3 className="font-serif text-base font-semibold">
-                    College of Computing &amp; Robotics
+                <div className="pt-2 border-t border-[#132337]/10 space-y-4">
+                  <h3 className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
+                    Father&apos;s Information
                   </h3>
-                  <p className="mt-1 text-xs text-white/75 leading-relaxed">
-                    Hands-on hardware labs, AI research mentorship, and industry
-                    capstone projects starting Year 1.
-                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Father's First Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Father's Middle Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Father's Last Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Father's Occupation"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="tel"
+                      placeholder="* Father's Contact No."
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Father's Current Address"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* College Spotlight / Scholarship Ad 2 */}
-              <div className="rounded-2xl overflow-hidden bg-white shadow-xs border border-[#132337]/10">
-                <div className="relative h-32 w-full">
-                  <Image
-                    src="/ChatGPT Image Nov 27, 2026, 05_24_50 PM.png"
-                    alt="JDJS University Merit Scholarships"
-                    fill
-                    className="object-cover"
+                <div className="pt-4 border-t border-[#132337]/10 space-y-4">
+                  <h3 className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
+                    Mother&apos;s Information
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Mother's Maiden First Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Mother's Middle Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Mother's Maiden Last Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Mother's Occupation"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="tel"
+                      placeholder="* Mother's Contact No."
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Mother's Current Address"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-[#132337]/10 space-y-4">
+                  <h3 className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
+                    Siblings &amp; Legal Guardian
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      max={20}
+                      placeholder="* Number of Siblings"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <select
+                      required
+                      defaultValue=""
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
+                    >
+                      <option value="" disabled>
+                        * Birth Order
+                      </option>
+                      <option value="1st">1st (Eldest / Only Child)</option>
+                      <option value="2nd">2nd</option>
+                      <option value="3rd">3rd</option>
+                      <option value="4th+">4th or Younger</option>
+                    </select>
+                    <select
+                      required
+                      defaultValue=""
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
+                    >
+                      <option value="" disabled>
+                        * Monthly Household Income
+                      </option>
+                      <option value="below-25k">Below ₱25,000</option>
+                      <option value="25k-50k">₱25,000 – ₱50,000</option>
+                      <option value="50k-100k">₱50,001 – ₱100,000</option>
+                      <option value="above-100k">Above ₱100,000</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Legal Guardian Full Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Guardian Relationship"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="tel"
+                      placeholder="* Guardian Contact No."
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                    <input
+                      required
+                      type="text"
+                      placeholder="* Guardian Current Address"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-4">
+                <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                  Senior High School Academic Background
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <input
+                    required
+                    type="text"
+                    placeholder="* Senior High School Name"
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                  <span className="absolute bottom-2.5 left-3 text-xs font-semibold text-white">
-                    AY 2027–2028 Merit Scholarships
-                  </span>
+                  <input
+                    required
+                    type="text"
+                    placeholder="* Senior High School Address"
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                  />
                 </div>
-                <div className="p-4">
-                  <p className="text-xs text-[#132337]/75 leading-relaxed">
-                    Top entrance examinees qualify for up to{" "}
-                    <strong className="text-[#132337]">
-                      100% Tuition &amp; Miscellaneous Grants
-                    </strong>{" "}
-                    at JDJS University.
-                  </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <select
+                    required
+                    defaultValue=""
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
+                  >
+                    <option value="" disabled>
+                      * School Type
+                    </option>
+                    <option value="public">Public High School</option>
+                    <option value="private">Private High School</option>
+                    <option value="science">Science High School</option>
+                  </select>
+                  <input
+                    required
+                    type="text"
+                    placeholder="* Learner Reference Number (LRN)"
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                  />
+                  <select
+                    required
+                    defaultValue=""
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
+                  >
+                    <option value="" disabled>
+                      * SHS Track / Strand
+                    </option>
+                    <option value="STEM">STEM</option>
+                    <option value="ABM">ABM</option>
+                    <option value="HUMSS">HUMSS</option>
+                    <option value="GAS">GAS</option>
+                    <option value="TVL">TVL</option>
+                    <option value="Arts">Arts &amp; Design</option>
+                  </select>
                 </div>
-              </div>
-            </aside>
-          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <input
+                    required
+                    type="text"
+                    placeholder="* General Weighted Average (GWA)"
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                  />
+                  <input
+                    required
+                    type="text"
+                    placeholder="* Year Graduated / Expected"
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Honors / Academic Awards"
+                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                  />
+                </div>
+              </section>
+
+              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
+                <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                  Required Philippine College Admission Documents
+                </h2>
+                <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {REQUIRED_DOCUMENTS.map((doc) => {
+                    const fileName = uploadedFiles[doc.key];
+                    return (
+                      <div
+                        key={doc.key}
+                        className="rounded-xl border border-[#132337]/15 p-4 flex flex-col justify-between gap-3 bg-[#f9fafb]"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-bold text-[#132337]">
+                              {doc.title}
+                            </h3>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                fileName
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {fileName ? "Attached" : "Required"}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-[#132337]/70">
+                            {doc.description}
+                          </p>
+                        </div>
+                        <input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              setUploadedFiles((prev) => ({
+                                ...prev,
+                                [doc.key]: file.name,
+                              }));
+                              setCredentialsSaved(false);
+                            }
+                          }}
+                          className="text-xs text-[#132337]/80 file:mr-3 file:rounded-md file:border-0 file:bg-[#132337] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0c1826] cursor-pointer"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {credentialsSaved && (
+                  <div className="mt-5 rounded-xl bg-[#132337] text-white p-4 border-l-4 border-[#d4a037] text-sm">
+                    Credentials &amp; {Object.keys(uploadedFiles).length} of{" "}
+                    {REQUIRED_DOCUMENTS.length} documents saved. You will be
+                    notified via email ({user.email}) once verified.
+                  </div>
+                )}
+
+                <div className="mt-6 flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer"
+                  >
+                    Save Updated Credentials ›
+                  </button>
+                </div>
+              </section>
+            </form>
+          )}
         </main>
       </div>
     </div>
