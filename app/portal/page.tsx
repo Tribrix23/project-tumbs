@@ -135,7 +135,8 @@ export default function PortalPage() {
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsSubmitting(true);
-    sessionStorage.setItem(
+    localStorage.setItem(`jdjs_form_completed_${user.email}`, "true");
+    localStorage.setItem(
       "jdjs_submission",
       JSON.stringify({
         submittedAt: new Date().toISOString(),

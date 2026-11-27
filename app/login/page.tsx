@@ -22,7 +22,9 @@ export default function LoginPage() {
       return;
     }
     sessionStorage.setItem("jdjs_applicant", JSON.stringify(user));
-    router.push("/portal");
+    const alreadySubmitted =
+      localStorage.getItem(`jdjs_form_completed_${user.email}`) === "true";
+    router.push(alreadySubmitted ? "/dashboard" : "/portal");
   };
 
   const fillDemo = () => {

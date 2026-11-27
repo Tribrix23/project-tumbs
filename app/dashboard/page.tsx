@@ -127,7 +127,7 @@ export default function DashboardPage() {
         // ignore
       }
     }
-    const rawSub = sessionStorage.getItem("jdjs_submission");
+    const rawSub = localStorage.getItem("jdjs_submission");
     if (rawSub) {
       try {
         const parsed = JSON.parse(rawSub) as {
@@ -218,7 +218,8 @@ export default function DashboardPage() {
 
   const handleSaveCredentials = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    sessionStorage.setItem(
+    localStorage.setItem(`jdjs_form_completed_${user.email}`, "true");
+    localStorage.setItem(
       "jdjs_submission",
       JSON.stringify({
         submittedAt: new Date().toISOString(),
