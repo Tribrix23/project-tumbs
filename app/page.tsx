@@ -4,6 +4,12 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
+import {
+  DEFAULT_EXAM_MONTHS,
+  DEFAULT_EXAM_SESSIONS,
+  type ExamMonth,
+  type ExamSessionConfig,
+} from "@/lib/db";
 
 const DEGREE_GROUPS = [
   {
@@ -161,14 +167,74 @@ export default function Home() {
   const [openMenu, setOpenMenu] = useState<"calendar" | "programs" | null>(
     null
   );
-  const [selectedCalEvent, setSelectedCalEvent] = useState(CALENDAR_EVENTS[0]);
+  const [examMonths, setExamMonths] =
+    useState<ExamMonth[]>(DEFAULT_EXAM_MONTHS);
+  const [calMonthIdx, setCalMonthIdx] = useState(0);
+  const [selectedCalDay, setSelectedCalDay] = useState<number>(
+    DEFAULT_EXAM_MONTHS[0].availableDays[0] ?? 10
+  );
+  const [sessions, setSessions] = useState<ExamSessionConfig>(
+    DEFAULT_EXAM_SESSIONS
+  );
+  const [appWindow, setAppWindow] = useState({
+    start: "2026-10-01",
+    end: "2027-07-31",
+    scholarshipDeadline: "2027-04-30",
+    docsCutoff: "2027-06-15",
+  });
 
   useEffect(() => {
+    const rawMonths = localStorage.getItem("jdjs_exam_months");
+    if (rawMonths) {
+      try {
+        const parsed = JSON.parse(rawMonths) as ExamMonth[];
+        if (parsed.length > 0) {
+          setExamMonths(parsed);
+          if (parsed[0].availableDays[0]) {
+            setSelectedCalDay(parsed[0].availableDays[0]);
+          }
+        }
+      } catch {
+        // fallback
+      }
+    }
+    const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+    if (rawSessions) {
+      try {
+        setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
+      } catch {
+        // fallback
+      }
+    }
+    const rawAppDates = localStorage.getItem("jdjs_app_dates");
+    if (rawAppDates) {
+      try {
+        const parsed = JSON.parse(rawAppDates) as Record<string, string>;
+        setAppWindow((prev) => ({
+          start: parsed.start || prev.start,
+          end: parsed.end || prev.end,
+          scholarshipDeadline:
+            parsed.scholarshipDeadline || prev.scholarshipDeadline,
+          docsCutoff: parsed.docsCutoff || prev.docsCutoff,
+        }));
+      } catch {
+        // fallback
+      }
+    }
+
     const timer = setInterval(() => {
       setHeroSlide((prev) => (prev === HERO_SLIDES.length - 1 ? 0 : prev + 1));
     }, 5000);
     return () => clearInterval(timer);
   }, []);
+
+  const currentCalMonth = examMonths[calMonthIdx] ?? examMonths[0];
+  const sessionSummary = [
+    sessions.morningEnabled ? `Morning: ${sessions.morningTime}` : null,
+    sessions.afternoonEnabled ? `Afternoon: ${sessions.afternoonTime}` : null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
 
   const navigateWithLoader = (href: string, label: string) => {
     navigateTo(href, label);
@@ -330,15 +396,33 @@ export default function Home() {
           {openMenu === "calendar" && (
             <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                {/* Left Side: Visual April 2027 Calendar */}
+                {/* Left Side: Live Synced Visual Calendar */}
                 <div className="lg:col-span-6 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
-                  <div className="flex items-center justify-between mb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <h3 className="font-serif text-xl font-semibold text-[#132337]">
-                      April 2027 — Key Admissions Dates
+                      {currentCalMonth.label} — Official Exam Dates
                     </h3>
-                    <span className="text-[11px] font-semibold text-[#d4a037] uppercase tracking-wider">
-                      AY 2027–2028
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {examMonths.map((m, idx) => (
+                        <button
+                          key={m.label}
+                          type="button"
+                          onClick={() => {
+                            setCalMonthIdx(idx);
+                            if (m.availableDays[0]) {
+                              setSelectedCalDay(m.availableDays[0]);
+                            }
+                          }}
+                          className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            calMonthIdx === idx
+                              ? "bg-[#132337] text-white"
+                              : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
+                          }`}
+                        >
+                          {m.label.split(" ")[0]}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase text-[#132337]/50 mb-2">
                     {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
@@ -350,32 +434,38 @@ export default function Home() {
                     )}
                   </div>
                   <div className="grid grid-cols-7 gap-1.5">
-                    {Array.from({ length: 4 }).map((_, i) => (
-                      <div key={`b-${i}`} className="h-10" />
-                    ))}
-                    {Array.from({ length: 30 }, (_, i) => i + 1).map((day) => {
-                      const ev = CALENDAR_EVENTS.find((e) => e.day === day);
-                      const isSelected = selectedCalEvent.day === day;
+                    {Array.from({ length: currentCalMonth.startDayOfWeek }).map(
+                      (_, i) => (
+                        <div key={`b-${i}`} className="h-10" />
+                      )
+                    )}
+                    {Array.from(
+                      { length: currentCalMonth.daysInMonth },
+                      (_, i) => i + 1
+                    ).map((day) => {
+                      const isExamDay =
+                        currentCalMonth.availableDays.includes(day);
+                      const isSelected = selectedCalDay === day && isExamDay;
                       return (
                         <button
                           key={day}
                           type="button"
                           onMouseEnter={() => {
-                            if (ev) setSelectedCalEvent(ev);
+                            if (isExamDay) setSelectedCalDay(day);
                           }}
                           onClick={() => {
-                            if (ev) setSelectedCalEvent(ev);
+                            if (isExamDay) setSelectedCalDay(day);
                           }}
                           className={`h-10 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
                             isSelected
                               ? "bg-[#132337] text-white ring-2 ring-[#d4a037] cursor-pointer"
-                              : ev
+                              : isExamDay
                               ? "bg-[#d4a037]/25 text-[#132337] border border-[#d4a037] hover:bg-[#d4a037] cursor-pointer"
                               : "bg-white text-[#132337]/40 cursor-default"
                           }`}
                         >
                           <span>{day}</span>
-                          {ev && (
+                          {isExamDay && (
                             <span
                               className={`h-1 w-1 rounded-full mt-0.5 ${
                                 isSelected ? "bg-[#d4a037]" : "bg-[#132337]"
@@ -388,48 +478,51 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Right Side: Info Based on Selected Calendar Date */}
+                {/* Right Side: Live Info Based on Selected Calendar Date & Admin Settings */}
                 <div className="lg:col-span-6 space-y-4">
                   <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
                     <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                      {selectedCalEvent.dateLabel}
+                      {currentCalMonth.label.split(" ")[0]} {selectedCalDay},{" "}
+                      {currentCalMonth.year}
                     </p>
                     <h3 className="mt-1 font-serif text-2xl font-semibold">
-                      {selectedCalEvent.title}
+                      JDJS University Entrance Examination
                     </h3>
                     <p className="mt-2 text-sm text-white/85 leading-relaxed">
-                      {selectedCalEvent.description}
+                      Official college admission testing date published by the
+                      Office of Admissions &amp; Testing.
                     </p>
                     <div className="mt-4 pt-4 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-white/80">
                       <p>
-                        <span className="text-white/55 block">Schedule</span>
-                        {selectedCalEvent.time}
+                        <span className="text-white/55 block">
+                          Session Schedule
+                        </span>
+                        {sessionSummary || "Schedule to be announced"}
                       </p>
                       <p>
                         <span className="text-white/55 block">Location</span>
-                        {selectedCalEvent.location}
+                        JDJS University Main Campus – Testing Hall A
                       </p>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {CALENDAR_EVENTS.map((ev) => (
-                      <button
-                        key={ev.day}
-                        type="button"
-                        onClick={() => setSelectedCalEvent(ev)}
-                        className={`text-left rounded-lg border p-3 text-xs transition-colors cursor-pointer ${
-                          selectedCalEvent.day === ev.day
-                            ? "border-[#132337] bg-[#f4f6f9] font-semibold"
-                            : "border-[#132337]/15 hover:border-[#d4a037]"
-                        }`}
-                      >
-                        <span className="text-[#d4a037] font-bold block">
-                          {ev.dateLabel}
-                        </span>
-                        <span className="text-[#132337]">{ev.title}</span>
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="rounded-lg border border-[#132337]/15 p-3 bg-[#f9fafb]">
+                      <span className="text-[#d4a037] font-bold block">
+                        Application Period
+                      </span>
+                      <span className="text-[#132337] font-medium">
+                        {appWindow.start} to {appWindow.end}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[#132337]/15 p-3 bg-[#f9fafb]">
+                      <span className="text-[#d4a037] font-bold block">
+                        Merit Scholarship Deadline
+                      </span>
+                      <span className="text-[#132337] font-medium">
+                        {appWindow.scholarshipDeadline}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
