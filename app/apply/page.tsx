@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { COLLEGE_COURSES } from "@/lib/db";
+import { useNavigationLoader } from "@/app/components/NavigationProvider";
 
 const ANNOUNCEMENT_SLIDES = [
   [
@@ -82,11 +83,25 @@ const APPLICATION_STEPS = [
 ];
 
 export default function ApplyPage() {
+  const { navigateTo } = useNavigationLoader();
   const formRef = useRef<HTMLFormElement>(null);
   const [slideIndex, setSlideIndex] = useState(0);
-  const [submitted, setSubmitted] = useState(false);
+  const [activationStage, setActivationStage] = useState<
+    "idle" | "sent" | "activated" | "redirecting"
+  >("idle");
   const [submittedName, setSubmittedName] = useState("");
   const [submittedEmail, setSubmittedEmail] = useState("");
+  const activationTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    return () => {
+      activationTimersRef.current.forEach(clearTimeout);
+    };
+  }, []);
+
+  const navigateWithLoader = (href: string, label: string) => {
+    navigateTo(href, label);
+  };
 
   const fillTestSignup = () => {
     const form = formRef.current;
@@ -125,15 +140,92 @@ export default function ApplyPage() {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const first = String(data.get("firstName") || "").trim();
+    const middle = String(data.get("middleName") || "").trim();
     const last = String(data.get("lastName") || "").trim();
     const email = String(data.get("email") || "").trim();
+    const mobile = String(data.get("mobile") || "").trim();
+    const intake = String(data.get("intake") || "AY 2027–2028 Term 1");
+    const program = String(data.get("program") || "BS Computer Science");
+
+    try {
+      const existingRaw = localStorage.getItem("jdjs_registered_applicants");
+      const existing = existingRaw ? (JSON.parse(existingRaw) as unknown[]) : [];
+      const newEntry = {
+        id: `APP-${Date.now().toString().slice(-5)}`,
+        firstName: first,
+        middleName: middle,
+        lastName: last,
+        email,
+        mobile,
+        intake: intake === "ay2728-t2" ? "AY 2027–2028 Term 2" : "AY 2027–2028 Term 1",
+        program,
+        status: "For Verification",
+        submittedAt: new Date().toLocaleDateString(),
+      };
+      localStorage.setItem(
+        "jdjs_registered_applicants",
+        JSON.stringify([newEntry, ...existing.slice(0, 9)])
+      );
+    } catch {
+      // ignore storage errors
+    }
+
     setSubmittedName(`${first} ${last}`.trim() || "Applicant");
     setSubmittedEmail(email);
-    setSubmitted(true);
+    setActivationStage("sent");
+
+    activationTimersRef.current.forEach(clearTimeout);
+    const t1 = setTimeout(() => {
+      setActivationStage("activated");
+    }, 1800);
+    const t2 = setTimeout(() => {
+      setActivationStage("redirecting");
+    }, 2600);
+    const t3 = setTimeout(() => {
+      navigateWithLoader("/login", "Opening Student Login...");
+    }, 3400);
+    activationTimersRef.current = [t1, t2, t3];
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#132337]">
+
+      {/* Flowing Right-to-Left Marquee Banner Above Navbar */}
+      <div className="bg-[#132337] text-white h-9 overflow-hidden flex items-center border-b border-white/10">
+        <div className="animate-marquee items-center text-xs tracking-wide whitespace-nowrap">
+          {[0, 1, 2, 3].map((dup) => (
+            <div key={dup} className="flex shrink-0 items-center gap-8 pr-8">
+              <span className="inline-flex items-center gap-2 font-serif font-semibold text-white">
+                <Image
+                  src="/902388482_2035060637139785_7112406203382343773_n.png"
+                  alt="JDJS University Crest"
+                  width={18}
+                  height={18}
+                  className="h-4 w-4 object-contain"
+                />
+                JDJS University
+              </span>
+              <span className="text-[#d4a037]">•</span>
+              <span className="text-white/90">
+                <strong className="text-[#d4a037]">
+                  Learn, Grow, and Achieve
+                </strong>
+              </span>
+              <span className="text-[#d4a037]">•</span>
+              <span className="font-semibold text-white">
+                Admissions for Academic Year 2027–2028 Now Open
+              </span>
+              <span className="text-[#d4a037]">•</span>
+              <span className="text-white/80">
+                Shaping Future Leaders in Computing, Engineering, Business &amp;
+                Health Sciences
+              </span>
+              <span className="text-[#d4a037]">•</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#132337]/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
@@ -176,6 +268,10 @@ export default function ApplyPage() {
 
           <Link
             href="/login"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateWithLoader("/login", "Opening Student Login...");
+            }}
             className="text-sm font-semibold text-[#132337] border border-[#132337]/20 rounded-md px-4 py-1.5 hover:bg-[#132337] hover:text-white transition-colors"
           >
             Login ›
@@ -268,53 +364,86 @@ export default function ApplyPage() {
 
             {/* Right Column: White Sign Up Card */}
             <div className="lg:col-span-6">
-              <div className="rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#132337]/10">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="font-serif text-2xl font-semibold text-[#132337]">
-                      Sign up
-                    </h2>
-                    <p className="mt-1 text-xs text-[#132337]/65">
-                      College Applicant Registration — AY 2027–2028
-                    </p>
-                  </div>
-                  <Link
-                    href="/login"
-                    className="text-xs font-semibold text-[#132337] underline hover:text-[#d4a037]"
-                  >
-                    Already registered? Login
-                  </Link>
+              <div className="rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#132337]/10 min-h-[470px] flex flex-col">
+                <div>
+                  <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                    Sign up
+                  </h2>
+                  <p className="mt-1 text-xs text-[#132337]/65">
+                    College Applicant Registration — AY 2027–2028
+                  </p>
                 </div>
 
-                {submitted ? (
-                  <div className="mt-6 rounded-xl bg-[#f4f6f9] border-l-4 border-[#d4a037] p-6">
-                    <p className="text-xs uppercase tracking-[0.18em] text-[#d4a037] font-bold">
-                      Account Registered
-                    </p>
-                    <h3 className="mt-1 font-serif text-xl font-semibold text-[#132337]">
-                      Welcome, {submittedName}!
-                    </h3>
-                    <p className="mt-2 text-sm text-[#132337]/75 leading-relaxed">
-                      Your JDJS University college admissions account has been
-                      created{submittedEmail ? ` for ${submittedEmail}` : ""}.
-                      Log in to complete your family details and upload your
-                      Philippine college admission documents.
-                    </p>
-                    <div className="mt-4 flex flex-wrap gap-3">
-                      <Link
-                        href="/login"
-                        className="rounded-md bg-[#132337] text-white px-4 py-2 text-xs font-semibold hover:bg-[#0c1826] transition-colors"
-                      >
-                        Go to Login ›
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setSubmitted(false)}
-                        className="rounded-md border border-[#132337]/20 text-[#132337] px-4 py-2 text-xs font-semibold hover:bg-white transition-colors cursor-pointer"
-                      >
-                        Register Another
-                      </button>
-                    </div>
+                {activationStage !== "idle" ? (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-10">
+                    {activationStage === "sent" && (
+                      <>
+                        <div className="h-16 w-16 rounded-full bg-[#132337] text-[#d4a037] flex items-center justify-center shadow-md">
+                          <svg
+                            className="h-8 w-8"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            strokeWidth={1.8}
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
+                            />
+                          </svg>
+                        </div>
+                        <h3 className="mt-5 font-serif text-2xl font-semibold text-[#132337]">
+                          Activation Link Sent
+                        </h3>
+                        <p className="mt-2 text-sm text-[#132337]/75 max-w-sm leading-relaxed">
+                          A verification and activation link has been sent to{" "}
+                          <span className="font-semibold text-[#132337]">
+                            {submittedEmail || "your email"}
+                          </span>
+                          . Please activate your account.
+                        </p>
+                      </>
+                    )}
+
+                    {activationStage === "activated" && (
+                      <>
+                        <div className="h-16 w-16 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-md">
+                          <svg
+                            className="h-8 w-8"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            strokeWidth={2.5}
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M5 13l4 4L19 7"
+                            />
+                          </svg>
+                        </div>
+                        <h3 className="mt-5 font-serif text-2xl font-semibold text-emerald-700">
+                          Account Activated
+                        </h3>
+                        <p className="mt-2 text-sm text-[#132337]/75 max-w-sm">
+                          Welcome, {submittedName}! Your JDJS University account
+                          is now active.
+                        </p>
+                      </>
+                    )}
+
+                    {activationStage === "redirecting" && (
+                      <>
+                        <div className="h-14 w-14 rounded-full border-3 border-[#132337]/20 border-t-[#132337] animate-spin" />
+                        <h3 className="mt-5 font-serif text-2xl font-semibold text-[#132337]">
+                          Redirecting to Login...
+                        </h3>
+                        <p className="mt-2 text-sm text-[#132337]/70 max-w-sm">
+                          Taking you to the JDJS Applicant Login page.
+                        </p>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <form ref={formRef} onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -502,15 +631,116 @@ export default function ApplyPage() {
             </div>
 
             <div className="lg:col-span-9 grid grid-cols-1 md:grid-cols-3 gap-5">
-              {ACTIVE_APPLICATIONS.map((app) => (
+              {ACTIVE_APPLICATIONS.map((app, idx) => (
                 <div
                   key={app.title}
                   className="rounded-xl bg-[#f4f6f9] border border-[#132337]/10 p-5 flex flex-col justify-between"
                 >
                   <div>
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#132337] text-[#d4a037] text-xs font-bold">
-                      ★
-                    </span>
+                    <div className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#e3ebf5] p-2 shadow-xs">
+                      {idx === 0 && (
+                        <svg viewBox="0 0 64 64" className="h-full w-full">
+                          <rect
+                            x="14"
+                            y="10"
+                            width="32"
+                            height="42"
+                            rx="5"
+                            fill="#ffffff"
+                            stroke="#132337"
+                            strokeWidth="2.5"
+                          />
+                          <rect
+                            x="20"
+                            y="17"
+                            width="16"
+                            height="5"
+                            rx="2"
+                            fill="#d4a037"
+                          />
+                          <path
+                            d="M20 28h20M20 35h14"
+                            stroke="#132337"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                          />
+                          <circle
+                            cx="44"
+                            cy="44"
+                            r="10"
+                            fill="#132337"
+                            stroke="#ffffff"
+                            strokeWidth="2"
+                          />
+                          <path
+                            d="M40 44l3 3 5-6"
+                            fill="none"
+                            stroke="#d4a037"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                      {idx === 1 && (
+                        <svg viewBox="0 0 64 64" className="h-full w-full">
+                          <rect
+                            x="12"
+                            y="14"
+                            width="36"
+                            height="36"
+                            rx="6"
+                            fill="#ffffff"
+                            stroke="#132337"
+                            strokeWidth="2.5"
+                          />
+                          <path
+                            d="M20 42V30M30 42V23M40 42V27"
+                            stroke="#132337"
+                            strokeWidth="4"
+                            strokeLinecap="round"
+                          />
+                          <circle
+                            cx="46"
+                            cy="18"
+                            r="8"
+                            fill="#d4a037"
+                            stroke="#ffffff"
+                            strokeWidth="2"
+                          />
+                          <path
+                            d="M43 18h6M46 15v6"
+                            stroke="#132337"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      )}
+                      {idx === 2 && (
+                        <svg viewBox="0 0 64 64" className="h-full w-full">
+                          <path
+                            d="M14 18c0-3 2-5 5-5h26c3 0 5 2 5 5v28c0 3-2 5-5 5H19c-3 0-5-2-5-5V18z"
+                            fill="#ffffff"
+                            stroke="#132337"
+                            strokeWidth="2.5"
+                          />
+                          <path
+                            d="M32 22l12 6-12 6-12-6 12-6z"
+                            fill="#d4a037"
+                            stroke="#132337"
+                            strokeWidth="2"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M23 32v7c0 3 4 5 9 5s9-2 9-5v-7"
+                            fill="none"
+                            stroke="#132337"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      )}
+                    </div>
                     <h3 className="mt-4 text-sm font-bold text-[#132337]">
                       {app.title}
                     </h3>

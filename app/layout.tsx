@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Newsreader, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { NavigationProvider } from "@/app/components/NavigationProvider";
 
 const newsreader = Newsreader({
   variable: "--font-serif",
@@ -27,7 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${newsreader.variable} ${jakartaSans.variable} h-full scroll-smooth antialiased`}
     >
       <body className="min-h-full flex flex-col bg-white text-[#132337] font-sans selection:bg-[#132337] selection:text-white">
-        {children}
+        <NavigationProvider>{children}</NavigationProvider>
       </body>
     </html>
   );

@@ -2,25 +2,24 @@ import Image from "next/image";
 
 export default function Loading() {
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-[#f4f6f9] text-[#132337]">
-      <div className="h-14 w-14 rounded-2xl bg-[#162638] p-2 shadow-lg ring-2 ring-[#d4a037]/60 animate-pulse">
-        <Image
-          src="/902388482_2035060637139785_7112406203382343773_n.png"
-          alt="JDJS University"
-          width={44}
-          height={44}
-          className="h-full w-full object-contain"
-          priority
-        />
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0c1826] text-white">
+      <div className="relative flex items-center justify-center">
+        <div className="h-20 w-20 rounded-full border-2 border-[#d4a037]/30 border-t-[#d4a037] animate-spin" />
+        <div className="absolute h-13 w-13 rounded-xl bg-[#162638] p-2 shadow-lg ring-1 ring-white/15">
+          <Image
+            src="/902388482_2035060637139785_7112406203382343773_n.png"
+            alt="JDJS University"
+            width={40}
+            height={40}
+            className="h-full w-full object-contain"
+            priority
+          />
+        </div>
       </div>
-      <div className="mt-4 flex items-center gap-2">
-        <span className="h-2 w-2 rounded-full bg-[#132337] animate-bounce [animation-delay:-0.3s]" />
-        <span className="h-2 w-2 rounded-full bg-[#d4a037] animate-bounce [animation-delay:-0.15s]" />
-        <span className="h-2 w-2 rounded-full bg-[#132337] animate-bounce" />
-      </div>
-      <p className="mt-3 text-xs uppercase tracking-[0.2em] text-[#132337]/70 font-semibold">
+      <p className="mt-5 text-xs uppercase tracking-[0.22em] text-[#d4a037] font-semibold">
         Loading JDJS University...
       </p>
+      <p className="mt-1 text-[11px] text-white/60">Please wait a moment</p>
     </div>
   );
 }

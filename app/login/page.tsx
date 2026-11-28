@@ -3,11 +3,11 @@
 import { useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { authenticateApplicant, HARDCODED_APPLICANTS } from "@/lib/db";
+import { useNavigationLoader } from "@/app/components/NavigationProvider";
 
 export default function LoginPage() {
-  const router = useRouter();
+  const { navigateTo } = useNavigationLoader();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -24,7 +24,12 @@ export default function LoginPage() {
     sessionStorage.setItem("jdjs_applicant", JSON.stringify(user));
     const alreadySubmitted =
       localStorage.getItem(`jdjs_form_completed_${user.email}`) === "true";
-    router.push(alreadySubmitted ? "/dashboard" : "/portal");
+    navigateTo(
+      alreadySubmitted ? "/dashboard" : "/portal",
+      alreadySubmitted
+        ? "Opening Student Homepage..."
+        : "Opening Applicant Credentials..."
+    );
   };
 
   const fillDemo = () => {

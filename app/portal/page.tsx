@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { HARDCODED_APPLICANTS, type HardcodedUser } from "@/lib/db";
+import { useNavigationLoader } from "@/app/components/NavigationProvider";
 
 const REQUIRED_DOCUMENTS = [
   {
@@ -41,9 +42,13 @@ const REQUIRED_DOCUMENTS = [
 
 export default function PortalPage() {
   const router = useRouter();
+  const { navigateTo, isNavigating } = useNavigationLoader();
   const formRef = useRef<HTMLFormElement>(null);
   const [user, setUser] = useState<HardcodedUser>(HARDCODED_APPLICANTS[0]);
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>({});
+  const [uploadedPreviews, setUploadedPreviews] = useState<
+    Record<string, string>
+  >({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fillTestCredentials = () => {
@@ -128,13 +133,24 @@ export default function PortalPage() {
     router.push("/");
   };
 
-  const handleFileChange = (key: string, fileName: string) => {
-    setUploadedFiles((prev) => ({ ...prev, [key]: fileName }));
+  const handleFileChange = (key: string, file: File) => {
+    setUploadedFiles((prev) => ({ ...prev, [key]: file.name }));
+    if (file.type.startsWith("image/")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setUploadedPreviews((prev) => ({
+            ...prev,
+            [key]: reader.result as string,
+          }));
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setIsSubmitting(true);
     localStorage.setItem(`jdjs_form_completed_${user.email}`, "true");
     localStorage.setItem(
       "jdjs_submission",
@@ -142,29 +158,14 @@ export default function PortalPage() {
         submittedAt: new Date().toISOString(),
         documentsCount: Object.keys(uploadedFiles).length,
         uploadedFiles,
+        uploadedPreviews,
       })
     );
-    router.push("/dashboard");
+    navigateTo("/dashboard", "Saving Credentials & Opening Student Portal...");
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f6f9] text-[#132337]">
-      {isSubmitting && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0c1826]/85 backdrop-blur-sm text-white">
-          <div className="h-14 w-14 rounded-2xl bg-[#162638] p-2 shadow-xl ring-2 ring-[#d4a037] animate-pulse">
-            <Image
-              src="/902388482_2035060637139785_7112406203382343773_n.png"
-              alt="JDJS University"
-              width={40}
-              height={40}
-              className="h-full w-full object-contain"
-            />
-          </div>
-          <p className="mt-3 text-xs uppercase tracking-[0.22em] text-[#d4a037] font-semibold">
-            Saving Credentials &amp; Opening Student Portal...
-          </p>
-        </div>
-      )}
 
       {/* Header */}
       <header className="sticky top-0 z-40 bg-white border-b border-[#132337]/10">
@@ -691,7 +692,7 @@ export default function PortalPage() {
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (file) {
-                            handleFileChange(doc.key, file.name);
+                            handleFileChange(doc.key, file);
                           }
                         }}
                         className="text-xs text-[#132337]/80 file:mr-3 file:rounded-md file:border-0 file:bg-[#132337] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0c1826] cursor-pointer"
@@ -705,10 +706,10 @@ export default function PortalPage() {
             <div className="mt-6 flex justify-end">
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isNavigating}
                 className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer disabled:opacity-75"
               >
-                {isSubmitting
+                {isNavigating
                   ? "Submitting..."
                   : "Save & Submit Credentials ›"}
               </button>

@@ -1,0 +1,1122 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import {
+  DEFAULT_EXAM_MONTHS,
+  DEFAULT_EXAM_SESSIONS,
+  HARDCODED_APPLICANTS,
+  HARDCODED_FACULTY,
+  type ExamMonth,
+  type ExamSessionConfig,
+  type HardcodedFaculty,
+} from "@/lib/db";
+import {
+  NotificationBell,
+  type NotificationItem,
+} from "@/app/components/NotificationBell";
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+function buildExamMonth(year: number, monthIndex: number): ExamMonth {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const startDayOfWeek = new Date(year, monthIndex, 1).getDay();
+  return {
+    year,
+    monthIndex,
+    label: `${MONTH_NAMES[monthIndex]} ${year}`,
+    daysInMonth,
+    startDayOfWeek,
+    availableDays: [],
+  };
+}
+
+const FACULTY_NOTIFICATIONS: NotificationItem[] = [
+  {
+    id: "f1",
+    title: "New Document Submission",
+    message:
+      "John David L. Perez uploaded 6 required Philippine college admission documents.",
+    timeAgo: "2m ago",
+    unread: true,
+  },
+  {
+    id: "f2",
+    title: "Exam Slot Selected",
+    message:
+      "John David L. Perez selected an entrance exam schedule for AY 2027–2028.",
+    timeAgo: "15m ago",
+    unread: true,
+  },
+  {
+    id: "f3",
+    title: "Scholarship Quota Reminder",
+    message: "Merit Scholarship screening batch closes on May 31, 2027.",
+    timeAgo: "1h ago",
+    unread: true,
+  },
+  {
+    id: "f4",
+    title: "Registrar Sync Complete",
+    message: "AY 2027–2028 Term 1 degree program capacities updated.",
+    timeAgo: "3h ago",
+    unread: false,
+  },
+  {
+    id: "f5",
+    title: "Testing Hall A Reserved",
+    message:
+      "Main Campus Testing Hall A confirmed for April–July Saturday exams.",
+    timeAgo: "1d ago",
+    unread: false,
+  },
+];
+
+const DOC_LABELS: Record<string, string> = {
+  form138: "Form 138 (SHS Report Card)",
+  form137: "Form 137 / SF10 (Permanent Record)",
+  psa: "PSA Birth Certificate",
+  goodMoral: "Certificate of Good Moral Character",
+  idPhoto: "2x2 ID Picture (White Background)",
+  shsDiploma: "SHS Diploma / Certificate of Graduation",
+};
+
+interface SharedApplicant {
+  id: string;
+  firstName: string;
+  middleName: string;
+  lastName: string;
+  email: string;
+  mobile: string;
+  intake: string;
+  program: string;
+  status: string;
+}
+
+export default function FacultyDashboardPage() {
+  const router = useRouter();
+  const [faculty, setFaculty] = useState<HardcodedFaculty>(
+    HARDCODED_FACULTY[0]
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeTab, setActiveTab] = useState<"exam-dates" | "applicants">(
+    "exam-dates"
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  // Exam schedule & sessions state
+  const [examMonths, setExamMonths] =
+    useState<ExamMonth[]>(DEFAULT_EXAM_MONTHS);
+  const [monthIdx, setMonthIdx] = useState(0);
+  const [sessions, setSessions] = useState<ExamSessionConfig>(
+    DEFAULT_EXAM_SESSIONS
+  );
+  const [datesSaved, setDatesSaved] = useState(false);
+
+  // Add Month Picker Modal state
+  const [showAddMonthModal, setShowAddMonthModal] = useState(false);
+  const [pickerYear, setPickerYear] = useState(2027);
+
+  // Application Dates state (under Exam Calendar)
+  const [appStart, setAppStart] = useState("2026-10-01");
+  const [appEnd, setAppEnd] = useState("2027-07-31");
+  const [scholarshipDeadline, setScholarshipDeadline] = useState("2027-04-30");
+  const [docsCutoff, setDocsCutoff] = useState("2027-06-15");
+  const [appSaved, setAppSaved] = useState(false);
+
+  // Shared applicants & centered file inspector modal state
+  const [applicants, setApplicants] = useState<SharedApplicant[]>(
+    HARDCODED_APPLICANTS.map((u) => ({
+      ...u,
+      status: "For Verification",
+    }))
+  );
+  const [selectedApplicant, setSelectedApplicant] =
+    useState<SharedApplicant | null>(null);
+  const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>(
+    {}
+  );
+  const [uploadedPreviews, setUploadedPreviews] = useState<
+    Record<string, string>
+  >({});
+  const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
+  const [inspectedDocKey, setInspectedDocKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const rawFac = sessionStorage.getItem("jdjs_faculty");
+    if (rawFac) {
+      try {
+        setFaculty(JSON.parse(rawFac) as HardcodedFaculty);
+      } catch {
+        // fallback
+      }
+    }
+    const rawMonths = localStorage.getItem("jdjs_exam_months");
+    if (rawMonths) {
+      try {
+        setExamMonths(JSON.parse(rawMonths) as ExamMonth[]);
+      } catch {
+        // fallback
+      }
+    }
+    const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+    if (rawSessions) {
+      try {
+        setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
+      } catch {
+        // fallback
+      }
+    }
+    const rawAppDates = localStorage.getItem("jdjs_app_dates");
+    if (rawAppDates) {
+      try {
+        const parsed = JSON.parse(rawAppDates) as Record<string, string>;
+        if (parsed.start) setAppStart(parsed.start);
+        if (parsed.end) setAppEnd(parsed.end);
+        if (parsed.scholarshipDeadline)
+          setScholarshipDeadline(parsed.scholarshipDeadline);
+        if (parsed.docsCutoff) setDocsCutoff(parsed.docsCutoff);
+      } catch {
+        // ignore
+      }
+    }
+
+    const rawReg = localStorage.getItem("jdjs_registered_applicants");
+    const defaultList: SharedApplicant[] = HARDCODED_APPLICANTS.map((u) => ({
+      ...u,
+      status:
+        localStorage.getItem(`jdjs_verified_${u.email}`) === "true"
+          ? "Verified & Approved"
+          : "For Verification",
+    }));
+    if (rawReg) {
+      try {
+        const regList = JSON.parse(rawReg) as SharedApplicant[];
+        const merged = [...regList, ...defaultList].filter(
+          (item, index, self) =>
+            index === self.findIndex((t) => t.email === item.email)
+        );
+        setApplicants(
+          merged.map((a) => ({
+            ...a,
+            status:
+              localStorage.getItem(`jdjs_verified_${a.email}`) === "true"
+                ? "Verified & Approved"
+                : a.status || "For Verification",
+          }))
+        );
+      } catch {
+        setApplicants(defaultList);
+      }
+    } else {
+      setApplicants(defaultList);
+    }
+
+    const rawSub = localStorage.getItem("jdjs_submission");
+    if (rawSub) {
+      try {
+        const parsed = JSON.parse(rawSub) as {
+          uploadedFiles?: Record<string, string>;
+          uploadedPreviews?: Record<string, string>;
+        };
+        if (parsed.uploadedFiles) setUploadedFiles(parsed.uploadedFiles);
+        if (parsed.uploadedPreviews)
+          setUploadedPreviews(parsed.uploadedPreviews);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const currentMonth = examMonths[monthIdx];
+
+  const isDayWithinAppWindow = (year: number, monthIndex: number, day: number) => {
+    const d = new Date(year, monthIndex, day);
+    const start = new Date(`${appStart}T00:00:00`);
+    const end = new Date(`${appEnd}T23:59:59`);
+    return d >= start && d <= end;
+  };
+
+  const isMonthWithinAppWindow = (year: number, monthIndex: number) => {
+    const monthStart = new Date(year, monthIndex, 1);
+    const monthEnd = new Date(year, monthIndex + 1, 0);
+    const start = new Date(`${appStart}T00:00:00`);
+    const end = new Date(`${appEnd}T23:59:59`);
+    return monthEnd >= start && monthStart <= end;
+  };
+
+  const toggleExamDay = (day: number) => {
+    if (!isDayWithinAppWindow(currentMonth.year, currentMonth.monthIndex, day)) {
+      return;
+    }
+    setDatesSaved(false);
+    setExamMonths((prev) =>
+      prev.map((m, idx) => {
+        if (idx !== monthIdx) return m;
+        const exists = m.availableDays.includes(day);
+        const updated = exists
+          ? m.availableDays.filter((d) => d !== day)
+          : [...m.availableDays, day].sort((a, b) => a - b);
+        return { ...m, availableDays: updated };
+      })
+    );
+  };
+
+  const handleSelectMonthFromPicker = (year: number, mIdx: number) => {
+    const existingIdx = examMonths.findIndex(
+      (m) => m.year === year && m.monthIndex === mIdx
+    );
+    if (existingIdx !== -1) {
+      setMonthIdx(existingIdx);
+      setShowAddMonthModal(false);
+      return;
+    }
+    const created = buildExamMonth(year, mIdx);
+    const nextList = [...examMonths, created].sort(
+      (a, b) => a.year * 12 + a.monthIndex - (b.year * 12 + b.monthIndex)
+    );
+    const newIdx = nextList.findIndex(
+      (m) => m.year === year && m.monthIndex === mIdx
+    );
+    setExamMonths(nextList);
+    setMonthIdx(newIdx);
+    setDatesSaved(false);
+    setShowAddMonthModal(false);
+  };
+
+  const handlePublishExamDates = () => {
+    localStorage.setItem("jdjs_exam_months", JSON.stringify(examMonths));
+    localStorage.setItem("jdjs_exam_sessions", JSON.stringify(sessions));
+    setDatesSaved(true);
+  };
+
+  const handleSaveAppDates = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    localStorage.setItem(
+      "jdjs_app_dates",
+      JSON.stringify({
+        start: appStart,
+        end: appEnd,
+        scholarshipDeadline,
+        docsCutoff,
+      })
+    );
+    setAppSaved(true);
+  };
+
+  const toggleVerifyApplicant = (email: string) => {
+    setApplicants((prev) =>
+      prev.map((app) => {
+        if (app.email !== email) return app;
+        const nextStatus =
+          app.status === "Verified & Approved"
+            ? "For Verification"
+            : "Verified & Approved";
+        localStorage.setItem(
+          `jdjs_verified_${email}`,
+          nextStatus === "Verified & Approved" ? "true" : "false"
+        );
+        if (selectedApplicant?.email === email) {
+          setSelectedApplicant({ ...app, status: nextStatus });
+        }
+        return { ...app, status: nextStatus };
+      })
+    );
+  };
+
+  const confirmLogout = () => {
+    sessionStorage.removeItem("jdjs_faculty");
+    router.push("/");
+  };
+
+  const filteredApplicants = applicants.filter((app) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      `${app.firstName} ${app.middleName} ${app.lastName}`
+        .toLowerCase()
+        .includes(q) ||
+      app.program.toLowerCase().includes(q) ||
+      app.email.toLowerCase().includes(q)
+    );
+  });
+
+  const leadingBlanks = Array.from({ length: currentMonth.startDayOfWeek });
+  const monthDays = Array.from(
+    { length: currentMonth.daysInMonth },
+    (_, i) => i + 1
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
+      {/* Confirm Logout Modal */}
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15">
+            <h2 className="font-serif text-xl font-semibold text-[#132337]">
+              Confirm Logout
+            </h2>
+            <p className="mt-2 text-xs sm:text-sm text-[#132337]/75 leading-relaxed">
+              Are you sure you want to log out of the Faculty Admin Portal?
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogout}
+                className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Confirm Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Month Calendar Pop-Up Modal */}
+      {showAddMonthModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15">
+            <div className="flex items-center justify-between pb-3 border-b border-[#132337]/10">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
+                  Synced to Application Window
+                </p>
+                <h2 className="font-serif text-xl font-semibold text-[#132337]">
+                  Select Month to Add
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddMonthModal(false)}
+                className="rounded-md border border-[#132337]/20 px-2.5 py-1 text-xs font-semibold hover:bg-[#f4f6f9] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs text-[#132337]/70">
+              Application Period: <strong>{appStart}</strong> to{" "}
+              <strong>{appEnd}</strong>. Only months within this window can be
+              added.
+            </p>
+
+            <div className="mt-4 flex items-center justify-center gap-2">
+              {[2026, 2027].map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => setPickerYear(yr)}
+                  className={`rounded-md px-4 py-1.5 text-xs font-semibold cursor-pointer ${
+                    pickerYear === yr
+                      ? "bg-[#132337] text-white"
+                      : "border border-[#132337]/20 text-[#132337] hover:bg-[#f4f6f9]"
+                  }`}
+                >
+                  {yr}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {MONTH_NAMES.map((name, idx) => {
+                const inWindow = isMonthWithinAppWindow(pickerYear, idx);
+                const alreadyAdded = examMonths.some(
+                  (m) => m.year === pickerYear && m.monthIndex === idx
+                );
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    disabled={!inWindow}
+                    onClick={() => handleSelectMonthFromPicker(pickerYear, idx)}
+                    className={`rounded-lg py-2.5 px-2 text-xs font-semibold border transition-colors ${
+                      alreadyAdded
+                        ? "bg-[#132337] text-white border-[#132337] cursor-pointer"
+                        : inWindow
+                        ? "bg-[#d4a037]/20 text-[#132337] border-[#d4a037] hover:bg-[#d4a037] cursor-pointer"
+                        : "bg-gray-100 text-gray-400 border-transparent cursor-not-allowed"
+                    }`}
+                  >
+                    {name.slice(0, 3)} {pickerYear}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Centered Applicant File Inspector Pop-Up Modal */}
+      {selectedApplicant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-4xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#132337]/15">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#132337]/10">
+              <div className="flex items-center gap-4">
+                {uploadedPreviews.idPhoto ? (
+                  <img
+                    src={uploadedPreviews.idPhoto}
+                    alt="Applicant 2x2 ID"
+                    className="h-16 w-16 rounded-xl object-cover ring-2 ring-[#d4a037]"
+                  />
+                ) : (
+                  <div className="h-16 w-16 rounded-xl bg-[#132337] text-[#d4a037] font-serif text-2xl font-bold flex items-center justify-center">
+                    {selectedApplicant.firstName.charAt(0)}
+                  </div>
+                )}
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
+                    Applicant File Inspector
+                  </p>
+                  <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                    {selectedApplicant.firstName} {selectedApplicant.middleName}{" "}
+                    {selectedApplicant.lastName}
+                  </h2>
+                  <p className="text-xs text-[#132337]/70">
+                    {selectedApplicant.program} • {selectedApplicant.mobile} •{" "}
+                    {selectedApplicant.email}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-start">
+                <button
+                  type="button"
+                  onClick={() => toggleVerifyApplicant(selectedApplicant.email)}
+                  className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  {selectedApplicant.status === "Verified & Approved"
+                    ? "Unverify"
+                    : "Verify Applicant"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedApplicant(null)}
+                  className="rounded-md border border-[#132337]/20 px-3 py-1.5 text-xs font-semibold hover:bg-[#f4f6f9] cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#132337]/65">
+                  Click a Document to Inspect &amp; Check
+                </p>
+                {Object.entries(DOC_LABELS).map(([key, label]) => {
+                  const fileName = uploadedFiles[key];
+                  const isChecked = !!checkedDocs[key];
+                  return (
+                    <div
+                      key={key}
+                      onClick={() => setInspectedDocKey(key)}
+                      className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                        inspectedDocKey === key
+                          ? "border-[#132337] bg-[#f4f6f9]"
+                          : "border-[#132337]/15 hover:border-[#d4a037]"
+                      }`}
+                    >
+                      <div>
+                        <p className="text-xs sm:text-sm font-semibold text-[#132337]">
+                          {label}
+                        </p>
+                        <p className="text-[11px] text-[#132337]/65 font-mono">
+                          {fileName || "No file attached yet"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCheckedDocs((prev) => ({
+                            ...prev,
+                            [key]: !prev[key],
+                          }));
+                        }}
+                        className={`rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer ${
+                          isChecked
+                            ? "bg-emerald-600 text-white"
+                            : "bg-[#132337]/10 text-[#132337]"
+                        }`}
+                      >
+                        {isChecked ? "✓ Checked" : "Mark Checked"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="lg:col-span-5 rounded-xl bg-[#f9fafb] border border-[#132337]/15 p-5 space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#d4a037]">
+                  Document Preview
+                </p>
+                {inspectedDocKey ? (
+                  <>
+                    <p className="font-serif text-lg font-semibold text-[#132337]">
+                      {DOC_LABELS[inspectedDocKey]}
+                    </p>
+                    <p className="text-xs font-mono text-[#132337]/70">
+                      File:{" "}
+                      {uploadedFiles[inspectedDocKey] || "Not uploaded yet"}
+                    </p>
+                    {uploadedPreviews[inspectedDocKey] ? (
+                      <img
+                        src={uploadedPreviews[inspectedDocKey]}
+                        alt={DOC_LABELS[inspectedDocKey]}
+                        className="mt-2 w-full max-h-64 object-contain rounded-lg border border-[#132337]/15 bg-white"
+                      />
+                    ) : (
+                      <div className="mt-2 rounded-lg border border-dashed border-[#132337]/25 bg-white p-8 text-center text-xs text-[#132337]/60">
+                        {uploadedFiles[inspectedDocKey]
+                          ? `Ready for Registrar review: ${uploadedFiles[inspectedDocKey]}`
+                          : "Applicant has not attached this document yet."}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-[#132337]/65">
+                    Select any document on the left to inspect its filename,
+                    preview image, and mark it as checked.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Fixed-Height Sidebar */}
+      <aside
+        className={`bg-[#132337] text-white flex flex-col justify-between lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto transition-all duration-300 ease-in-out shrink-0 ${
+          sidebarOpen
+            ? "w-full lg:w-72 opacity-100"
+            : "hidden lg:flex lg:w-0 lg:overflow-hidden lg:opacity-0"
+        }`}
+      >
+        <div className="w-full lg:w-72">
+          <div className="p-6 border-b border-white/10 flex items-center gap-3">
+            <div className="h-10 w-10 rounded-lg bg-[#162638] p-1 flex items-center justify-center ring-1 ring-white/15">
+              <Image
+                src="/902388482_2035060637139785_7112406203382343773_n.png"
+                alt="JDJS University Crest"
+                width={36}
+                height={36}
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div>
+              <p className="font-serif text-lg font-semibold leading-none">
+                JDJS University
+              </p>
+              <p className="text-[10px] uppercase tracking-[0.18em] text-[#d4a037] mt-1">
+                Faculty Admin
+              </p>
+            </div>
+          </div>
+
+          <div className="p-6 border-b border-white/10 bg-[#0c1826]/60">
+            <p className="text-[10px] uppercase tracking-[0.18em] text-white/50">
+              Administrator
+            </p>
+            <p className="mt-1 font-serif text-lg font-semibold text-white">
+              {faculty.title}
+            </p>
+            <p className="mt-1 text-xs text-[#d4a037]">{faculty.department}</p>
+          </div>
+
+          <nav className="p-4 space-y-1.5 text-sm">
+            <button
+              type="button"
+              onClick={() => setActiveTab("exam-dates")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "exam-dates"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Exam Date Manager
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("applicants")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "applicants"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Applicant Reviews
+            </button>
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-white/10 w-full lg:w-72">
+          <button
+            type="button"
+            onClick={() => setShowLogoutConfirm(true)}
+            className="w-full rounded-lg border border-white/20 py-2 text-xs font-semibold text-white hover:bg-white hover:text-[#132337] transition-colors cursor-pointer"
+          >
+            Log Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Header (No Search Bar here) */}
+        <header className="sticky top-0 z-30 bg-white border-b border-[#132337]/10 px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label="Toggle sidebar"
+              className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-[#132337]/15 text-[#132337] hover:bg-[#132337] hover:text-white transition-colors cursor-pointer"
+            >
+              <svg
+                className="h-5 w-5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 6h16M4 12h16M4 18h16"
+                />
+              </svg>
+            </button>
+
+            <span className="text-xs uppercase tracking-[0.2em] font-semibold text-[#132337]/75">
+              Learn • Grow • Achieve
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <NotificationBell items={FACULTY_NOTIFICATIONS} />
+            <span className="hidden sm:inline text-xs sm:text-sm font-medium text-[#132337]">
+              Welcome,{" "}
+              <span className="font-semibold">
+                {faculty.firstName} {faculty.lastName}
+              </span>
+            </span>
+            <div className="h-9 w-9 rounded-full bg-[#132337] text-[#d4a037] font-serif text-base font-bold flex items-center justify-center ring-2 ring-[#d4a037]/50">
+              {faculty.firstName.charAt(0).toUpperCase()}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-6 sm:p-8 max-w-6xl mx-auto w-full space-y-6">
+          {activeTab === "exam-dates" && (
+            <>
+              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                      Faculty Schedule Control
+                    </p>
+                    <h1 className="mt-1 font-serif text-2xl sm:text-3xl font-semibold text-[#132337]">
+                      Configure Official Exam Dates &amp; Sessions
+                    </h1>
+                    <p className="mt-1 text-xs text-[#132337]/65">
+                      Exam dates are synced to your Application Period ({appStart}{" "}
+                      to {appEnd}). Publishing updates the Student Exam
+                      Calendar.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handlePublishExamDates}
+                    className="shrink-0 rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2.5 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Publish Exam Dates
+                  </button>
+                </div>
+
+                {datesSaved && (
+                  <div className="mt-5 rounded-xl bg-[#132337] text-white px-5 py-3 text-xs font-medium border-l-4 border-[#d4a037]">
+                    Exam dates and session times published! Students can now
+                    select them on their Exam Calendar.
+                  </div>
+                )}
+
+                <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  <div className="lg:col-span-8 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <h2 className="font-serif text-xl font-semibold text-[#132337]">
+                        {currentMonth.label}
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {examMonths.map((m, idx) => (
+                          <button
+                            key={m.label}
+                            type="button"
+                            onClick={() => setMonthIdx(idx)}
+                            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                              monthIdx === idx
+                                ? "bg-[#132337] text-white"
+                                : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
+                            }`}
+                          >
+                            {m.label.split(" ")[0]}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setShowAddMonthModal(true)}
+                          className="rounded-md bg-[#d4a037]/20 hover:bg-[#d4a037] text-[#132337] border border-[#d4a037] px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          + Add Month
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase tracking-wider text-[#132337]/55 mb-2">
+                      {WEEKDAYS.map((day) => (
+                        <div key={day} className="py-1.5">
+                          {day}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {leadingBlanks.map((_, i) => (
+                        <div key={`blank-${i}`} className="h-11 rounded-lg" />
+                      ))}
+                      {monthDays.map((day) => {
+                        const inWindow = isDayWithinAppWindow(
+                          currentMonth.year,
+                          currentMonth.monthIndex,
+                          day
+                        );
+                        const isEnabled =
+                          currentMonth.availableDays.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            disabled={!inWindow}
+                            onClick={() => toggleExamDay(day)}
+                            className={`h-11 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
+                              !inWindow
+                                ? "bg-gray-100 text-gray-300 border border-transparent cursor-not-allowed"
+                                : isEnabled
+                                ? "bg-[#132337] text-white ring-2 ring-[#d4a037] cursor-pointer"
+                                : "bg-white text-[#132337]/75 border border-[#132337]/10 hover:border-[#d4a037] cursor-pointer"
+                            }`}
+                          >
+                            <span>{day}</span>
+                            {isEnabled && inWindow && (
+                              <span className="h-1 w-1 rounded-full bg-[#d4a037] mt-0.5" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Right Side: Active Dates + Morning / Afternoon Sessions */}
+                  <div className="lg:col-span-4 space-y-4">
+                    <div className="rounded-xl bg-[#132337] text-white p-5 space-y-3 border-l-4 border-[#d4a037]">
+                      <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-semibold">
+                        Active Dates in {currentMonth.label}
+                      </p>
+                      {currentMonth.availableDays.length === 0 ? (
+                        <p className="text-xs text-white/70">
+                          No exam dates selected for this month yet.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {currentMonth.availableDays.map((d) => (
+                            <span
+                              key={d}
+                              className="rounded-md bg-white/10 px-3 py-1 text-xs font-medium text-[#d4a037]"
+                            >
+                              {currentMonth.label.split(" ")[0]} {d},{" "}
+                              {currentMonth.year}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb] space-y-4">
+                      <p className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
+                        Morning &amp; Afternoon Sessions
+                      </p>
+
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sessions.morningEnabled}
+                            onChange={(e) => {
+                              setSessions((prev) => ({
+                                ...prev,
+                                morningEnabled: e.target.checked,
+                              }));
+                              setDatesSaved(false);
+                            }}
+                          />
+                          <span>Enable Morning Session</span>
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!sessions.morningEnabled}
+                          value={sessions.morningTime}
+                          onChange={(e) => {
+                            setSessions((prev) => ({
+                              ...prev,
+                              morningTime: e.target.value,
+                            }));
+                            setDatesSaved(false);
+                          }}
+                          className="w-full rounded-md border border-[#132337]/20 bg-white px-3 py-1.5 text-xs disabled:opacity-50"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sessions.afternoonEnabled}
+                            onChange={(e) => {
+                              setSessions((prev) => ({
+                                ...prev,
+                                afternoonEnabled: e.target.checked,
+                              }));
+                              setDatesSaved(false);
+                            }}
+                          />
+                          <span>Enable Afternoon Session</span>
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!sessions.afternoonEnabled}
+                          value={sessions.afternoonTime}
+                          onChange={(e) => {
+                            setSessions((prev) => ({
+                              ...prev,
+                              afternoonTime: e.target.value,
+                            }));
+                            setDatesSaved(false);
+                          }}
+                          className="w-full rounded-md border border-[#132337]/20 bg-white px-3 py-1.5 text-xs disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Application Dates Section Under Exam Calendar */}
+              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                  Admissions Window &amp; Deadlines
+                </p>
+                <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+                  AY 2027–2028 Application Dates
+                </h2>
+                <p className="mt-1 text-xs text-[#132337]/65">
+                  Configure the application period, merit scholarship deadline,
+                  and document submission cutoff. Exam calendar months and dates
+                  sync automatically with this window.
+                </p>
+
+                <form onSubmit={handleSaveAppDates} className="mt-6 space-y-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Applications Open Date
+                      </label>
+                      <input
+                        required
+                        type="date"
+                        value={appStart}
+                        onChange={(e) => {
+                          setAppStart(e.target.value);
+                          setAppSaved(false);
+                        }}
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Applications Close Date
+                      </label>
+                      <input
+                        required
+                        type="date"
+                        value={appEnd}
+                        onChange={(e) => {
+                          setAppEnd(e.target.value);
+                          setAppSaved(false);
+                        }}
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Merit Scholarship Filing Deadline
+                      </label>
+                      <input
+                        required
+                        type="date"
+                        value={scholarshipDeadline}
+                        onChange={(e) => {
+                          setScholarshipDeadline(e.target.value);
+                          setAppSaved(false);
+                        }}
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Document Submission Cutoff
+                      </label>
+                      <input
+                        required
+                        type="date"
+                        value={docsCutoff}
+                        onChange={(e) => {
+                          setDocsCutoff(e.target.value);
+                          setAppSaved(false);
+                        }}
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {appSaved && (
+                    <div className="rounded-xl bg-[#132337] text-white px-4 py-3 text-xs font-medium border-l-4 border-[#d4a037]">
+                      Application dates saved and synced with the Exam Calendar!
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                  >
+                    Save Application Dates
+                  </button>
+                </form>
+              </section>
+            </>
+          )}
+
+          {activeTab === "applicants" && (
+            <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-[#132337]/10">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                    Shared Applicant Submissions
+                  </p>
+                  <h1 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+                    College Applicant Review Queue
+                  </h1>
+                </div>
+
+                {/* Search Bar at the top of Applicant Review Queue */}
+                <div className="w-full md:w-80">
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search applicant name, program, or email..."
+                    className="w-full rounded-full border border-[#132337]/20 bg-[#f4f6f9] px-4 py-2 text-xs sm:text-sm focus:bg-white focus:border-[#132337] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-6 overflow-x-auto">
+                <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#132337]/15 text-[11px] uppercase tracking-wider text-[#132337]/60">
+                      <th className="py-3 pr-4">Applicant Name</th>
+                      <th className="py-3 pr-4">Program</th>
+                      <th className="py-3 pr-4">Intake</th>
+                      <th className="py-3 pr-4">Status</th>
+                      <th className="py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredApplicants.map((app) => (
+                      <tr
+                        key={app.email}
+                        className="border-b border-[#132337]/10"
+                      >
+                        <td className="py-4 pr-4">
+                          <p className="font-semibold">
+                            {app.firstName} {app.middleName} {app.lastName}
+                          </p>
+                          <p className="text-[11px] text-[#132337]/60">
+                            {app.email}
+                          </p>
+                        </td>
+                        <td className="py-4 pr-4">{app.program}</td>
+                        <td className="py-4 pr-4">{app.intake}</td>
+                        <td className="py-4 pr-4">
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                              app.status === "Verified & Approved"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {app.status}
+                          </span>
+                        </td>
+                        <td className="py-4 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedApplicant(app)}
+                            className="rounded-md border border-[#132337]/25 px-3 py-1.5 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
+                          >
+                            Inspect Files
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleVerifyApplicant(app.email)}
+                            className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                          >
+                            {app.status === "Verified & Approved"
+                              ? "Unverify"
+                              : "Verify"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

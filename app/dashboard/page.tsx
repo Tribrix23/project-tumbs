@@ -3,47 +3,52 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { HARDCODED_APPLICANTS, type HardcodedUser } from "@/lib/db";
+import {
+  DEFAULT_EXAM_MONTHS,
+  DEFAULT_EXAM_SESSIONS,
+  HARDCODED_APPLICANTS,
+  type ExamMonth,
+  type ExamSessionConfig,
+  type HardcodedUser,
+} from "@/lib/db";
+import {
+  NotificationBell,
+  type NotificationItem,
+} from "@/app/components/NotificationBell";
 
-interface ExamMonth {
-  year: number;
-  monthIndex: number;
-  label: string;
-  daysInMonth: number;
-  startDayOfWeek: number;
-  availableDays: number[];
-}
-
-const EXAM_MONTHS: ExamMonth[] = [
+const STUDENT_NOTIFICATIONS: NotificationItem[] = [
   {
-    year: 2027,
-    monthIndex: 3,
-    label: "April 2027",
-    daysInMonth: 30,
-    startDayOfWeek: 4,
-    availableDays: [10, 17, 24],
+    id: "s1",
+    title: "Application Credentials Submitted",
+    message:
+      "Your family background, SHS details, and admission documents have been received.",
+    timeAgo: "2m ago",
+    unread: true,
   },
   {
-    year: 2027,
-    monthIndex: 4,
-    label: "May 2027",
-    daysInMonth: 31,
-    startDayOfWeek: 6,
-    availableDays: [8, 15, 22],
+    id: "s2",
+    title: "Select Your Entrance Exam Date",
+    message:
+      "Official AY 2027–2028 exam dates are now open on your Exam Calendar.",
+    timeAgo: "10m ago",
+    unread: true,
   },
   {
-    year: 2027,
-    monthIndex: 5,
-    label: "June 2027",
-    daysInMonth: 30,
-    startDayOfWeek: 2,
-    availableDays: [5, 12, 19],
+    id: "s3",
+    title: "Email Notification Enabled",
+    message:
+      "You will receive an email update once the Registrar verifies your records.",
+    timeAgo: "1h ago",
+    unread: false,
   },
-];
-
-const EXAM_TIME_SLOTS = [
-  "8:00 AM – 11:00 AM (Morning Session)",
-  "1:00 PM – 4:00 PM (Afternoon Session)",
+  {
+    id: "s4",
+    title: "Merit Scholarship Screening",
+    message:
+      "Top entrance examinees qualify for up to 100% tuition grants.",
+    timeAgo: "1d ago",
+    unread: false,
+  },
 ];
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -92,9 +97,17 @@ export default function DashboardPage() {
   >("overview");
 
   // Calendar state
+  const [examMonths, setExamMonths] =
+    useState<ExamMonth[]>(DEFAULT_EXAM_MONTHS);
+  const [sessions, setSessions] = useState<ExamSessionConfig>(
+    DEFAULT_EXAM_SESSIONS
+  );
   const [monthIdx, setMonthIdx] = useState(0);
   const [selectedDay, setSelectedDay] = useState<number>(17);
-  const [selectedTime, setSelectedTime] = useState<string>(EXAM_TIME_SLOTS[0]);
+  const [selectedTime, setSelectedTime] = useState<string>(
+    `${DEFAULT_EXAM_SESSIONS.morningTime} (Morning Session)`
+  );
+  const [isVerified, setIsVerified] = useState(false);
   const [confirmedSchedule, setConfirmedSchedule] = useState<{
     dateLabel: string;
     time: string;
@@ -127,6 +140,39 @@ export default function DashboardPage() {
         // ignore
       }
     }
+    const rawMonths = localStorage.getItem("jdjs_exam_months");
+    if (rawMonths) {
+      try {
+        const parsed = JSON.parse(rawMonths) as ExamMonth[];
+        setExamMonths(parsed);
+        if (parsed[0]?.availableDays[0]) {
+          setSelectedDay(parsed[0].availableDays[0]);
+        }
+      } catch {
+        // fallback
+      }
+    }
+    const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+    if (rawSessions) {
+      try {
+        const parsed = JSON.parse(rawSessions) as ExamSessionConfig;
+        setSessions(parsed);
+        if (parsed.morningEnabled) {
+          setSelectedTime(`${parsed.morningTime} (Morning Session)`);
+        } else if (parsed.afternoonEnabled) {
+          setSelectedTime(`${parsed.afternoonTime} (Afternoon Session)`);
+        }
+      } catch {
+        // fallback
+      }
+    }
+    const rawUserForVerify = sessionStorage.getItem("jdjs_applicant");
+    const activeEmail = rawUserForVerify
+      ? (JSON.parse(rawUserForVerify) as HardcodedUser).email
+      : HARDCODED_APPLICANTS[0].email;
+    if (localStorage.getItem(`jdjs_verified_${activeEmail}`) === "true") {
+      setIsVerified(true);
+    }
     const rawSub = localStorage.getItem("jdjs_submission");
     if (rawSub) {
       try {
@@ -142,11 +188,19 @@ export default function DashboardPage() {
     }
   }, []);
 
-  const currentMonth = EXAM_MONTHS[monthIdx];
+  const activeTimeSlots: string[] = [];
+  if (sessions.morningEnabled) {
+    activeTimeSlots.push(`${sessions.morningTime} (Morning Session)`);
+  }
+  if (sessions.afternoonEnabled) {
+    activeTimeSlots.push(`${sessions.afternoonTime} (Afternoon Session)`);
+  }
+
+  const currentMonth = examMonths[monthIdx];
 
   const handleMonthChange = (nextIdx: number) => {
     setMonthIdx(nextIdx);
-    setSelectedDay(EXAM_MONTHS[nextIdx].availableDays[0]);
+    setSelectedDay(examMonths[nextIdx].availableDays[0] ?? 1);
   };
 
   const handleSetDate = () => {
@@ -277,7 +331,7 @@ export default function DashboardPage() {
               {currentMonth.label}
             </h3>
             <div className="flex items-center gap-1.5">
-              {EXAM_MONTHS.map((m, idx) => (
+              {examMonths.map((m, idx) => (
                 <button
                   key={m.label}
                   type="button"
@@ -354,7 +408,7 @@ export default function DashboardPage() {
               Choose Exam Time Slot
             </label>
             <div className="space-y-2">
-              {EXAM_TIME_SLOTS.map((slot) => (
+              {activeTimeSlots.map((slot) => (
                 <label
                   key={slot}
                   className={`flex items-center gap-3 rounded-lg border p-3 text-xs font-medium cursor-pointer transition-colors ${
@@ -568,6 +622,7 @@ export default function DashboardPage() {
           </button>
 
           <div className="flex items-center gap-3">
+            <NotificationBell items={STUDENT_NOTIFICATIONS} />
             <span className="text-xs sm:text-sm font-medium text-[#132337]">
               Welcome,{" "}
               <span className="font-semibold">
@@ -631,7 +686,9 @@ export default function DashboardPage() {
                       <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
                         <span className="text-[#132337]/60">Status</span>
                         <span className="font-semibold text-emerald-700 text-right">
-                          For Registrar Verification
+                          {isVerified
+                            ? "Verified & Approved"
+                            : "For Registrar Verification"}
                         </span>
                       </div>
                       <div className="flex justify-between gap-2">

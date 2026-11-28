@@ -3,7 +3,74 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useNavigationLoader } from "@/app/components/NavigationProvider";
+
+const DEGREE_GROUPS = [
+  {
+    college: "College of Computing & Engineering",
+    programs: [
+      "BS Computer Science",
+      "BS Information Technology",
+      "BS Computer Engineering & Robotics",
+      "BS Data Science & Artificial Intelligence",
+      "BS Cybersecurity",
+      "BS Software Engineering",
+      "BS Civil Engineering",
+    ],
+  },
+  {
+    college: "College of Business & Architecture",
+    programs: [
+      "BS Business Administration",
+      "BS Accountancy",
+      "BS Innovation & Entrepreneurship",
+      "BS Architecture",
+    ],
+  },
+  {
+    college: "College of Health & Liberal Arts",
+    programs: ["BS Nursing", "BS Psychology", "AB Communication"],
+  },
+];
+
+const CALENDAR_EVENTS = [
+  {
+    day: 10,
+    dateLabel: "April 10, 2027",
+    title: "Entrance Examination – Batch 1",
+    time: "8:00 AM – 11:00 AM & 1:00 PM – 4:00 PM",
+    location: "JDJS University Main Campus – Testing Hall A",
+    description:
+      "First official college admission testing date for AY 2027–2028 applicants.",
+  },
+  {
+    day: 17,
+    dateLabel: "April 17, 2027",
+    title: "Entrance Examination – Batch 2",
+    time: "8:00 AM – 11:00 AM & 1:00 PM – 4:00 PM",
+    location: "JDJS University Main Campus – Testing Hall A",
+    description:
+      "Second official college admission testing date and merit scholarship screening.",
+  },
+  {
+    day: 24,
+    dateLabel: "April 24, 2027",
+    title: "Entrance Examination – Batch 3",
+    time: "8:00 AM – 11:00 AM & 1:00 PM – 4:00 PM",
+    location: "JDJS University Main Campus – Testing Hall A",
+    description:
+      "Final April testing schedule for BS Computer Science, Engineering, and Business.",
+  },
+  {
+    day: 30,
+    dateLabel: "April 30, 2027",
+    title: "Early Credential Verification Deadline",
+    time: "5:00 PM Cutoff",
+    location: "Office of the Registrar / Online Portal",
+    description:
+      "Last day to upload Form 138, PSA Birth Certificate, and Good Moral Certificate for Batch 1–3.",
+  },
+];
 
 const HERO_SLIDES = [
   {
@@ -89,74 +156,285 @@ const RESEARCH_CARDS = [
 ];
 
 export default function Home() {
-  const router = useRouter();
+  const { navigateTo, isNavigating } = useNavigationLoader();
   const [heroSlide, setHeroSlide] = useState(0);
-  const [isNavigating, setIsNavigating] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"calendar" | "programs" | null>(
+    null
+  );
+  const [selectedCalEvent, setSelectedCalEvent] = useState(CALENDAR_EVENTS[0]);
 
   useEffect(() => {
-    setIsNavigating(false);
-    const resetLoading = () => setIsNavigating(false);
-    window.addEventListener("pageshow", resetLoading);
-    window.addEventListener("popstate", resetLoading);
-
     const timer = setInterval(() => {
       setHeroSlide((prev) => (prev === HERO_SLIDES.length - 1 ? 0 : prev + 1));
     }, 5000);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("pageshow", resetLoading);
-      window.removeEventListener("popstate", resetLoading);
-    };
+    return () => clearInterval(timer);
   }, []);
 
-  const handleApplyClick = () => {
-    setIsNavigating(true);
-    router.push("/apply");
+  const navigateWithLoader = (href: string, label: string) => {
+    navigateTo(href, label);
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#132337]">
-      {isNavigating && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0c1826]/85 backdrop-blur-sm text-white">
-          <div className="h-14 w-14 rounded-2xl bg-[#162638] p-2 shadow-xl ring-2 ring-[#d4a037] animate-pulse">
-            <Image
-              src="/902388482_2035060637139785_7112406203382343773_n.png"
-              alt="JDJS University"
-              width={40}
-              height={40}
-              className="h-full w-full object-contain"
-            />
-          </div>
-          <p className="mt-3 text-xs uppercase tracking-[0.22em] text-[#d4a037] font-semibold">
-            Opening JDJS Admissions...
-          </p>
-        </div>
-      )}
-      {/* Top Utility Bar — Deep Oxford Navy */}
-      <div className="bg-[#132337] text-white/90 text-xs border-b border-white/10">
+      {/* Top Utility Bar with Smooth Wide Hover Dropdowns */}
+      <div
+        className="relative z-50 bg-[#132337] text-white/90 text-xs border-b border-white/10"
+        onMouseLeave={() => setOpenMenu(null)}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-9 flex items-center justify-between">
-          <div className="flex items-center gap-5">
-            <a href="#campus-life" className="hover:text-[#d4a037] transition-colors">
+          <div className="flex items-center gap-5 h-full">
+            <a
+              href="#campus-life"
+              onMouseEnter={() => setOpenMenu(null)}
+              className="hover:text-[#d4a037] transition-colors"
+            >
               Campus Life
             </a>
-            <a href="#admissions" className="hover:text-[#d4a037] transition-colors">
-              Academic Calendar
-            </a>
-            <a href="#research" className="hidden sm:inline hover:text-[#d4a037] transition-colors">
-              Degree Programs
-            </a>
+            <button
+              type="button"
+              onMouseEnter={() => setOpenMenu("calendar")}
+              onClick={() =>
+                setOpenMenu((prev) =>
+                  prev === "calendar" ? null : "calendar"
+                )
+              }
+              className={`h-full flex items-center gap-1 transition-colors cursor-pointer ${
+                openMenu === "calendar"
+                  ? "text-[#d4a037] font-semibold"
+                  : "hover:text-[#d4a037]"
+              }`}
+            >
+              <span>Academic Calendar</span>
+              <span className="text-[10px]">▾</span>
+            </button>
+            <button
+              type="button"
+              onMouseEnter={() => setOpenMenu("programs")}
+              onClick={() =>
+                setOpenMenu((prev) =>
+                  prev === "programs" ? null : "programs"
+                )
+              }
+              className={`hidden sm:flex h-full items-center gap-1 transition-colors cursor-pointer ${
+                openMenu === "programs"
+                  ? "text-[#d4a037] font-semibold"
+                  : "hover:text-[#d4a037]"
+              }`}
+            >
+              <span>Degree Programs</span>
+              <span className="text-[10px]">▾</span>
+            </button>
           </div>
-          <div className="flex items-center gap-5">
-            <a href="#campus" className="hover:text-[#d4a037] transition-colors">
+          <div className="flex items-center gap-5 h-full">
+            <a
+              href="/login"
+              onMouseEnter={() => setOpenMenu(null)}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateWithLoader("/login", "Opening Student Login...");
+              }}
+              className="hover:text-[#d4a037] transition-colors"
+            >
               Students
             </a>
-            <a href="#research" className="hover:text-[#d4a037] transition-colors">
-              Faculty
+            <a
+              href="/faculty/login"
+              onMouseEnter={() => setOpenMenu(null)}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateWithLoader("/faculty/login", "Opening Faculty Admin...");
+              }}
+              className="hover:text-[#d4a037] transition-colors"
+            >
+              Faculty Admin
             </a>
-            <Link href="/apply" className="text-[#d4a037] font-medium hover:underline">
+            <a
+              href="/apply"
+              onMouseEnter={() => setOpenMenu(null)}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateWithLoader("/apply", "Opening JDJS Admissions...");
+              }}
+              className="text-[#d4a037] font-medium hover:underline"
+            >
               Apply here
-            </Link>
+            </a>
           </div>
+        </div>
+
+        {/* Wide Smooth Dropdown Panel */}
+        <div
+          className={`absolute left-0 right-0 top-full bg-white text-[#132337] shadow-2xl border-b border-[#132337]/15 transition-all duration-300 ease-out origin-top ${
+            openMenu
+              ? "opacity-100 translate-y-0 pointer-events-auto"
+              : "opacity-0 -translate-y-2 pointer-events-none"
+          }`}
+        >
+          {openMenu === "programs" && (
+            <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8">
+              <div className="flex items-center justify-between pb-4 mb-6 border-b border-[#132337]/10">
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-bold">
+                    Academic Offerings • AY 2027–2028
+                  </p>
+                  <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                    Undergraduate Degree Programs
+                  </h2>
+                </div>
+                <a
+                  href="/apply"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setOpenMenu(null);
+                    navigateWithLoader("/apply", "Opening JDJS Admissions...");
+                  }}
+                  className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors"
+                >
+                  Apply for a Program ›
+                </a>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                {DEGREE_GROUPS.map((group) => (
+                  <div key={group.college}>
+                    <h3 className="text-xs uppercase tracking-[0.15em] font-bold text-[#132337]/65 mb-3">
+                      {group.college}
+                    </h3>
+                    <ul className="space-y-2.5">
+                      {group.programs.map((prog) => (
+                        <li key={prog}>
+                          <a
+                            href="/apply"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setOpenMenu(null);
+                              navigateWithLoader(
+                                "/apply",
+                                "Opening JDJS Admissions..."
+                              );
+                            }}
+                            className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-[#132337] hover:bg-[#f4f6f9] hover:text-[#0c1826] transition-colors"
+                          >
+                            <span>{prog}</span>
+                            <span className="text-xs text-[#d4a037]">→</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {openMenu === "calendar" && (
+            <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                {/* Left Side: Visual April 2027 Calendar */}
+                <div className="lg:col-span-6 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="font-serif text-xl font-semibold text-[#132337]">
+                      April 2027 — Key Admissions Dates
+                    </h3>
+                    <span className="text-[11px] font-semibold text-[#d4a037] uppercase tracking-wider">
+                      AY 2027–2028
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase text-[#132337]/50 mb-2">
+                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+                      (d) => (
+                        <div key={d} className="py-1">
+                          {d}
+                        </div>
+                      )
+                    )}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {Array.from({ length: 4 }).map((_, i) => (
+                      <div key={`b-${i}`} className="h-10" />
+                    ))}
+                    {Array.from({ length: 30 }, (_, i) => i + 1).map((day) => {
+                      const ev = CALENDAR_EVENTS.find((e) => e.day === day);
+                      const isSelected = selectedCalEvent.day === day;
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onMouseEnter={() => {
+                            if (ev) setSelectedCalEvent(ev);
+                          }}
+                          onClick={() => {
+                            if (ev) setSelectedCalEvent(ev);
+                          }}
+                          className={`h-10 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
+                            isSelected
+                              ? "bg-[#132337] text-white ring-2 ring-[#d4a037] cursor-pointer"
+                              : ev
+                              ? "bg-[#d4a037]/25 text-[#132337] border border-[#d4a037] hover:bg-[#d4a037] cursor-pointer"
+                              : "bg-white text-[#132337]/40 cursor-default"
+                          }`}
+                        >
+                          <span>{day}</span>
+                          {ev && (
+                            <span
+                              className={`h-1 w-1 rounded-full mt-0.5 ${
+                                isSelected ? "bg-[#d4a037]" : "bg-[#132337]"
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right Side: Info Based on Selected Calendar Date */}
+                <div className="lg:col-span-6 space-y-4">
+                  <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                      {selectedCalEvent.dateLabel}
+                    </p>
+                    <h3 className="mt-1 font-serif text-2xl font-semibold">
+                      {selectedCalEvent.title}
+                    </h3>
+                    <p className="mt-2 text-sm text-white/85 leading-relaxed">
+                      {selectedCalEvent.description}
+                    </p>
+                    <div className="mt-4 pt-4 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-white/80">
+                      <p>
+                        <span className="text-white/55 block">Schedule</span>
+                        {selectedCalEvent.time}
+                      </p>
+                      <p>
+                        <span className="text-white/55 block">Location</span>
+                        {selectedCalEvent.location}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {CALENDAR_EVENTS.map((ev) => (
+                      <button
+                        key={ev.day}
+                        type="button"
+                        onClick={() => setSelectedCalEvent(ev)}
+                        className={`text-left rounded-lg border p-3 text-xs transition-colors cursor-pointer ${
+                          selectedCalEvent.day === ev.day
+                            ? "border-[#132337] bg-[#f4f6f9] font-semibold"
+                            : "border-[#132337]/15 hover:border-[#d4a037]"
+                        }`}
+                      >
+                        <span className="text-[#d4a037] font-bold block">
+                          {ev.dateLabel}
+                        </span>
+                        <span className="text-[#132337]">{ev.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -204,6 +482,10 @@ export default function Home() {
             </nav>
             <Link
               href="/login"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateWithLoader("/login", "Opening Student Login...");
+              }}
               className="text-sm font-semibold text-[#132337] border border-[#132337]/25 rounded-md px-4 py-1.5 hover:bg-[#132337] hover:text-white transition-colors"
             >
               Login ›
@@ -251,13 +533,43 @@ export default function Home() {
                 <div className="mt-8">
                   <button
                     type="button"
-                    onClick={handleApplyClick}
+                    onClick={() =>
+                      navigateWithLoader("/apply", "Opening JDJS Admissions...")
+                    }
                     disabled={isNavigating}
                     className="inline-flex items-center gap-3 rounded-full bg-[#d4a037] hover:bg-white text-[#0c1826] font-semibold text-sm sm:text-base pl-6 pr-3 py-2.5 shadow-lg shadow-black/25 transition-all duration-200 cursor-pointer disabled:opacity-80"
                   >
                     <span>{isNavigating ? "Loading..." : "Apply Now"}</span>
-                    <span className="h-7 w-7 rounded-full bg-[#132337] text-white flex items-center justify-center text-sm leading-none">
-                      {isNavigating ? "⟳" : "→"}
+                    <span className="h-7 w-7 rounded-full bg-[#132337] text-white flex items-center justify-center">
+                      {isNavigating ? (
+                        <svg
+                          className="h-3.5 w-3.5 animate-spin"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2.5}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                          />
+                        </svg>
+                      ) : (
+                        <svg
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2.5}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M5 12h14m-6-6l6 6-6 6"
+                          />
+                        </svg>
+                      )}
                     </span>
                   </button>
                 </div>
