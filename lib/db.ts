@@ -20,7 +20,6 @@ export interface HardcodedFaculty {
   department: string;
 }
 
-
 export interface ExamMonth {
   year: number;
   monthIndex: number;
