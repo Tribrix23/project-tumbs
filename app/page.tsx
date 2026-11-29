@@ -39,6 +39,7 @@ const DEGREE_GROUPS = [
   },
 ];
 
+
 const CALENDAR_EVENTS = [
   {
     day: 10,
