@@ -40,6 +40,7 @@ const REQUIRED_DOCUMENTS = [
   },
 ];
 
+
 export default function PortalPage() {
   const router = useRouter();
   const { navigateTo, isNavigating } = useNavigationLoader();
