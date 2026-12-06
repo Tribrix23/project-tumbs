@@ -1,0 +1,241 @@
+export type QuestionType =
+  | "multiple_choice"
+  | "checkboxes"
+  | "dropdown"
+  | "short_answer"
+  | "paragraph"
+  | "linear_scale"
+  | "true_false"
+  | "section_break";
+
+export interface AttachedLink {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface AttachedImage {
+  url: string; // Data URL or external URL
+  caption?: string;
+  alt?: string;
+}
+
+export interface QuestionOption {
+  id: string;
+  text: string; // Supports Markdown & LaTeX
+}
+
+export interface TestQuestion {
+  id: string;
+  type: QuestionType;
+  title: string; // Supports Markdown & LaTeX
+  description?: string; // Supports Markdown & LaTeX (optional helper/passage)
+  required: boolean;
+  points: number;
+  options: QuestionOption[];
+  correctOptionIds: string[]; // For MC, checkboxes, dropdown, true_false
+  correctTextAnswer?: string; // For short_answer auto-grading
+  scaleMin?: number;
+  scaleMax?: number;
+  scaleMinLabel?: string;
+  scaleMaxLabel?: string;
+  image?: AttachedImage;
+  links: AttachedLink[];
+  explanation?: string; // Supports Markdown & LaTeX
+  shuffleOptions?: boolean;
+}
+
+export interface AdmissionTest {
+  id: string;
+  title: string;
+  description: string; // Supports Markdown & LaTeX
+  subject: string;
+  status: "draft" | "published";
+  timeLimitMinutes: number; // 0 = untimed
+  passingPercentage: number;
+  shuffleQuestions: boolean;
+  shuffleOptions?: boolean;
+  autoGrade?: boolean;
+  showScoreImmediately: boolean;
+  allowBackNavigation?: boolean;
+  showProgressBar?: boolean;
+  customConfirmationMessage?: string;
+  updatedAt: string;
+  questions: TestQuestion[];
+}
+
+export interface QuestionResponseValue {
+  selectedOptionIds?: string[];
+  textAnswer?: string;
+  scaleValue?: number;
+  manualPoints?: number;
+}
+
+export interface AdmissionTestResponse {
+  id: string;
+  testId: string;
+  applicantName: string;
+  applicantEmail: string;
+  submittedAt: string;
+  durationSeconds: number;
+  answers: Record<string, QuestionResponseValue>;
+  autoScore: number;
+  totalPossiblePoints: number;
+}
+
+export const ADMISSION_TESTS_STORAGE_KEY = "jdjs_admission_tests";
+export const ADMISSION_RESPONSES_STORAGE_KEY = "jdjs_admission_test_responses";
+
+export function createId(prefix = "id"): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
+}
+
+export const DEFAULT_ADMISSION_TESTS: AdmissionTest[] = [
+  {
+    id: "jcat_2027_general",
+    title: "AY 2027–2028 College Admission Test (JCAT)",
+    description:
+      "Official entrance examination covering **Quantitative Reasoning**, **Scientific Literacy**, and **Analytical Writing**. You may use `$...$` for inline math and `$$...$$` for display equations.",
+    subject: "General Admissions",
+    status: "published",
+    timeLimitMinutes: 45,
+    passingPercentage: 70,
+    shuffleQuestions: false,
+    shuffleOptions: false,
+    autoGrade: true,
+    showScoreImmediately: true,
+    allowBackNavigation: true,
+    showProgressBar: true,
+    customConfirmationMessage:
+      "Thank you for completing the JDJS College Admission Test. Your submission has been recorded.",
+    updatedAt: "2026-12-06T12:00:00.000Z",
+    questions: [
+      {
+        id: "sec_math",
+        type: "section_break",
+        title: "Section 1: Mathematics & Quantitative Reasoning",
+        description:
+          "Solve each problem carefully. Standard algebraic and calculus identities apply.",
+        required: false,
+        points: 0,
+        options: [],
+        correctOptionIds: [],
+        links: [
+          {
+            id: "lnk_formula",
+            label: "Official JCAT Mathematics Formula Sheet",
+            url: "https://en.wikipedia.org/wiki/List_of_mathematical_identities",
+          },
+        ],
+      },
+      {
+        id: "q_quad",
+        type: "multiple_choice",
+        title:
+          "Find the sum of the roots of the quadratic equation $$2x^2 - 7x + 3 = 0$$",
+        description:
+          "Hint: For $ax^2 + bx + c = 0$, use Vieta's formula $r_1 + r_2 = -\\frac{b}{a}$.",
+        required: true,
+        points: 2,
+        options: [
+          { id: "opt_1", text: "$\\frac{7}{2}$" },
+          { id: "opt_2", text: "$-\\frac{7}{2}$" },
+          { id: "opt_3", text: "$\\frac{3}{2}$" },
+          { id: "opt_4", text: "$7$" },
+        ],
+        correctOptionIds: ["opt_1"],
+        links: [],
+        explanation:
+          "Using Vieta's formulas, the sum of the roots is $-\\frac{b}{a} = -\\frac{-7}{2} = \\frac{7}{2}$.",
+      },
+      {
+        id: "q_integral",
+        type: "checkboxes",
+        title:
+          "Which of the following statements are **true** regarding the function $f(x) = x^2 + 2x + 1$?",
+        description: "Select **all** correct statements.",
+        required: true,
+        points: 3,
+        options: [
+          { id: "opt_a", text: "It factors as $(x + 1)^2$" },
+          { id: "opt_b", text: "Its vertex is at $(-1, 0)$" },
+          { id: "opt_c", text: "$\\int_0^1 f(x)\\,dx = \\frac{7}{3}$" },
+          { id: "opt_d", text: "It has two distinct real roots" },
+        ],
+        correctOptionIds: ["opt_a", "opt_b", "opt_c"],
+        links: [],
+        explanation:
+          "Since $f(x) = (x+1)^2$, it has a repeated root at $x=-1$ (vertex $(-1,0)$), and $\\int_0^1 (x^2+2x+1)\\,dx = \\left[\\frac{x^3}{3}+x^2+x\\right]_0^1 = \\frac{7}{3}$.",
+      },
+      {
+        id: "q_short_calc",
+        type: "short_answer",
+        title:
+          "Evaluate the limit: $$\\lim_{x \\to 0} \\frac{\\sin(3x)}{x}$$",
+        description: "Enter a single integer.",
+        required: true,
+        points: 2,
+        options: [],
+        correctOptionIds: [],
+        correctTextAnswer: "3",
+        links: [],
+        explanation:
+          "Using $\\lim_{u \\to 0} \\frac{\\sin u}{u} = 1$, we rewrite as $3 \\cdot \\lim_{x \\to 0} \\frac{\\sin(3x)}{3x} = 3$.",
+      },
+      {
+        id: "sec_essay",
+        type: "section_break",
+        title: "Section 2: Analytical Reading & Essay",
+        description:
+          "Review the attached reading reference and provide a concise, structured response.",
+        required: false,
+        points: 0,
+        options: [],
+        correctOptionIds: [],
+        links: [],
+      },
+      {
+        id: "q_essay",
+        type: "paragraph",
+        title:
+          "In 150–250 words, explain how **data literacy** and ethical reasoning should guide the adoption of AI in Philippine higher education.",
+        description:
+          "Your response will be evaluated by the Admissions Committee for clarity, structure, and critical thinking.",
+        required: true,
+        points: 5,
+        options: [],
+        correctOptionIds: [],
+        links: [
+          {
+            id: "lnk_unesco",
+            label: "UNESCO AI in Education Guidance",
+            url: "https://www.unesco.org/en/digital-education/artificial-intelligence",
+          },
+        ],
+      },
+    ],
+  },
+];
+
+export const DEFAULT_ADMISSION_RESPONSES: AdmissionTestResponse[] = [
+  {
+    id: "resp_sample_1",
+    testId: "jcat_2027_general",
+    applicantName: "John David L. Perez",
+    applicantEmail: "applicant@jdjs.edu",
+    submittedAt: "2026-12-06T10:15:00.000Z",
+    durationSeconds: 1120,
+    answers: {
+      q_quad: { selectedOptionIds: ["opt_1"] },
+      q_integral: { selectedOptionIds: ["opt_a", "opt_b", "opt_c"] },
+      q_short_calc: { textAnswer: "3" },
+      q_essay: {
+        textAnswer:
+          "Data literacy empowers students and faculty to critically evaluate algorithmic outputs, understand bias in training datasets, and protect student privacy while using AI as an assistive learning tool.",
+        manualPoints: 5,
+      },
+    },
+    autoScore: 7,
+    totalPossiblePoints: 12,
+  },
+];

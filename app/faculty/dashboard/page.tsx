@@ -16,6 +16,7 @@ import {
   NotificationBell,
   type NotificationItem,
 } from "@/app/components/NotificationBell";
+import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -115,9 +116,9 @@ export default function FacultyDashboardPage() {
     HARDCODED_FACULTY[0]
   );
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeTab, setActiveTab] = useState<"exam-dates" | "applicants">(
-    "exam-dates"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "exam-dates" | "applicants" | "admission-test"
+  >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
@@ -671,6 +672,17 @@ export default function FacultyDashboardPage() {
             >
               Applicant Reviews
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("admission-test")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "admission-test"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Admission Test Builder
+            </button>
           </nav>
         </div>
 
@@ -1115,6 +1127,8 @@ export default function FacultyDashboardPage() {
               </div>
             </section>
           )}
+
+          {activeTab === "admission-test" && <AdmissionTestBuilder />}
         </main>
       </div>
     </div>
