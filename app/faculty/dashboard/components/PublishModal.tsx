@@ -33,7 +33,6 @@ function summarizeQuestion(q: TestQuestion): string[] {
   details.push(`Type: ${q.type.replace("_", " ")}`);
   if (q.type !== "section_break") {
     details.push(`Points: ${q.points}`);
-    details.push(`Required: ${q.required ? "Yes" : "No"}`);
   }
   if (q.options.length > 0) {
     details.push(
@@ -279,17 +278,18 @@ export function PublishModal({
           </span>
         </div>
 
+        {/* Fixed Column Headers (outside scroll container so nothing layers behind) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 px-6 py-3 bg-white border-b border-[#132337]/10 shrink-0">
+          <div className="rounded-lg bg-[#f4f6f9] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#132337]/70">
+            Currently Published
+          </div>
+          <div className="rounded-lg bg-[#d4a037]/15 px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#9c6e12]">
+            New Changes (To Be Published)
+          </div>
+        </div>
+
         {/* Scrollable Side-by-Side Diff Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Column Headers */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sticky top-0 z-10 bg-white pb-2 border-b border-[#132337]/10">
-            <div className="rounded-lg bg-[#f4f6f9] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#132337]/70">
-              Currently Published
-            </div>
-            <div className="rounded-lg bg-[#d4a037]/15 px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#9c6e12]">
-              New Changes (To Be Published)
-            </div>
-          </div>
 
           {/* Metadata / Settings Diff */}
           {settingDiffs.length > 0 && (
@@ -425,31 +425,21 @@ export function PublishModal({
         </div>
 
         {/* Lower-Right Action Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-[#132337]/10 bg-[#f4f6f9]">
+        <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-[#132337]/10 bg-[#f4f6f9]">
           <button
             type="button"
-            onClick={onConfirmUnpublish}
-            className="rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+            onClick={onClose}
+            className="rounded-lg border border-[#132337]/20 bg-white px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
           >
-            Unpublish Test
+            Close
           </button>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[#132337]/20 bg-white px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={onConfirmPublish}
-              className="rounded-lg bg-[#132337] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0c1826] cursor-pointer shadow-sm"
-            >
-              Publish Changes
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onConfirmPublish}
+            className="rounded-lg bg-[#132337] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0c1826] cursor-pointer shadow-sm"
+          >
+            Publish Changes
+          </button>
         </div>
       </div>
     </div>

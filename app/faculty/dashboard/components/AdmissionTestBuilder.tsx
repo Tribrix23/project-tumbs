@@ -189,13 +189,19 @@ export function AdmissionTestBuilder() {
     );
   }, [activeTest, publishedSnapshot]);
 
+  const handleUnpublishButtonClick = () => {
+    setPublishModalMode("confirm-unpublish");
+  };
+
   const handlePublishButtonClick = () => {
+    setPublishModalMode("confirm-publish");
+  };
+
+  const handleSaveAndPublishClick = () => {
     if (activeTest.status !== "published") {
       setPublishModalMode("confirm-publish");
     } else if (hasUnpublishedChanges) {
       setPublishModalMode("review-changes");
-    } else {
-      setPublishModalMode("confirm-unpublish");
     }
   };
 
@@ -374,15 +380,7 @@ export function AdmissionTestBuilder() {
     });
   };
 
-  const handleManualSave = () => {
-    localStorage.setItem(ADMISSION_TESTS_STORAGE_KEY, JSON.stringify(tests));
-    localStorage.setItem(
-      ADMISSION_RESPONSES_STORAGE_KEY,
-      JSON.stringify(responses)
-    );
-    setSaveNotice("All changes saved locally.");
-    setTimeout(() => setSaveNotice(""), 2500);
-  };
+
 
   const computeResponseTotal = useCallback(
     (resp: AdmissionTestResponse) => {
@@ -554,29 +552,34 @@ export function AdmissionTestBuilder() {
             </span>
             <button
               type="button"
-              onClick={handlePublishButtonClick}
+              onClick={
+                activeTest.status === "published"
+                  ? handleUnpublishButtonClick
+                  : handlePublishButtonClick
+              }
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 activeTest.status === "published"
                   ? "border-[#132337]/20 bg-white text-[#132337] hover:bg-[#f4f6f9]"
                   : "border-[#132337] bg-[#132337] text-white hover:bg-[#0c1826]"
               }`}
             >
-              {hasUnpublishedChanges && (
-                <span
-                  className="h-2 w-2 rounded-full bg-amber-500"
-                  title="Unpublished changes"
-                />
-              )}
               <span>
                 {activeTest.status === "published" ? "Unpublish" : "Publish"}
               </span>
             </button>
             <button
               type="button"
-              onClick={handleManualSave}
-              className="rounded-lg bg-[#d4a037] px-3.5 py-1.5 text-xs font-bold text-[#0c1826] hover:bg-[#c3902c] cursor-pointer"
+              disabled={
+                activeTest.status === "published" && !hasUnpublishedChanges
+              }
+              onClick={handleSaveAndPublishClick}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                activeTest.status === "published" && !hasUnpublishedChanges
+                  ? "bg-gray-200 text-gray-400 cursor-not-allowed"
+                  : "bg-[#d4a037] text-[#0c1826] hover:bg-[#c3902c] cursor-pointer"
+              }`}
             >
-              Save Form
+              Save &amp; Publish
             </button>
           </div>
         </div>
@@ -1270,26 +1273,55 @@ export function AdmissionTestBuilder() {
               />
             </label>
 
-            <div className="rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 space-y-1.5">
-              <label className="block text-sm font-semibold text-[#132337]">
-                Custom Confirmation Message
-              </label>
-              <p className="text-xs text-[#132337]/65">
-                Shown to applicants after submission when immediate score
-                display is turned off.
-              </p>
-              <textarea
-                rows={2}
-                value={activeTest.customConfirmationMessage ?? ""}
-                onChange={(e) =>
-                  updateActiveTest((t) => ({
-                    ...t,
-                    customConfirmationMessage: e.target.value,
-                  }))
-                }
-                placeholder="Thank you for completing the admission test. Your responses are under review."
-                className="mt-1.5 w-full rounded-lg border border-[#132337]/20 bg-white p-2.5 text-xs sm:text-sm focus:border-[#d4a037] focus:outline-none"
-              />
+            <div className="rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 space-y-3">
+              <div>
+                <label className="block text-sm font-semibold text-[#132337]">
+                  Post-Submission Status Badge
+                </label>
+                <p className="text-xs text-[#132337]/65">
+                  Short label shown on the submitted screen when immediate
+                  scoring is turned off.
+                </p>
+                <input
+                  type="text"
+                  value={
+                    activeTest.customStatusBadge ?? "Pending Committee Review"
+                  }
+                  onChange={(e) =>
+                    updateActiveTest((t) => ({
+                      ...t,
+                      customStatusBadge: e.target.value,
+                    }))
+                  }
+                  placeholder="Pending Committee Review"
+                  className="mt-1.5 w-full rounded-lg border border-[#132337]/20 bg-white px-3 py-2 text-xs sm:text-sm focus:border-[#d4a037] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-[#132337]">
+                  Post-Submission Message
+                </label>
+                <p className="text-xs text-[#132337]/65">
+                  Message displayed to applicants after they submit the test
+                  (supports Markdown &amp; links).
+                </p>
+                <textarea
+                  rows={3}
+                  value={
+                    activeTest.customConfirmationMessage ??
+                    "Your responses have been recorded and will be reviewed by the Admissions Committee."
+                  }
+                  onChange={(e) =>
+                    updateActiveTest((t) => ({
+                      ...t,
+                      customConfirmationMessage: e.target.value,
+                    }))
+                  }
+                  placeholder="Your responses have been recorded and will be reviewed by the Admissions Committee."
+                  className="mt-1.5 w-full rounded-lg border border-[#132337]/20 bg-white p-2.5 text-xs sm:text-sm focus:border-[#d4a037] focus:outline-none"
+                />
+              </div>
             </div>
           </div>
         </section>

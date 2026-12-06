@@ -59,6 +59,7 @@ export interface AdmissionTest {
   showScoreImmediately: boolean;
   allowBackNavigation?: boolean;
   showProgressBar?: boolean;
+  customStatusBadge?: string;
   customConfirmationMessage?: string;
   updatedAt: string;
   questions: TestQuestion[];

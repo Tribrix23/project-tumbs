@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import {
   createId,
   type AdmissionTest,
@@ -47,6 +48,7 @@ export function TestPreviewRunner({
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [attemptSeed, setAttemptSeed] = useState(1);
+  const [hasStarted, setHasStarted] = useState(test.timeLimitMinutes <= 0);
   const autoSubmittedRef = useRef(false);
 
   const isAutoGradeEnabled = test.autoGrade !== false;
@@ -97,12 +99,12 @@ export function TestPreviewRunner({
   }, [test.questions, test.shuffleQuestions, test.shuffleOptions, attemptSeed]);
 
   useEffect(() => {
-    if (submittedResp) return;
+    if (submittedResp || !hasStarted) return;
     const timer = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [submittedResp]);
+  }, [submittedResp, hasStarted]);
 
   const currentSection = sections[sectionIdx] ?? sections[0];
   const totalQuestions = test.questions.filter(
@@ -230,6 +232,7 @@ export function TestPreviewRunner({
     setSubmittedResp(null);
     setElapsedSeconds(0);
     setAttemptSeed((s) => s + 1);
+    setHasStarted(test.timeLimitMinutes <= 0);
   };
 
   const formatTime = (secs: number) => {
@@ -242,6 +245,84 @@ export function TestPreviewRunner({
     test.timeLimitMinutes > 0
       ? Math.max(0, test.timeLimitMinutes * 60 - elapsedSeconds)
       : null;
+
+  const totalPoints = test.questions.reduce(
+    (sum, q) => sum + (q.type === "section_break" ? 0 : q.points),
+    0
+  );
+
+  // Timed Test Start Confirmation Pop-up
+  if (!hasStarted && test.timeLimitMinutes > 0 && !submittedResp) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/75 backdrop-blur-xs px-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-7 shadow-2xl border border-[#132337]/15">
+          <div className="flex items-center gap-3 pb-4 border-b border-[#132337]/10">
+            <div className="h-11 w-11 rounded-xl bg-[#132337] p-1.5 flex items-center justify-center ring-1 ring-[#d4a037]/40 shrink-0">
+              <Image
+                src="/902388482_2035060637139785_7112406203382343773_n.png"
+                alt="JDJS University Crest"
+                width={36}
+                height={36}
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#d4a037]">
+                Timed Admission Test
+              </p>
+              <h2 className="font-serif text-xl font-semibold text-[#132337]">
+                {test.title}
+              </h2>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-3 text-xs sm:text-sm text-[#132337]/80 leading-relaxed">
+            <p>
+              This is a <strong>timed test</strong>. Once you click{" "}
+              <strong>Start Test</strong>, the{" "}
+              <strong>{test.timeLimitMinutes}-minute</strong> countdown will
+              begin immediately and your answers will be automatically submitted
+              when time runs out.
+            </p>
+
+            <div className="rounded-xl bg-[#f4f6f9] p-3.5 text-xs space-y-1 border border-[#132337]/10">
+              <p>
+                • Time Limit:{" "}
+                <strong>{test.timeLimitMinutes} minutes</strong>
+              </p>
+              <p>
+                • Total Items: <strong>{totalQuestions}</strong> ({totalPoints}{" "}
+                pts)
+              </p>
+            </div>
+
+            <p className="font-serif italic text-sm font-medium text-[#132337]">
+              Have the best of luck!
+            </p>
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5">
+            {onExitPreview && (
+              <button
+                type="button"
+                onClick={onExitPreview}
+                className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setHasStarted(true)}
+              className="rounded-lg bg-[#d4a037] px-5 py-2 text-xs font-bold text-[#0c1826] hover:bg-[#c3902c] transition-colors cursor-pointer shadow-sm"
+            >
+              Start Test
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (submittedResp) {
     const canShowScore = test.showScoreImmediately && isAutoGradeEnabled;
@@ -292,15 +373,19 @@ export function TestPreviewRunner({
               </div>
             ) : (
               <span className="rounded-lg bg-[#f4f6f9] border border-[#132337]/15 px-3 py-1.5 text-xs font-semibold text-[#132337]/75">
-                Pending Committee Review
+                {test.customStatusBadge?.trim() || "Pending Committee Review"}
               </span>
             )}
           </div>
 
-          {!canShowScore && (
+          {(!canShowScore || Boolean(test.customConfirmationMessage?.trim())) && (
             <div className="mt-4 rounded-xl bg-[#f4f6f9] border border-[#132337]/10 p-4 text-xs sm:text-sm text-[#132337]/80">
-              {test.customConfirmationMessage?.trim() ||
-                "Your responses have been recorded and will be reviewed by the Admissions Committee."}
+              <MarkdownMath
+                content={
+                  test.customConfirmationMessage?.trim() ||
+                  "Your responses have been recorded and will be reviewed by the Admissions Committee."
+                }
+              />
             </div>
           )}
 
