@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { authenticateApplicant, HARDCODED_APPLICANTS } from "@/lib/db";
+import { HARDCODED_APPLICANTS } from "@/lib/db";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 
 export default function LoginPage() {
@@ -11,25 +11,46 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const demoUser = HARDCODED_APPLICANTS[0];
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const user = authenticateApplicant(email, password);
-    if (!user) {
-      setError("Invalid email or password. Use the temporary credentials below.");
-      return;
+    setError("");
+    setIsLoggingIn(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        user?: { email: string };
+      };
+      if (!res.ok || !json.user) {
+        setError(
+          json.error ||
+            "Invalid email or password. Use your registered account or demo credentials."
+        );
+        setIsLoggingIn(false);
+        return;
+      }
+      sessionStorage.setItem("jdjs_applicant", JSON.stringify(json.user));
+      const alreadySubmitted =
+        localStorage.getItem(`jdjs_form_completed_${json.user.email}`) ===
+        "true";
+      navigateTo(
+        alreadySubmitted ? "/dashboard" : "/portal",
+        alreadySubmitted
+          ? "Opening Student Homepage..."
+          : "Opening Applicant Credentials..."
+      );
+    } catch {
+      setError("Network error while signing in. Please try again.");
+      setIsLoggingIn(false);
     }
-    sessionStorage.setItem("jdjs_applicant", JSON.stringify(user));
-    const alreadySubmitted =
-      localStorage.getItem(`jdjs_form_completed_${user.email}`) === "true";
-    navigateTo(
-      alreadySubmitted ? "/dashboard" : "/portal",
-      alreadySubmitted
-        ? "Opening Student Homepage..."
-        : "Opening Applicant Credentials..."
-    );
   };
 
   const fillDemo = () => {
@@ -136,9 +157,10 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+              disabled={isLoggingIn}
+              className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-60 text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
-              Sign In to Applicant Portal ›
+              {isLoggingIn ? "Signing In..." : "Sign In to Applicant Portal ›"}
             </button>
           </form>
 

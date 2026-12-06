@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { COLLEGE_COURSES } from "@/lib/db";
+import { evaluatePassword } from "@/lib/password-rules";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 
 const ANNOUNCEMENT_SLIDES = [
@@ -91,7 +92,47 @@ export default function ApplyPage() {
   >("idle");
   const [submittedName, setSubmittedName] = useState("");
   const [submittedEmail, setSubmittedEmail] = useState("");
+  const [submittedId, setSubmittedId] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [passwordValue, setPasswordValue] = useState("");
+  const [confirmPasswordValue, setConfirmPasswordValue] = useState("");
+  const [programInput, setProgramInput] = useState("");
+  const [programDropdownOpen, setProgramDropdownOpen] = useState(false);
+  const programBoxRef = useRef<HTMLDivElement>(null);
+  const submitLockRef = useRef(false);
+  const idempotencyKeyRef = useRef("");
   const activationTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    idempotencyKeyRef.current =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `reg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  }, []);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        programDropdownOpen &&
+        programBoxRef.current &&
+        !programBoxRef.current.contains(e.target as Node)
+      ) {
+        setProgramDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [programDropdownOpen]);
+
+  const filteredCourses = COLLEGE_COURSES.filter((course) =>
+    course.toLowerCase().includes(programInput.trim().toLowerCase())
+  );
+
+  const pwChecks = evaluatePassword(passwordValue);
+  const passwordsEntered = confirmPasswordValue.length > 0;
+  const passwordsMatch =
+    passwordValue.length > 0 && passwordValue === confirmPasswordValue;
 
   useEffect(() => {
     return () => {
@@ -103,30 +144,6 @@ export default function ApplyPage() {
     navigateTo(href, label);
   };
 
-  const fillTestSignup = () => {
-    const form = formRef.current;
-    if (!form) return;
-    const setVal = (name: string, value: string) => {
-      const el = form.elements.namedItem(name) as
-        | HTMLInputElement
-        | HTMLSelectElement
-        | null;
-      if (el) el.value = value;
-    };
-    setVal("lastName", "Perez");
-    setVal("firstName", "John David");
-    setVal("middleName", "L.");
-    setVal("email", "applicant@jdjs.edu");
-    setVal("mobile", "0917 123 4567");
-    setVal("dob", "2008-05-14");
-    setVal("intake", "ay2728-t1");
-    setVal("program", "BS Computer Science");
-    const checkbox = form.querySelector(
-      'input[type="checkbox"]'
-    ) as HTMLInputElement | null;
-    if (checkbox) checkbox.checked = true;
-  };
-
   useEffect(() => {
     const timer = setInterval(() => {
       setSlideIndex((prev) =>
@@ -136,55 +153,105 @@ export default function ApplyPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submitLockRef.current || isSubmitting || activationStage !== "idle") {
+      return;
+    }
+    setSubmitError("");
     const data = new FormData(e.currentTarget);
     const first = String(data.get("firstName") || "").trim();
     const middle = String(data.get("middleName") || "").trim();
     const last = String(data.get("lastName") || "").trim();
     const email = String(data.get("email") || "").trim();
+    const password = passwordValue;
+    const confirmPassword = confirmPasswordValue;
     const mobile = String(data.get("mobile") || "").trim();
-    const intake = String(data.get("intake") || "AY 2027–2028 Term 1");
-    const program = String(data.get("program") || "BS Computer Science");
+    const dob = String(data.get("dob") || "").trim();
+    const sex = String(data.get("sex") || "").trim();
+    const program = programInput.trim();
 
-    try {
-      const existingRaw = localStorage.getItem("jdjs_registered_applicants");
-      const existing = existingRaw ? (JSON.parse(existingRaw) as unknown[]) : [];
-      const newEntry = {
-        id: `APP-${Date.now().toString().slice(-5)}`,
-        firstName: first,
-        middleName: middle,
-        lastName: last,
-        email,
-        mobile,
-        intake: intake === "ay2728-t2" ? "AY 2027–2028 Term 2" : "AY 2027–2028 Term 1",
-        program,
-        status: "For Verification",
-        submittedAt: new Date().toLocaleDateString(),
-      };
-      localStorage.setItem(
-        "jdjs_registered_applicants",
-        JSON.stringify([newEntry, ...existing.slice(0, 9)])
-      );
-    } catch {
-      // ignore storage errors
+    if (!program) {
+      setSubmitError("Please select or enter a Course / Program.");
+      return;
     }
 
-    setSubmittedName(`${first} ${last}`.trim() || "Applicant");
-    setSubmittedEmail(email);
-    setActivationStage("sent");
+    if (!pwChecks.isValid) {
+      setSubmitError(
+        "Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character."
+      );
+      return;
+    }
 
-    activationTimersRef.current.forEach(clearTimeout);
-    const t1 = setTimeout(() => {
-      setActivationStage("activated");
-    }, 1800);
-    const t2 = setTimeout(() => {
-      setActivationStage("redirecting");
-    }, 2600);
-    const t3 = setTimeout(() => {
-      navigateWithLoader("/login", "Opening Student Login...");
-    }, 3400);
-    activationTimersRef.current = [t1, t2, t3];
+    if (password !== confirmPassword) {
+      setSubmitError("Passwords do not match.");
+      return;
+    }
+
+    submitLockRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": idempotencyKeyRef.current,
+        },
+        body: JSON.stringify({
+          firstName: first,
+          middleName: middle,
+          lastName: last,
+          email,
+          password,
+          mobile,
+          dob,
+          sex,
+          program,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        applicant?: {
+          id: string;
+          firstName: string;
+          lastName: string;
+          email: string;
+        };
+      };
+
+      if (!res.ok || !json.applicant) {
+        setSubmitError(
+          json.error || "Unable to complete registration. Please try again."
+        );
+        submitLockRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+
+      setSubmittedId(json.applicant.id);
+      setSubmittedName(
+        `${json.applicant.firstName} ${json.applicant.lastName}`.trim() ||
+          "Applicant"
+      );
+      setSubmittedEmail(json.applicant.email);
+      setActivationStage("sent");
+
+      activationTimersRef.current.forEach(clearTimeout);
+      const t1 = setTimeout(() => {
+        setActivationStage("activated");
+      }, 1200);
+      const t2 = setTimeout(() => {
+        setActivationStage("redirecting");
+      }, 2000);
+      const t3 = setTimeout(() => {
+        navigateWithLoader("/login", "Opening Student Login...");
+      }, 2800);
+      activationTimersRef.current = [t1, t2, t3];
+    } catch {
+      setSubmitError("Network error while registering. Please try again.");
+      submitLockRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -428,7 +495,7 @@ export default function ApplyPage() {
                         </h3>
                         <p className="mt-2 text-sm text-[#132337]/75 max-w-sm">
                           Welcome, {submittedName}! Your JDJS University account
-                          is now active.
+                          {submittedId ? ` (${submittedId})` : ""} is now active.
                         </p>
                       </>
                     )}
@@ -447,15 +514,11 @@ export default function ApplyPage() {
                   </div>
                 ) : (
                   <form ref={formRef} onSubmit={handleSubmit} className="mt-6 space-y-4">
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={fillTestSignup}
-                        className="rounded-md bg-[#d4a037]/20 hover:bg-[#d4a037] text-[#132337] border border-[#d4a037] px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
-                      >
-                        Auto-fill Test Form
-                      </button>
-                    </div>
+                    {submitError && (
+                      <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                        {submitError}
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
@@ -538,44 +601,190 @@ export default function ApplyPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
-                          * Intake
+                          * Sex
                         </label>
                         <select
                           required
-                          name="intake"
+                          name="sex"
                           defaultValue=""
                           className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
                         >
                           <option value="" disabled>
                             Please Select
                           </option>
-                          <option value="ay2728-t1">
-                            AY 2027–2028 Term 1
-                          </option>
-                          <option value="ay2728-t2">
-                            AY 2027–2028 Term 2
-                          </option>
+                          <option value="M">Male (M)</option>
+                          <option value="F">Female (F)</option>
                         </select>
                       </div>
-                      <div>
+                      <div className="relative" ref={programBoxRef}>
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
                           * Course / Program Interested In
                         </label>
-                        <select
+                        <div className="relative">
+                          <input
+                            required
+                            name="program"
+                            type="text"
+                            autoComplete="off"
+                            value={programInput}
+                            onFocus={() => setProgramDropdownOpen(true)}
+                            onChange={(e) => {
+                              setProgramInput(e.target.value);
+                              setProgramDropdownOpen(true);
+                            }}
+                            placeholder="Type or select a course..."
+                            className="w-full rounded-md border border-[#132337]/20 bg-white px-3 py-2 pr-8 text-sm focus:border-[#132337] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Toggle courses dropdown"
+                            onClick={() =>
+                              setProgramDropdownOpen((prev) => !prev)
+                            }
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[#132337]/60 hover:text-[#132337] cursor-pointer px-1"
+                          >
+                            ▾
+                          </button>
+                        </div>
+
+                        {programDropdownOpen && (
+                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-[#132337]/20 bg-white shadow-xl py-1">
+                            {filteredCourses.length > 0 ? (
+                              filteredCourses.map((course) => (
+                                <button
+                                  key={course}
+                                  type="button"
+                                  onClick={() => {
+                                    setProgramInput(course);
+                                    setProgramDropdownOpen(false);
+                                  }}
+                                  className={`w-full text-left px-3 py-2 text-xs sm:text-sm hover:bg-[#f4f6f9] cursor-pointer ${
+                                    programInput === course
+                                      ? "bg-[#132337] text-white hover:bg-[#132337]"
+                                      : "text-[#132337]"
+                                  }`}
+                                >
+                                  {course}
+                                </button>
+                              ))
+                            ) : (
+                              <div className="px-3 py-2 text-xs text-[#132337]/60">
+                                Using custom course:{" "}
+                                <strong>{programInput}</strong>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                          * Password
+                        </label>
+                        <input
                           required
-                          name="program"
-                          defaultValue=""
-                          className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
-                        >
-                          <option value="" disabled>
-                            Please Select
-                          </option>
-                          {COLLEGE_COURSES.map((course) => (
-                            <option key={course} value={course}>
-                              {course}
-                            </option>
-                          ))}
-                        </select>
+                          minLength={8}
+                          name="password"
+                          type="password"
+                          value={passwordValue}
+                          onChange={(e) => setPasswordValue(e.target.value)}
+                          placeholder="8+ chars, A-z, 0-9, symbol"
+                          className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                            passwordValue.length > 0
+                              ? pwChecks.isValid
+                                ? "border-emerald-500 focus:border-emerald-600"
+                                : "border-amber-400 focus:border-amber-500"
+                              : "border-[#132337]/20 focus:border-[#132337]"
+                          }`}
+                        />
+                        {passwordValue.length > 0 && (
+                          <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
+                            <span
+                              className={
+                                pwChecks.minLength
+                                  ? "text-emerald-700 font-medium"
+                                  : "text-[#132337]/55"
+                              }
+                            >
+                              {pwChecks.minLength ? "✓" : "•"} 8+ characters
+                            </span>
+                            <span
+                              className={
+                                pwChecks.hasUpper
+                                  ? "text-emerald-700 font-medium"
+                                  : "text-[#132337]/55"
+                              }
+                            >
+                              {pwChecks.hasUpper ? "✓" : "•"} Uppercase (A–Z)
+                            </span>
+                            <span
+                              className={
+                                pwChecks.hasLower
+                                  ? "text-emerald-700 font-medium"
+                                  : "text-[#132337]/55"
+                              }
+                            >
+                              {pwChecks.hasLower ? "✓" : "•"} Lowercase (a–z)
+                            </span>
+                            <span
+                              className={
+                                pwChecks.hasNumber
+                                  ? "text-emerald-700 font-medium"
+                                  : "text-[#132337]/55"
+                              }
+                            >
+                              {pwChecks.hasNumber ? "✓" : "•"} Number (0–9)
+                            </span>
+                            <span
+                              className={`col-span-2 ${
+                                pwChecks.hasSpecial
+                                  ? "text-emerald-700 font-medium"
+                                  : "text-[#132337]/55"
+                              }`}
+                            >
+                              {pwChecks.hasSpecial ? "✓" : "•"} Special character
+                              (!@#$%^&amp;* etc.)
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                          * Confirm Password
+                        </label>
+                        <input
+                          required
+                          minLength={8}
+                          name="confirmPassword"
+                          type="password"
+                          value={confirmPasswordValue}
+                          onChange={(e) =>
+                            setConfirmPasswordValue(e.target.value)
+                          }
+                          placeholder="Re-enter password"
+                          className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                            passwordsEntered
+                              ? passwordsMatch
+                                ? "border-emerald-500 focus:border-emerald-600"
+                                : "border-red-400 focus:border-red-500"
+                              : "border-[#132337]/20 focus:border-[#132337]"
+                          }`}
+                        />
+                        {passwordsEntered && (
+                          <p
+                            className={`mt-1 text-[11px] font-semibold ${
+                              passwordsMatch
+                                ? "text-emerald-700"
+                                : "text-red-600"
+                            }`}
+                          >
+                            {passwordsMatch
+                              ? "✓ Passwords match"
+                              : "✕ Passwords do not match"}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -606,9 +815,10 @@ export default function ApplyPage() {
 
                     <button
                       type="submit"
-                      className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer"
+                      disabled={isSubmitting || activationStage !== "idle"}
+                      className="rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
                     >
-                      Sign Up ›
+                      {isSubmitting ? "Registering..." : "Register ›"}
                     </button>
                   </form>
                 )}

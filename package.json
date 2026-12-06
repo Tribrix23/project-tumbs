@@ -6,12 +6,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:setup": "node --env-file=.env scripts/setup-db.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "@types/katex": "^0.16.8",
+    "@types/pg": "^8.23.1",
     "katex": "^0.19.1",
     "next": "16.4.6",
+    "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
