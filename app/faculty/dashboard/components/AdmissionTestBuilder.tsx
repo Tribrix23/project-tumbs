@@ -1132,14 +1132,37 @@ export function AdmissionTestBuilder() {
           </div>
 
           <div className="space-y-3 pt-2">
-            <label className="flex items-center justify-between rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
+              <div>
+                <p className="text-sm font-semibold text-[#132337]">
+                  Auto-Grade Objective Questions
+                </p>
+                <p className="text-xs text-[#132337]/65">
+                  Automatically score Multiple Choice, Checkboxes, Dropdown,
+                  True/False, and Short Answer items upon submission.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={activeTest.autoGrade !== false}
+                onChange={(e) =>
+                  updateActiveTest((t) => ({
+                    ...t,
+                    autoGrade: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-[#132337] shrink-0"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
               <div>
                 <p className="text-sm font-semibold text-[#132337]">
                   Show Score &amp; Explanations Immediately
                 </p>
                 <p className="text-xs text-[#132337]/65">
-                  Display auto-graded score and LaTeX solution explanations
-                  right after submission.
+                  Display score, pass/fail status, and LaTeX solution
+                  explanations right after submission (requires Auto-Grade).
                 </p>
               </div>
               <input
@@ -1151,17 +1174,18 @@ export function AdmissionTestBuilder() {
                     showScoreImmediately: e.target.checked,
                   }))
                 }
-                className="h-4 w-4 accent-[#132337]"
+                className="h-4 w-4 accent-[#132337] shrink-0"
               />
             </label>
 
-            <label className="flex items-center justify-between rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
               <div>
                 <p className="text-sm font-semibold text-[#132337]">
                   Shuffle Question Order
                 </p>
                 <p className="text-xs text-[#132337]/65">
-                  Randomize question order for each applicant session.
+                  Randomize question order within each section for each
+                  applicant session.
                 </p>
               </div>
               <input
@@ -1173,9 +1197,100 @@ export function AdmissionTestBuilder() {
                     shuffleQuestions: e.target.checked,
                   }))
                 }
-                className="h-4 w-4 accent-[#132337]"
+                className="h-4 w-4 accent-[#132337] shrink-0"
               />
             </label>
+
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
+              <div>
+                <p className="text-sm font-semibold text-[#132337]">
+                  Shuffle Answer Choices
+                </p>
+                <p className="text-xs text-[#132337]/65">
+                  Randomize option order for Multiple Choice, Checkboxes, and
+                  Dropdown questions.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(activeTest.shuffleOptions)}
+                onChange={(e) =>
+                  updateActiveTest((t) => ({
+                    ...t,
+                    shuffleOptions: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-[#132337] shrink-0"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
+              <div>
+                <p className="text-sm font-semibold text-[#132337]">
+                  Allow Going Back to Previous Sections
+                </p>
+                <p className="text-xs text-[#132337]/65">
+                  When disabled, applicants cannot return to earlier sections
+                  once they advance.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={activeTest.allowBackNavigation !== false}
+                onChange={(e) =>
+                  updateActiveTest((t) => ({
+                    ...t,
+                    allowBackNavigation: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-[#132337] shrink-0"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 cursor-pointer">
+              <div>
+                <p className="text-sm font-semibold text-[#132337]">
+                  Show Progress Bar
+                </p>
+                <p className="text-xs text-[#132337]/65">
+                  Display answered question count and section progress bar while
+                  taking the test.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={activeTest.showProgressBar !== false}
+                onChange={(e) =>
+                  updateActiveTest((t) => ({
+                    ...t,
+                    showProgressBar: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-[#132337] shrink-0"
+              />
+            </label>
+
+            <div className="rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 space-y-1.5">
+              <label className="block text-sm font-semibold text-[#132337]">
+                Custom Confirmation Message
+              </p>
+              <p className="text-xs text-[#132337]/65">
+                Shown to applicants after submission when immediate score
+                display is turned off.
+              </p>
+              <textarea
+                rows={2}
+                value={activeTest.customConfirmationMessage ?? ""}
+                onChange={(e) =>
+                  updateActiveTest((t) => ({
+                    ...t,
+                    customConfirmationMessage: e.target.value,
+                  }))
+                }
+                placeholder="Thank you for completing the admission test. Your responses are under review."
+                className="mt-1.5 w-full rounded-lg border border-[#132337]/20 bg-white p-2.5 text-xs sm:text-sm focus:border-[#d4a037] focus:outline-none"
+              />
+            </div>
           </div>
         </section>
       )}
