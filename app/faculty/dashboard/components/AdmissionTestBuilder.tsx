@@ -1273,7 +1273,7 @@ export function AdmissionTestBuilder() {
             <div className="rounded-xl border border-[#132337]/10 bg-[#f4f6f9] p-4 space-y-1.5">
               <label className="block text-sm font-semibold text-[#132337]">
                 Custom Confirmation Message
-              </p>
+              </label>
               <p className="text-xs text-[#132337]/65">
                 Shown to applicants after submission when immediate score
                 display is turned off.
