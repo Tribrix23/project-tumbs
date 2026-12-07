@@ -90,8 +90,19 @@ export async function POST(req: Request) {
       );
     }
 
-    // Upload attached files to Cloudflare R2 in parallel for faster submission
-    const uploadedDocuments: Record<string, UploadedR2Document> = {};
+    // Preserve previously uploaded R2 document URLs when updating credentials
+    const { data: existingCreds } = await supabase
+      .from("applicant_credentials")
+      .select("documents")
+      .eq("applicant_id", applicantRow.id)
+      .maybeSingle();
+
+    const uploadedDocuments: Record<string, UploadedR2Document> =
+      existingCreds?.documents && typeof existingCreds.documents === "object"
+        ? { ...(existingCreds.documents as Record<string, UploadedR2Document>) }
+        : {};
+
+    // Upload newly attached files to Cloudflare R2 in parallel
     const uploadTasks = DOC_KEYS.map(async (key) => {
       const entry = formData.get(key);
       if (entry instanceof File && entry.size > 0) {
@@ -102,7 +113,7 @@ export async function POST(req: Request) {
         });
         return [key, uploaded] as const;
       }
-      if (mockFileNames[key]) {
+      if (mockFileNames[key] && !uploadedDocuments[key]) {
         const virtualDoc: UploadedR2Document = {
           key: `virtual/${applicantRow.id}/${mockFileNames[key]}`,
           url: "",
@@ -181,6 +192,25 @@ export async function POST(req: Request) {
         birth_address: addressInfo.birthAddress ?? null,
       })
       .eq("id", applicantRow.id);
+
+    // Record notification in Supabase (non-blocking if table isn't migrated yet)
+    try {
+      await supabase.from("notifications").upsert(
+        {
+          id: `notif-creds-${applicantRow.id}`,
+          applicant_id: applicantRow.id,
+          title: "Application Credentials Submitted",
+          message:
+            "Your family background, academic details, and admission documents have been received and are queued for Registrar verification.",
+          image_url: "/JDJS_LOGO.png",
+          is_read: false,
+          created_at: nowIso,
+        },
+        { onConflict: "id" }
+      );
+    } catch {
+      // Ignore if notifications table hasn't been created yet
+    }
 
     return NextResponse.json({
       credentials: savedCreds,

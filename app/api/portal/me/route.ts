@@ -61,6 +61,14 @@ export async function GET(req: Request) {
       );
     }
 
+    const { data: credRow } = await supabase
+      .from("applicant_credentials")
+      .select(
+        "address_info, family_info, elementary_background, shs_background, documents, status, submitted_at"
+      )
+      .eq("applicant_id", row.id)
+      .maybeSingle();
+
     return NextResponse.json(
       {
         user: {
@@ -78,6 +86,17 @@ export async function GET(req: Request) {
           isActive: row.is_active,
           credentialsSubmitted: row.credentials_submitted,
         },
+        credentials: credRow
+          ? {
+              addressInfo: credRow.address_info ?? {},
+              familyInfo: credRow.family_info ?? {},
+              elementaryBackground: credRow.elementary_background ?? {},
+              shsBackground: credRow.shs_background ?? {},
+              documents: credRow.documents ?? {},
+              status: credRow.status,
+              submittedAt: credRow.submitted_at,
+            }
+          : null,
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );

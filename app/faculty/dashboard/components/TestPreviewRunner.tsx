@@ -31,10 +31,14 @@ export function TestPreviewRunner({
   test,
   onSubmitResponse,
   onExitPreview,
+  sessionKey,
+  enableAntiCheat = false,
 }: {
   test: AdmissionTest;
   onSubmitResponse: (resp: AdmissionTestResponse) => void;
   onExitPreview?: () => void;
+  sessionKey?: string;
+  enableAntiCheat?: boolean;
 }) {
   const [applicantName, setApplicantName] = useState("Preview Applicant");
   const [applicantEmail, setApplicantEmail] = useState("applicant@jdjs.edu");
@@ -50,6 +54,118 @@ export function TestPreviewRunner({
   const [attemptSeed, setAttemptSeed] = useState(1);
   const [hasStarted, setHasStarted] = useState(test.timeLimitMinutes <= 0);
   const autoSubmittedRef = useRef(false);
+  const startPerfRef = useRef<number | null>(null);
+  const clockDisplayRef = useRef<HTMLSpanElement | null>(null);
+  const latestRemainingRef = useRef<number | null>(null);
+  const startedAtEpochRef = useRef<number | null>(null);
+  const lastViolationAtRef = useRef<number>(0);
+  const [warningsCount, setWarningsCount] = useState(0);
+  const [showTabWarningModal, setShowTabWarningModal] = useState(false);
+  const [disqualified, setDisqualified] = useState(false);
+
+  const storageKey = sessionKey ? `jdjs_exam_session_${sessionKey}` : null;
+
+  // Restore persisted exam session (timer, answers, warnings, disqualification)
+  useEffect(() => {
+    if (!storageKey) return;
+    const rafId = requestAnimationFrame(() => {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return;
+        const saved = JSON.parse(raw) as {
+          startedAt?: number;
+          answers?: Record<string, QuestionResponseValue>;
+          warningsCount?: number;
+          disqualified?: boolean;
+          submittedResp?: AdmissionTestResponse | null;
+        };
+        if (saved.answers) setAnswers(saved.answers);
+        if (typeof saved.warningsCount === "number") {
+          setWarningsCount(saved.warningsCount);
+        }
+        if (saved.disqualified) setDisqualified(true);
+        if (saved.submittedResp) setSubmittedResp(saved.submittedResp);
+        if (typeof saved.startedAt === "number" && saved.startedAt > 0) {
+          startedAtEpochRef.current = saved.startedAt;
+          const elapsed = Math.max(
+            0,
+            Math.floor((Date.now() - saved.startedAt) / 1000)
+          );
+          setElapsedSeconds(elapsed);
+          setHasStarted(true);
+        }
+      } catch {
+        // ignore malformed session
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [storageKey]);
+
+  // Persist exam session whenever state changes
+  useEffect(() => {
+    if (!storageKey || !hasStarted) return;
+    if (startedAtEpochRef.current === null) {
+      startedAtEpochRef.current = Date.now() - elapsedSeconds * 1000;
+    }
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          startedAt: startedAtEpochRef.current,
+          answers,
+          warningsCount,
+          disqualified,
+          submittedResp,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    storageKey,
+    hasStarted,
+    answers,
+    warningsCount,
+    disqualified,
+    submittedResp,
+    elapsedSeconds,
+  ]);
+
+  // Detect tab switching / window blur: 1st = warning, 2nd = disqualified
+  useEffect(() => {
+    if (!enableAntiCheat || !hasStarted || submittedResp || disqualified) return;
+
+    const triggerViolation = () => {
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < 800) return;
+      lastViolationAtRef.current = now;
+
+      setWarningsCount((prev) => {
+        const next = prev + 1;
+        if (next === 1) {
+          setShowTabWarningModal(true);
+        } else if (next >= 2) {
+          setShowTabWarningModal(false);
+          setDisqualified(true);
+        }
+        return next;
+      });
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) triggerViolation();
+    };
+    const handleBlur = () => {
+      triggerViolation();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("blur", handleBlur);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, [enableAntiCheat, hasStarted, submittedResp, disqualified]);
 
   const isAutoGradeEnabled = test.autoGrade !== false;
   const allowBackNav = test.allowBackNavigation !== false;
@@ -98,12 +214,25 @@ export function TestPreviewRunner({
     return result;
   }, [test.questions, test.shuffleQuestions, test.shuffleOptions, attemptSeed]);
 
+  // Monotonic performance.now() timer so system clock changes cannot extend time
   useEffect(() => {
-    if (submittedResp || !hasStarted) return;
+    if (submittedResp || !hasStarted) {
+      startPerfRef.current = null;
+      return;
+    }
+    if (startPerfRef.current === null) {
+      startPerfRef.current = performance.now() - elapsedSeconds * 1000;
+    }
     const timer = setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
-    }, 1000);
+      if (startPerfRef.current === null) return;
+      const secs = Math.max(
+        0,
+        Math.floor((performance.now() - startPerfRef.current) / 1000)
+      );
+      setElapsedSeconds(secs);
+    }, 250);
     return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [submittedResp, hasStarted]);
 
   const currentSection = sections[sectionIdx] ?? sections[0];
@@ -246,6 +375,32 @@ export function TestPreviewRunner({
       ? Math.max(0, test.timeLimitMinutes * 60 - elapsedSeconds)
       : null;
 
+  useEffect(() => {
+    latestRemainingRef.current = remainingSeconds;
+  }, [remainingSeconds]);
+
+  // Prevent DevTools DOM edits from altering the displayed chess clock time
+  useEffect(() => {
+    const el = clockDisplayRef.current;
+    if (!el || remainingSeconds === null) return;
+    const enforceClock = () => {
+      const expected =
+        latestRemainingRef.current !== null
+          ? formatTime(latestRemainingRef.current)
+          : "";
+      if (expected && el.textContent !== expected) {
+        el.textContent = expected;
+      }
+    };
+    const observer = new MutationObserver(enforceClock);
+    observer.observe(el, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  }, [remainingSeconds !== null, hasStarted, submittedResp]);
+
   const totalPoints = test.questions.reduce(
     (sum, q) => sum + (q.type === "section_break" ? 0 : q.points),
     0
@@ -294,6 +449,13 @@ export function TestPreviewRunner({
                 • Total Items: <strong>{totalQuestions}</strong> ({totalPoints}{" "}
                 pts)
               </p>
+              {enableAntiCheat && (
+                <p className="text-amber-800">
+                  • Anti-Cheat Rule: <strong>1st tab/window switch</strong>{" "}
+                  issues a final warning; a <strong>2nd switch</strong>{" "}
+                  disqualifies your attempt.
+                </p>
+              )}
             </div>
 
             <p className="font-serif italic text-sm font-medium text-[#132337]">
@@ -313,13 +475,50 @@ export function TestPreviewRunner({
             )}
             <button
               type="button"
-              onClick={() => setHasStarted(true)}
+              onClick={() => {
+                if (startedAtEpochRef.current === null) {
+                  startedAtEpochRef.current = Date.now();
+                }
+                setHasStarted(true);
+              }}
               className="rounded-lg bg-[#d4a037] px-5 py-2 text-xs font-bold text-[#0c1826] hover:bg-[#c3902c] transition-colors cursor-pointer shadow-sm"
             >
               Start Test
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (disqualified) {
+    return (
+      <div className="max-w-xl mx-auto rounded-2xl bg-white p-8 shadow-sm border border-red-200 text-center space-y-4">
+        <div className="mx-auto h-14 w-14 rounded-full bg-red-100 text-red-700 flex items-center justify-center text-2xl font-bold">
+          ✕
+        </div>
+        <p className="text-xs uppercase tracking-[0.2em] font-bold text-red-600">
+          Examination Terminated
+        </p>
+        <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+          You Have Been Disqualified
+        </h2>
+        <p className="text-sm text-[#132337]/75 leading-relaxed">
+          You switched tabs or left the examination window after receiving your
+          final warning. Your examination attempt for{" "}
+          <strong>{test.title}</strong> has been disqualified.
+        </p>
+        {onExitPreview && (
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onExitPreview}
+              className="rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
+            >
+              Back to Online Examination
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -474,7 +673,44 @@ export function TestPreviewRunner({
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <div className="max-w-6xl mx-auto">
+      {/* First Tab-Switch Warning Modal */}
+      {showTabWarningModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border-2 border-amber-400 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold shrink-0">
+                !
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-700">
+                  Final Warning (1 of 1)
+                </p>
+                <h3 className="font-serif text-lg font-semibold text-[#132337]">
+                  Tab or Window Switch Detected
+                </h3>
+              </div>
+            </div>
+            <p className="text-xs sm:text-sm text-[#132337]/80 leading-relaxed">
+              Switching tabs, minimizing the browser, or opening another
+              application is strictly prohibited during the examination.{" "}
+              <strong className="text-red-700">
+                One more violation will immediately disqualify your test.
+              </strong>
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowTabWarningModal(false)}
+                className="rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Return to Exam
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Image Lightbox */}
       {zoomImageUrl && (
         <div
@@ -489,37 +725,14 @@ export function TestPreviewRunner({
         </div>
       )}
 
-      {/* Sticky Countdown Timer Bar (stays visible while scrolling) */}
-      {remainingSeconds !== null && (
-        <div className="sticky top-48 z-10 flex items-center justify-between gap-4 rounded-xl bg-[#0c1826]/95 backdrop-blur-sm px-4 py-2.5 text-white shadow-lg border border-[#d4a037]/30">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-xs font-semibold text-white/80 truncate">
-              {test.title}
-            </span>
-            {showProgress && (
-              <span className="hidden sm:inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white/75">
-                {answeredCount}/{totalQuestions} answered
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[10px] uppercase tracking-wider text-[#d4a037] font-bold">
-              ⏱ Time Remaining
-            </span>
-            <span
-              className={`rounded-lg px-2.5 py-1 font-mono text-sm font-bold ${
-                remainingSeconds === 0
-                  ? "bg-red-600 text-white"
-                  : remainingSeconds <= 60
-                  ? "bg-amber-500 text-[#0c1826] animate-pulse"
-                  : "bg-white/10 text-[#d4a037]"
-              }`}
-            >
-              {formatTime(remainingSeconds)}
-            </span>
-          </div>
-        </div>
-      )}
+      <div
+        className={`grid grid-cols-1 gap-6 items-start ${
+          remainingSeconds !== null
+            ? "lg:grid-cols-[minmax(0,1fr)_240px]"
+            : "max-w-3xl mx-auto"
+        }`}
+      >
+        <div className="min-w-0 space-y-5">
 
       {/* Form Header */}
       <div className="rounded-2xl bg-white border-t-8 border-t-[#132337] border border-[#132337]/10 p-6 sm:p-8 shadow-sm">
@@ -913,6 +1126,84 @@ export function TestPreviewRunner({
             </button>
           )}
         </div>
+      </div>
+        </div>
+
+        {/* Upper-Right Chess-Clock Style Timer */}
+        {remainingSeconds !== null && (
+          <aside className="order-first lg:order-last lg:sticky lg:top-24">
+            <div className="rounded-2xl bg-[#0c1826] text-white border-2 border-[#d4a037]/50 shadow-xl overflow-hidden select-none">
+              <div className="bg-[#132337] px-4 py-2.5 flex items-center justify-between border-b border-white/10">
+                <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] font-bold text-[#d4a037]">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      remainingSeconds <= 60
+                        ? "bg-red-500 animate-ping"
+                        : "bg-emerald-400 animate-pulse"
+                    }`}
+                  />
+                  Exam Clock
+                </span>
+                <span className="text-[10px] font-medium text-white/60">
+                  {test.timeLimitMinutes}m limit
+                </span>
+              </div>
+
+              <div className="p-4 space-y-3">
+                <div
+                  className={`rounded-xl px-3 py-4 text-center border ${
+                    remainingSeconds === 0
+                      ? "bg-red-950/80 border-red-500/60"
+                      : remainingSeconds <= 60
+                      ? "bg-amber-950/60 border-amber-400/60"
+                      : "bg-[#08111c] border-white/10"
+                  }`}
+                >
+                  <span
+                    ref={clockDisplayRef}
+                    className={`block font-mono text-4xl sm:text-5xl font-extrabold tracking-widest tabular-nums ${
+                      remainingSeconds === 0
+                        ? "text-red-400"
+                        : remainingSeconds <= 60
+                        ? "text-amber-300 animate-pulse"
+                        : "text-[#d4a037]"
+                    }`}
+                  >
+                    {formatTime(remainingSeconds)}
+                  </span>
+                  <span className="mt-1.5 block text-[10px] uppercase tracking-[0.2em] text-white/55 font-semibold">
+                    Time Remaining
+                  </span>
+                </div>
+
+                {showProgress && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-[11px] text-white/75">
+                      <span>Answered</span>
+                      <span className="font-semibold text-[#d4a037]">
+                        {answeredCount} / {totalQuestions}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-[#d4a037] transition-all"
+                        style={{
+                          width: `${
+                            totalQuestions > 0
+                              ? Math.round(
+                                  (answeredCount / totalQuestions) * 100
+                                )
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );

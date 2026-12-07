@@ -3,7 +3,6 @@
 import { useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { authenticateFaculty, HARDCODED_FACULTY } from "@/lib/db";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 
 export default function FacultyLoginPage() {
@@ -11,29 +10,47 @@ export default function FacultyLoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
 
-  const demoFaculty = HARDCODED_FACULTY[0];
-
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const faculty = authenticateFaculty(email, password);
-    if (!faculty) {
-      setError("Invalid faculty credentials. Use the demo credentials below.");
-      return;
-    }
-    sessionStorage.setItem("jdjs_faculty", JSON.stringify(faculty));
-    navigateTo("/faculty/dashboard", "Opening Faculty Admin Portal...");
-  };
-
-  const fillDemo = () => {
-    setEmail(demoFaculty.email);
-    setPassword(demoFaculty.password);
+    if (isLoading) return;
     setError("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch("/api/faculty/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        faculty?: {
+          id: string;
+          email: string;
+          fullName: string;
+          role: string;
+          mustChangePassword?: boolean;
+        };
+      };
+
+      if (!res.ok || !json.faculty) {
+        setError(json.error || "Invalid faculty email or password.");
+        setIsLoading(false);
+        return;
+      }
+
+      sessionStorage.setItem("jdjs_faculty", JSON.stringify(json.faculty));
+      navigateTo("/faculty/dashboard", "Opening Faculty Admin Portal...");
+    } catch {
+      setError("Network error while signing in. Please try again.");
+      setIsLoading(false);
+    }
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f6f9] text-[#132337]">
-
       <header className="bg-white border-b border-[#132337]/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-3">
@@ -68,31 +85,10 @@ export default function FacultyLoginPage() {
             Faculty Admin Login
           </h1>
           <p className="mt-2 text-xs text-[#132337]/70">
-            Sign in to configure official entrance exam schedules, application
-            deadlines, and verify applicant records.
+            Sign in with your university faculty account to configure official
+            entrance exam schedules, admission tests, and verify applicant
+            records.
           </p>
-
-          <div className="mt-5 rounded-xl bg-[#132337] text-white p-4 text-xs border-l-4 border-[#d4a037]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[#d4a037] uppercase tracking-wider">
-                Faculty Admin Credentials
-              </span>
-              <button
-                type="button"
-                onClick={fillDemo}
-                className="rounded bg-[#d4a037] text-[#0c1826] px-2.5 py-1 font-semibold hover:bg-white transition-colors cursor-pointer"
-              >
-                Auto-fill
-              </button>
-            </div>
-            <p className="mt-2 text-white/85">
-              Email: <span className="font-mono">{demoFaculty.email}</span>
-            </p>
-            <p className="mt-0.5 text-white/85">
-              Password:{" "}
-              <span className="font-mono">{demoFaculty.password}</span>
-            </p>
-          </div>
 
           {error && (
             <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
@@ -130,9 +126,10 @@ export default function FacultyLoginPage() {
 
             <button
               type="submit"
-              className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+              disabled={isLoading}
+              className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-60 text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
             >
-              Sign In to Faculty Admin ›
+              {isLoading ? "Signing In..." : "Sign In to Faculty Admin ›"}
             </button>
           </form>
         </div>

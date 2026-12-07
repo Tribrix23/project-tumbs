@@ -24,6 +24,12 @@ body {
   color: var(--foreground);
 }
 
+/* Hide browser-native password reveal button so custom toggle is never duplicated */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
+
 @keyframes marquee-scroll {
   0% {
     transform: translateX(0%);

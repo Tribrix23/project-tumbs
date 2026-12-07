@@ -379,9 +379,27 @@ export default function PortalPage() {
   }, [saveDraft]);
 
   const handleLogout = () => {
-    localStorage.removeItem("jdjs_applicant");
-    sessionStorage.removeItem("jdjs_applicant");
-    router.push("/");
+    try {
+      const prefixes = [
+        "jdjs_form_completed_",
+        "jdjs_portal_draft_",
+        "jdjs_verified_",
+      ];
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && prefixes.some((p) => key.startsWith(p))) {
+          localStorage.removeItem(key);
+        }
+      }
+      localStorage.removeItem("jdjs_applicant");
+      localStorage.removeItem("jdjs_submission");
+      localStorage.removeItem("jdjs_exam_schedule");
+      sessionStorage.removeItem("jdjs_applicant");
+      sessionStorage.removeItem("jdjs_exam_schedule");
+    } catch {
+      // ignore storage errors
+    }
+    router.push("/login");
   };
 
   const handleFileChange = (key: string, file: File) => {

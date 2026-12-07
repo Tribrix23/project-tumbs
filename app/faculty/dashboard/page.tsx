@@ -17,6 +17,13 @@ import {
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
+import { evaluatePassword } from "@/lib/password-rules";
+
+interface FacultySession extends HardcodedFaculty {
+  id?: string;
+  fullName?: string;
+  mustChangePassword?: boolean;
+}
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -112,9 +119,13 @@ interface SharedApplicant {
 
 export default function FacultyDashboardPage() {
   const router = useRouter();
-  const [faculty, setFaculty] = useState<HardcodedFaculty>(
+  const [faculty, setFaculty] = useState<FacultySession>(
     HARDCODED_FACULTY[0]
   );
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [pwChangeError, setPwChangeError] = useState("");
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
     "exam-dates" | "applicants" | "admission-test"
@@ -161,89 +172,134 @@ export default function FacultyDashboardPage() {
   const [inspectedDocKey, setInspectedDocKey] = useState<string | null>(null);
 
   useEffect(() => {
-    const rawFac = sessionStorage.getItem("jdjs_faculty");
-    if (rawFac) {
-      try {
-        setFaculty(JSON.parse(rawFac) as HardcodedFaculty);
-      } catch {
-        // fallback
+    const rafId = requestAnimationFrame(() => {
+      const rawFac = sessionStorage.getItem("jdjs_faculty");
+      if (rawFac) {
+        try {
+          setFaculty(JSON.parse(rawFac) as FacultySession);
+        } catch {
+          // fallback
+        }
       }
-    }
-    const rawMonths = localStorage.getItem("jdjs_exam_months");
-    if (rawMonths) {
-      try {
-        setExamMonths(JSON.parse(rawMonths) as ExamMonth[]);
-      } catch {
-        // fallback
+      const rawMonths = localStorage.getItem("jdjs_exam_months");
+      if (rawMonths) {
+        try {
+          setExamMonths(JSON.parse(rawMonths) as ExamMonth[]);
+        } catch {
+          // fallback
+        }
       }
-    }
-    const rawSessions = localStorage.getItem("jdjs_exam_sessions");
-    if (rawSessions) {
-      try {
-        setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
-      } catch {
-        // fallback
+      const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+      if (rawSessions) {
+        try {
+          setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
+        } catch {
+          // fallback
+        }
       }
-    }
-    const rawAppDates = localStorage.getItem("jdjs_app_dates");
-    if (rawAppDates) {
-      try {
-        const parsed = JSON.parse(rawAppDates) as Record<string, string>;
-        if (parsed.start) setAppStart(parsed.start);
-        if (parsed.end) setAppEnd(parsed.end);
-        if (parsed.scholarshipDeadline)
-          setScholarshipDeadline(parsed.scholarshipDeadline);
-        if (parsed.docsCutoff) setDocsCutoff(parsed.docsCutoff);
-      } catch {
-        // ignore
+      const rawAppDates = localStorage.getItem("jdjs_app_dates");
+      if (rawAppDates) {
+        try {
+          const parsed = JSON.parse(rawAppDates) as Record<string, string>;
+          if (parsed.start) setAppStart(parsed.start);
+          if (parsed.end) setAppEnd(parsed.end);
+          if (parsed.scholarshipDeadline)
+            setScholarshipDeadline(parsed.scholarshipDeadline);
+          if (parsed.docsCutoff) setDocsCutoff(parsed.docsCutoff);
+        } catch {
+          // ignore
+        }
       }
-    }
 
-    const rawReg = localStorage.getItem("jdjs_registered_applicants");
-    const defaultList: SharedApplicant[] = HARDCODED_APPLICANTS.map((u) => ({
-      ...u,
-      status:
-        localStorage.getItem(`jdjs_verified_${u.email}`) === "true"
-          ? "Verified & Approved"
-          : "For Verification",
-    }));
-    if (rawReg) {
-      try {
-        const regList = JSON.parse(rawReg) as SharedApplicant[];
-        const merged = [...regList, ...defaultList].filter(
-          (item, index, self) =>
-            index === self.findIndex((t) => t.email === item.email)
-        );
-        setApplicants(
-          merged.map((a) => ({
-            ...a,
-            status:
-              localStorage.getItem(`jdjs_verified_${a.email}`) === "true"
-                ? "Verified & Approved"
-                : a.status || "For Verification",
-          }))
-        );
-      } catch {
+      const rawReg = localStorage.getItem("jdjs_registered_applicants");
+      const defaultList: SharedApplicant[] = HARDCODED_APPLICANTS.map((u) => ({
+        ...u,
+        status:
+          localStorage.getItem(`jdjs_verified_${u.email}`) === "true"
+            ? "Verified & Approved"
+            : "For Verification",
+      }));
+      if (rawReg) {
+        try {
+          const regList = JSON.parse(rawReg) as SharedApplicant[];
+          const merged = [...regList, ...defaultList].filter(
+            (item, index, self) =>
+              index === self.findIndex((t) => t.email === item.email)
+          );
+          setApplicants(
+            merged.map((a) => ({
+              ...a,
+              status:
+                localStorage.getItem(`jdjs_verified_${a.email}`) === "true"
+                  ? "Verified & Approved"
+                  : a.status || "For Verification",
+            }))
+          );
+        } catch {
+          setApplicants(defaultList);
+        }
+      } else {
         setApplicants(defaultList);
       }
-    } else {
-      setApplicants(defaultList);
-    }
 
-    const rawSub = localStorage.getItem("jdjs_submission");
-    if (rawSub) {
-      try {
-        const parsed = JSON.parse(rawSub) as {
-          uploadedFiles?: Record<string, string>;
-          uploadedPreviews?: Record<string, string>;
-        };
-        if (parsed.uploadedFiles) setUploadedFiles(parsed.uploadedFiles);
-        if (parsed.uploadedPreviews)
-          setUploadedPreviews(parsed.uploadedPreviews);
-      } catch {
-        // ignore
+      const rawSub = localStorage.getItem("jdjs_submission");
+      if (rawSub) {
+        try {
+          const parsed = JSON.parse(rawSub) as {
+            uploadedFiles?: Record<string, string>;
+            uploadedPreviews?: Record<string, string>;
+          };
+          if (parsed.uploadedFiles) setUploadedFiles(parsed.uploadedFiles);
+          if (parsed.uploadedPreviews)
+            setUploadedPreviews(parsed.uploadedPreviews);
+        } catch {
+          // ignore
+        }
       }
-    }
+
+      // Hydrate from Supabase exam_settings
+      fetch("/api/exam-settings", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            examMonths?: ExamMonth[] | null;
+            sessions?: ExamSessionConfig | null;
+            appDates?: Record<string, string> | null;
+          };
+          if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
+            setExamMonths(json.examMonths);
+            localStorage.setItem(
+              "jdjs_exam_months",
+              JSON.stringify(json.examMonths)
+            );
+          }
+          if (json.sessions) {
+            setSessions(json.sessions);
+            localStorage.setItem(
+              "jdjs_exam_sessions",
+              JSON.stringify(json.sessions)
+            );
+          }
+          if (json.appDates) {
+            if (json.appDates.start) setAppStart(json.appDates.start);
+            if (json.appDates.end) setAppEnd(json.appDates.end);
+            if (json.appDates.scholarshipDeadline) {
+              setScholarshipDeadline(json.appDates.scholarshipDeadline);
+            }
+            if (json.appDates.docsCutoff) {
+              setDocsCutoff(json.appDates.docsCutoff);
+            }
+            localStorage.setItem(
+              "jdjs_app_dates",
+              JSON.stringify(json.appDates)
+            );
+          }
+        })
+        .catch(() => {
+          // keep localStorage fallback if offline
+        });
+    });
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
   const currentMonth = examMonths[monthIdx];
@@ -302,24 +358,40 @@ export default function FacultyDashboardPage() {
     setShowAddMonthModal(false);
   };
 
-  const handlePublishExamDates = () => {
+  const handlePublishExamDates = async () => {
     localStorage.setItem("jdjs_exam_months", JSON.stringify(examMonths));
     localStorage.setItem("jdjs_exam_sessions", JSON.stringify(sessions));
-    setDatesSaved(true);
+    try {
+      const res = await fetch("/api/exam-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ examMonths, sessions }),
+      });
+      if (res.ok) setDatesSaved(true);
+    } catch {
+      setDatesSaved(true);
+    }
   };
 
-  const handleSaveAppDates = (e: FormEvent<HTMLFormElement>) => {
+  const handleSaveAppDates = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    localStorage.setItem(
-      "jdjs_app_dates",
-      JSON.stringify({
-        start: appStart,
-        end: appEnd,
-        scholarshipDeadline,
-        docsCutoff,
-      })
-    );
-    setAppSaved(true);
+    const appDates = {
+      start: appStart,
+      end: appEnd,
+      scholarshipDeadline,
+      docsCutoff,
+    };
+    localStorage.setItem("jdjs_app_dates", JSON.stringify(appDates));
+    try {
+      const res = await fetch("/api/exam-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appDates }),
+      });
+      if (res.ok) setAppSaved(true);
+    } catch {
+      setAppSaved(true);
+    }
   };
 
   const toggleVerifyApplicant = (email: string) => {
@@ -365,8 +437,250 @@ export default function FacultyDashboardPage() {
     (_, i) => i + 1
   );
 
+  const handleMandatoryPasswordChange = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isChangingPassword) return;
+    setPwChangeError("");
+    const checks = evaluatePassword(newPassword);
+    if (!checks.isValid) {
+      setPwChangeError(
+        "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwChangeError("Passwords do not match.");
+      return;
+    }
+    setIsChangingPassword(true);
+    try {
+      const res = await fetch("/api/faculty/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: faculty.id,
+          email: faculty.email,
+          newPassword,
+          confirmPassword: confirmNewPassword,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setPwChangeError(json.error || "Unable to change password.");
+        setIsChangingPassword(false);
+        return;
+      }
+      const updated = { ...faculty, mustChangePassword: false };
+      setFaculty(updated);
+      sessionStorage.setItem("jdjs_faculty", JSON.stringify(updated));
+      setNewPassword("");
+      setConfirmNewPassword("");
+    } catch {
+      setPwChangeError("Network error while updating password.");
+    } finally {
+      setIsChangingPassword(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
+      {/* Mandatory First-Login Password Change Modal (no X / dismiss button) */}
+      {faculty.mustChangePassword && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/80 backdrop-blur-xs px-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-7 shadow-2xl border border-[#d4a037]/40">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#d4a037]">
+              Security Requirement
+            </p>
+            <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+              Change Your Password
+            </h2>
+            <p className="mt-1.5 text-xs text-[#132337]/75 leading-relaxed">
+              For security, please set a new personal password before accessing
+              the Faculty Admin Portal.
+            </p>
+
+            {pwChangeError && (
+              <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                {pwChangeError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleMandatoryPasswordChange}
+              className="mt-5 space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-[#132337] mb-1">
+                  * New Password
+                </label>
+                <input
+                  required
+                  minLength={8}
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="8+ chars, A-z, 0-9, symbol"
+                  className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                    newPassword.length > 0
+                      ? evaluatePassword(newPassword).isValid
+                        ? "border-emerald-500 focus:border-emerald-600"
+                        : "border-amber-400 focus:border-amber-500"
+                      : "border-[#132337]/20 focus:border-[#132337]"
+                  }`}
+                />
+
+                {newPassword.length > 0 &&
+                  (() => {
+                    const pwChecks = evaluatePassword(newPassword);
+                    const score = [
+                      pwChecks.minLength,
+                      pwChecks.hasUpper,
+                      pwChecks.hasLower,
+                      pwChecks.hasNumber,
+                      pwChecks.hasSpecial,
+                    ].filter(Boolean).length;
+                    const strengthMeta =
+                      score <= 2
+                        ? {
+                            label: "Weak",
+                            barColor: "bg-red-500",
+                            textColor: "text-red-600",
+                          }
+                        : score === 3
+                          ? {
+                              label: "Fair",
+                              barColor: "bg-amber-500",
+                              textColor: "text-amber-600",
+                            }
+                          : score === 4
+                            ? {
+                                label: "Good",
+                                barColor: "bg-sky-500",
+                                textColor: "text-sky-600",
+                              }
+                            : {
+                                label: "Strong",
+                                barColor: "bg-emerald-500",
+                                textColor: "text-emerald-700",
+                              };
+                    return (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="grid flex-1 grid-cols-5 gap-1">
+                            {[1, 2, 3, 4, 5].map((step) => (
+                              <div
+                                key={step}
+                                className={`h-1.5 rounded-full transition-colors ${
+                                  score >= step
+                                    ? strengthMeta.barColor
+                                    : "bg-[#132337]/10"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold ${strengthMeta.textColor}`}
+                          >
+                            {strengthMeta.label}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
+                          <span
+                            className={
+                              pwChecks.minLength
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.minLength ? "✓" : "•"} 8+ characters
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasUpper
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasUpper ? "✓" : "•"} Uppercase (A–Z)
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasLower
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasLower ? "✓" : "•"} Lowercase (a–z)
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasNumber
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasNumber ? "✓" : "•"} Number (0–9)
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasSpecial
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasSpecial ? "✓" : "•"} Special character
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#132337] mb-1">
+                  * Confirm Password
+                </label>
+                <input
+                  required
+                  minLength={8}
+                  type="password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                    confirmNewPassword.length > 0
+                      ? confirmNewPassword === newPassword
+                        ? "border-emerald-500 focus:border-emerald-600"
+                        : "border-red-400 focus:border-red-500"
+                      : "border-[#132337]/20 focus:border-[#132337]"
+                  }`}
+                />
+                {confirmNewPassword.length > 0 &&
+                  confirmNewPassword !== newPassword && (
+                    <p className="mt-1 text-[11px] text-red-600">
+                      Passwords do not match.
+                    </p>
+                  )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={
+                  isChangingPassword ||
+                  !evaluatePassword(newPassword).isValid ||
+                  newPassword !== confirmNewPassword
+                }
+                className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+              >
+                {isChangingPassword
+                  ? "Updating Password..."
+                  : "Save New Password & Continue"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Logout Modal */}
       {showLogoutConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
@@ -733,11 +1047,15 @@ export default function FacultyDashboardPage() {
             <span className="hidden sm:inline text-xs sm:text-sm font-medium text-[#132337]">
               Welcome,{" "}
               <span className="font-semibold">
-                {faculty.firstName} {faculty.lastName}
+                {faculty.firstName
+                  ? `${faculty.firstName} ${faculty.lastName ?? ""}`.trim()
+                  : faculty.fullName || faculty.email}
               </span>
             </span>
             <div className="h-9 w-9 rounded-full bg-[#132337] text-[#d4a037] font-serif text-base font-bold flex items-center justify-center ring-2 ring-[#d4a037]/50">
-              {faculty.firstName.charAt(0).toUpperCase()}
+              {(faculty.firstName || faculty.fullName || faculty.email || "A")
+                .charAt(0)
+                .toUpperCase()}
             </div>
           </div>
         </header>

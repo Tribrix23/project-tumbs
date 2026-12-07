@@ -24,41 +24,6 @@ import {
 } from "@/lib/admission-test";
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
 
-const STUDENT_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: "s1",
-    title: "Application Credentials Submitted",
-    message:
-      "Your family background, SHS details, and admission documents have been received.",
-    timeAgo: "2m ago",
-    unread: true,
-  },
-  {
-    id: "s2",
-    title: "Select Your Entrance Exam Date",
-    message:
-      "Official AY 2027–2028 exam dates are now open on your Exam Calendar.",
-    timeAgo: "10m ago",
-    unread: true,
-  },
-  {
-    id: "s3",
-    title: "Email Notification Enabled",
-    message:
-      "You will receive an email update once the Registrar verifies your records.",
-    timeAgo: "1h ago",
-    unread: false,
-  },
-  {
-    id: "s4",
-    title: "Merit Scholarship Screening",
-    message:
-      "Top entrance examinees qualify for up to 100% tuition grants.",
-    timeAgo: "1d ago",
-    unread: false,
-  },
-];
-
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const REQUIRED_DOCUMENTS = [
@@ -94,6 +59,99 @@ const REQUIRED_DOCUMENTS = [
   },
 ];
 
+interface PromoPopup {
+  id: string;
+  badge: string;
+  title: string;
+  description: string;
+  imageUrl: string;
+}
+
+const PROMO_POPUPS: PromoPopup[] = [
+  {
+    id: "promo-exam-underway",
+    badge: "Exam Alert",
+    title: "Entrance Examination Is Underway — Don't Miss It!",
+    description:
+      "Official AY 2027–2028 examination dates are now active. Check your Exam Calendar for exact session times and prepare your permit or camera setup ahead of schedule.",
+    imageUrl: "/Students Collaborate at JDJS University.png",
+  },
+  {
+    id: "promo-scholarships",
+    badge: "Merit Scholarships",
+    title: "Win Up to 100% Tuition & Miscellaneous Grants!",
+    description:
+      "Top JDJS University entrance examinees automatically qualify for Academic Excellence and Robotics Merit Scholarships for AY 2027–2028.",
+    imageUrl: "/ChatGPT Image Nov 27, 2026, 05_24_50 PM.png",
+  },
+  {
+    id: "promo-robotics-lab",
+    badge: "Campus Spotlight",
+    title: "Explore the College of Computing & Robotics Labs",
+    description:
+      "Hands-on hardware labs, AI research mentorship, and industry capstone projects starting in Year 1 at JDJS University.",
+    imageUrl: "/Collaborative University Robotics Lab.png",
+  },
+  {
+    id: "promo-online-ready",
+    badge: "Online Exam Guide",
+    title: "Check Your Camera, Lighting & Network Before Testing",
+    description:
+      "Ensure a well-lit room (not too bright or too dark) and a stable Wi-Fi or wired connection before starting your Online Examination.",
+    imageUrl: "/ChatGPT Image Nov 27, 2026, 05_25_00 PM.png",
+  },
+  {
+    id: "promo-campus-life",
+    badge: "Student Life",
+    title: "Welcome Future JDJS Scholars!",
+    description:
+      "Join vibrant student organizations, innovation clubs, and varsity communities as you begin your journey at JDJS University.",
+    imageUrl: "/Campus Friends Sharing a Laugh.png",
+  },
+];
+
+interface AddressPart {
+  street?: string;
+  barangay?: string;
+  city?: string;
+  province?: string;
+  zipCode?: string;
+  country?: string;
+}
+
+interface SavedCredentials {
+  addressInfo?: {
+    currentAddress?: AddressPart;
+    permanentAddress?: AddressPart;
+    birthAddress?: AddressPart;
+    formattedCurrentAddress?: string;
+    formattedPermanentAddress?: string;
+    formattedBirthAddress?: string;
+  };
+  familyInfo?: Record<string, string | boolean>;
+  elementaryBackground?: Record<string, string>;
+  shsBackground?: Record<string, string>;
+  documents?: Record<string, { fileName?: string; url?: string }>;
+  status?: string;
+  submittedAt?: string;
+}
+
+function formatAddressPart(addr?: AddressPart, fallback?: string): string {
+  if (fallback && fallback.trim()) return fallback;
+  if (!addr || typeof addr !== "object") return "—";
+  const formatted = [
+    addr.street?.trim(),
+    addr.barangay?.trim() ? `Brgy. ${addr.barangay.trim()}` : "",
+    addr.city?.trim(),
+    addr.province?.trim(),
+    addr.zipCode?.trim(),
+    addr.country?.trim(),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return formatted || "—";
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const credentialsFormRef = useRef<HTMLFormElement>(null);
@@ -121,7 +179,7 @@ export default function DashboardPage() {
   );
   const [monthIdx, setMonthIdx] = useState(0);
   const [selectedDay, setSelectedDay] = useState<number>(17);
-  const [selectedTime, setSelectedTime] = useState<string>(
+  const [, setSelectedTime] = useState<string>(
     `${DEFAULT_EXAM_SESSIONS.morningTime} (Morning Session)`
   );
   const [isVerified, setIsVerified] = useState(false);
@@ -133,12 +191,51 @@ export default function DashboardPage() {
 
   // Credentials tab state
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>({});
+  const [selectedCredentialFiles, setSelectedCredentialFiles] = useState<
+    Record<string, File>
+  >({});
+  const [savedCredentials, setSavedCredentials] =
+    useState<SavedCredentials | null>(null);
+  const [hasCredentialsChanges, setHasCredentialsChanges] = useState(false);
+  const [isSavingCredentials, setIsSavingCredentials] = useState(false);
+  const [credentialsSaveError, setCredentialsSaveError] = useState("");
   const [credentialsSaved, setCredentialsSaved] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [isLoadingNotifications, setIsLoadingNotifications] = useState(true);
+  const [previewDoc, setPreviewDoc] = useState<{
+    title: string;
+    fileName: string;
+    url: string;
+  } | null>(null);
+  const [promoQueue, setPromoQueue] = useState<PromoPopup[]>([]);
+  const [signalBars, setSignalBars] = useState<0 | 1 | 2 | 3 | 4>(4);
+
+  const computeSignalBars = (): 0 | 1 | 2 | 3 | 4 => {
+    if (typeof navigator === "undefined" || !navigator.onLine) return 0;
+    const nav = navigator as Navigator & {
+      connection?: {
+        effectiveType?: string;
+        rtt?: number;
+        downlink?: number;
+      };
+    };
+    const conn = nav.connection;
+    if (!conn) return 4;
+    if (conn.effectiveType === "slow-2g" || (conn.rtt ?? 0) > 700) return 1;
+    if (conn.effectiveType === "2g" || (conn.rtt ?? 0) > 350) return 2;
+    if (conn.effectiveType === "3g" || (conn.rtt ?? 0) > 150) return 3;
+    return 4;
+  };
 
   // Load published online tests & track browser network status
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {
       setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+      setSignalBars(computeSignalBars());
+      // Queue 2-3 randomized MLBB-style announcement popups on portal load
+      const shuffled = [...PROMO_POPUPS].sort(() => Math.random() - 0.5);
+      const count = 2 + Math.floor(Math.random() * 2); // 2 or 3 popups
+      setPromoQueue(shuffled.slice(0, count));
       try {
         const raw = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
         const list = raw
@@ -151,14 +248,28 @@ export default function DashboardPage() {
         );
       }
     });
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
+    const onOnline = () => {
+      setIsOnline(true);
+      setSignalBars(computeSignalBars());
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setSignalBars(0);
+    };
+    const onConnChange = () => setSignalBars(computeSignalBars());
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    const navConn = (
+      navigator as Navigator & {
+        connection?: EventTarget;
+      }
+    ).connection;
+    navConn?.addEventListener?.("change", onConnChange);
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      navConn?.removeEventListener?.("change", onConnChange);
     };
   }, []);
 
@@ -229,7 +340,10 @@ export default function DashboardPage() {
               return;
             }
             if (!res.ok) return;
-            const json = (await res.json()) as { user?: HardcodedUser };
+            const json = (await res.json()) as {
+              user?: HardcodedUser;
+              credentials?: SavedCredentials | null;
+            };
             if (json.user) {
               setUser(json.user);
               localStorage.setItem("jdjs_applicant", JSON.stringify(json.user));
@@ -237,6 +351,40 @@ export default function DashboardPage() {
                 "jdjs_applicant",
                 JSON.stringify(json.user)
               );
+              // Load persistent notifications from database
+              fetch(
+                `/api/notifications?applicantId=${encodeURIComponent(json.user.id)}`,
+                { cache: "no-store" }
+              )
+                .then(async (nRes) => {
+                  if (!nRes.ok) return;
+                  const nJson = (await nRes.json()) as {
+                    notifications?: NotificationItem[];
+                  };
+                  if (Array.isArray(nJson.notifications)) {
+                    setNotifications(nJson.notifications);
+                  }
+                })
+                .catch(() => {
+                  // leave empty if offline or table not ready
+                })
+                .finally(() => {
+                  setIsLoadingNotifications(false);
+                });
+            }
+            if (json.credentials) {
+              setSavedCredentials(json.credentials);
+              if (json.credentials.documents) {
+                const docNames: Record<string, string> = {};
+                for (const [k, v] of Object.entries(
+                  json.credentials.documents
+                )) {
+                  if (v?.fileName) docNames[k] = v.fileName;
+                }
+                if (Object.keys(docNames).length > 0) {
+                  setUploadedFiles(docNames);
+                }
+              }
             }
           })
           .catch(() => {
@@ -305,6 +453,28 @@ export default function DashboardPage() {
           // ignore
         }
       }
+
+      // Hydrate official exam dates & sessions from Supabase
+      fetch("/api/exam-settings", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            examMonths?: ExamMonth[] | null;
+            sessions?: ExamSessionConfig | null;
+          };
+          if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
+            setExamMonths(json.examMonths);
+            if (json.examMonths[0]?.availableDays[0]) {
+              setSelectedDay(json.examMonths[0].availableDays[0]);
+            }
+          }
+          if (json.sessions) {
+            setSessions(json.sessions);
+          }
+        })
+        .catch(() => {
+          // keep localStorage/default fallback if offline
+        });
     });
     return () => cancelAnimationFrame(rafId);
   }, []);
@@ -324,86 +494,123 @@ export default function DashboardPage() {
     setSelectedDay(examMonths[nextIdx].availableDays[0] ?? 1);
   };
 
-  const handleSetDate = () => {
-    const dateLabel = `Saturday, ${currentMonth.label.split(" ")[0]} ${selectedDay}, ${currentMonth.year}`;
-    const schedule = { dateLabel, time: selectedTime };
-    setConfirmedSchedule(schedule);
-    setShowDatePanel(true);
-    sessionStorage.setItem("jdjs_exam_schedule", JSON.stringify(schedule));
-  };
-
   const confirmLogout = () => {
-    localStorage.removeItem("jdjs_applicant");
-    sessionStorage.removeItem("jdjs_applicant");
-    router.push("/");
+    try {
+      const prefixes = [
+        "jdjs_form_completed_",
+        "jdjs_portal_draft_",
+        "jdjs_verified_",
+      ];
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && prefixes.some((p) => key.startsWith(p))) {
+          localStorage.removeItem(key);
+        }
+      }
+      localStorage.removeItem("jdjs_applicant");
+      localStorage.removeItem("jdjs_submission");
+      localStorage.removeItem("jdjs_exam_schedule");
+      sessionStorage.removeItem("jdjs_applicant");
+      sessionStorage.removeItem("jdjs_exam_schedule");
+    } catch {
+      // ignore storage errors
+    }
+    router.push("/login");
   };
 
-  const fillTestCredentials = () => {
-    const form = credentialsFormRef.current;
-    if (!form) return;
-    const sampleTextValues = [
-      "Roberto",
-      "Reyes",
-      "Perez",
-      "Civil Engineer",
-      "0917 234 5678",
-      "123 Mabini St., Brgy. San Isidro, Makati City",
-      "Maria",
-      "Bautista",
-      "Lopez",
-      "Public School Teacher",
-      "0918 345 6789",
-      "123 Mabini St., Brgy. San Isidro, Makati City",
-      "2",
-      "Maria L. Perez",
-      "Mother",
-      "0918 555 0192",
-      "123 Mabini St., Brgy. San Isidro, Makati City",
-      "Manila Science High School",
-      "Taft Ave., Ermita, Manila",
-      "136542180094",
-      "94.25",
-      "2027",
-      "With High Honors",
-    ];
-    const inputs = form.querySelectorAll<HTMLInputElement>(
-      'input[type="text"], input[type="tel"], input[type="number"]'
-    );
-    inputs.forEach((input, idx) => {
-      if (sampleTextValues[idx] !== undefined) {
-        input.value = sampleTextValues[idx];
-      }
-    });
-    const selectDefaults = ["1st", "50k-100k", "science", "STEM"];
-    const selects = form.querySelectorAll<HTMLSelectElement>("select");
-    selects.forEach((select, idx) => {
-      if (selectDefaults[idx]) {
-        select.value = selectDefaults[idx];
-      }
-    });
-    setUploadedFiles({
-      form138: "Form138_Perez_JohnDavid.pdf",
-      form137: "Form137_SF10_Perez.pdf",
-      psa: "PSA_BirthCert_Perez.pdf",
-      goodMoral: "GoodMoral_ManilaSci.pdf",
-      idPhoto: "2x2_ID_Perez.jpg",
-      shsDiploma: "SHS_Certification_2027.pdf",
-    });
-    setCredentialsSaved(false);
-  };
-
-  const handleSaveCredentials = (e: FormEvent<HTMLFormElement>) => {
+  const handleSaveCredentials = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    localStorage.setItem(`jdjs_form_completed_${user.email}`, "true");
-    localStorage.setItem(
-      "jdjs_submission",
-      JSON.stringify({
+    if (isSavingCredentials) return;
+    setCredentialsSaveError("");
+    setIsSavingCredentials(true);
+
+    try {
+      const form = credentialsFormRef.current;
+      const fd = form ? new FormData(form) : new FormData();
+      const getStr = (k: string) => String(fd.get(k) ?? "").trim();
+
+      const updatedFamilyInfo = {
+        ...(savedCredentials?.familyInfo ?? {}),
+        fatherFirstName: getStr("fatherFirstName"),
+        fatherMiddleName: getStr("fatherMiddleName"),
+        fatherLastName: getStr("fatherLastName"),
+        fatherOccupation: getStr("fatherOccupation"),
+        fatherContact: getStr("fatherContact"),
+        fatherAddress: getStr("fatherAddress"),
+        motherFirstName: getStr("motherFirstName"),
+        motherMiddleName: getStr("motherMiddleName"),
+        motherLastName: getStr("motherLastName"),
+        motherOccupation: getStr("motherOccupation"),
+        motherContact: getStr("motherContact"),
+        motherAddress: getStr("motherAddress"),
+        guardianFullName: getStr("guardianFullName"),
+        guardianRelationship: getStr("guardianRelationship"),
+        guardianContact: getStr("guardianContact"),
+        guardianAddress: getStr("guardianAddress"),
+      };
+
+      const updatedShsBackground = {
+        ...(savedCredentials?.shsBackground ?? {}),
+        shsName: getStr("shsName"),
+        shsAddress: getStr("shsAddress"),
+        schoolType: getStr("schoolType"),
+        lrn: getStr("lrn"),
+        strand: getStr("strand"),
+        gwa: getStr("gwa"),
+        yearGraduated: getStr("shsYearGraduated"),
+        honors: getStr("honors"),
+      };
+
+      const payload = new FormData();
+      payload.append("applicantId", user.id);
+      payload.append("applicantEmail", user.email);
+      payload.append(
+        "addressInfo",
+        JSON.stringify(savedCredentials?.addressInfo ?? {})
+      );
+      payload.append("familyInfo", JSON.stringify(updatedFamilyInfo));
+      payload.append(
+        "elementaryBackground",
+        JSON.stringify(savedCredentials?.elementaryBackground ?? {})
+      );
+      payload.append("shsBackground", JSON.stringify(updatedShsBackground));
+      payload.append("mockFileNames", JSON.stringify(uploadedFiles));
+
+      for (const [key, file] of Object.entries(selectedCredentialFiles)) {
+        payload.append(key, file);
+      }
+
+      const res = await fetch("/api/portal/credentials", {
+        method: "POST",
+        body: payload,
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        documents?: Record<string, { fileName?: string; url?: string }>;
+      };
+      if (!res.ok) {
+        setCredentialsSaveError(
+          json.error || "Unable to update credentials. Please try again."
+        );
+        setIsSavingCredentials(false);
+        return;
+      }
+
+      setSavedCredentials((prev) => ({
+        ...(prev ?? {}),
+        familyInfo: updatedFamilyInfo,
+        shsBackground: updatedShsBackground,
+        documents: json.documents ?? prev?.documents,
         submittedAt: new Date().toISOString(),
-        documentsCount: Object.keys(uploadedFiles).length,
-        uploadedFiles,
-      })
-    );
-    setCredentialsSaved(true);
+      }));
+      setSelectedCredentialFiles({});
+      setHasCredentialsChanges(false);
+      setCredentialsSaved(true);
+    } catch {
+      setCredentialsSaveError("Network error while saving updated credentials.");
+    } finally {
+      setIsSavingCredentials(false);
+    }
   };
 
   const leadingBlanks = Array.from({ length: currentMonth.startDayOfWeek });
@@ -412,39 +619,41 @@ export default function DashboardPage() {
     (_, i) => i + 1
   );
 
-  const renderCalendarSection = () => (
-    <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
-        <div>
-          <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-            Entrance Examination Scheduler
-          </p>
-          <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
-            Select Your Exam Date
-          </h2>
-          <p className="mt-1 text-xs text-[#132337]/65">
-            Highlighted dates are official JDJS University examination dates.
-            Pick a date &amp; time, then click <strong>Set Date</strong>.
-          </p>
-        </div>
+  const renderCalendarSection = () => {
+    const selectedDateObj = new Date(
+      `${currentMonth.label.split(" ")[0]} ${selectedDay}, ${currentMonth.year}`
+    );
+    const weekdayName = Number.isNaN(selectedDateObj.getTime())
+      ? "Scheduled"
+      : selectedDateObj.toLocaleDateString("en-US", { weekday: "long" });
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowDatePanel((prev) => !prev)}
-            className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
-          >
-            {showDatePanel ? "Hide Date Details" : "Show the Date"}
-          </button>
-          <button
-            type="button"
-            onClick={handleSetDate}
-            className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            Set Date
-          </button>
+    return (
+      <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+              Official Examination Schedule
+            </p>
+            <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+              Entrance Examination Dates &amp; Times
+            </h2>
+            <p className="mt-1 text-xs text-[#132337]/65">
+              Highlighted dates are official JDJS University examination dates.
+              Click any highlighted date to view when and what time the exam
+              will take place.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowDatePanel((prev) => !prev)}
+              className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+            >
+              {showDatePanel ? "Hide Date Details" : "Show Date Details"}
+            </button>
+          </div>
         </div>
-      </div>
 
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
@@ -515,38 +724,31 @@ export default function DashboardPage() {
           <div className="mt-4 pt-3 border-t border-[#132337]/10 flex flex-wrap items-center gap-4 text-[11px] text-[#132337]/70">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded bg-[#d4a037]/30 border border-[#d4a037]" />
-              Available Exam Date
+              Official Exam Date
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded bg-[#132337] ring-1 ring-[#d4a037]" />
-              Selected Date
+              Viewing Date
             </span>
           </div>
         </div>
 
         <div className="lg:col-span-5 space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-[#132337] mb-2">
-              Choose Exam Time Slot
-            </label>
+            <p className="block text-xs font-semibold text-[#132337] mb-2">
+              Official Exam Time Slots
+            </p>
             <div className="space-y-2">
               {activeTimeSlots.map((slot) => (
-                <label
+                <div
                   key={slot}
-                  className={`flex items-center gap-3 rounded-lg border p-3 text-xs font-medium cursor-pointer transition-colors ${
-                    selectedTime === slot
-                      ? "border-[#132337] bg-[#132337]/5 text-[#132337]"
-                      : "border-[#132337]/15 bg-white text-[#132337]/75"
-                  }`}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-[#132337]/15 bg-[#f9fafb] px-3.5 py-2.5 text-xs font-medium text-[#132337]"
                 >
-                  <input
-                    type="radio"
-                    name="examTime"
-                    checked={selectedTime === slot}
-                    onChange={() => setSelectedTime(slot)}
-                  />
                   <span>{slot}</span>
-                </label>
+                  <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2 py-0.5 text-[10px] font-semibold">
+                    Official
+                  </span>
+                </div>
               ))}
             </div>
           </div>
@@ -554,37 +756,43 @@ export default function DashboardPage() {
           {showDatePanel && (
             <div className="rounded-xl bg-[#132337] text-white p-5 space-y-2.5 border-l-4 border-[#d4a037]">
               <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-semibold">
-                {confirmedSchedule
-                  ? "Confirmed Exam Schedule"
-                  : "Selected Exam Preview"}
+                Exam Schedule Details
               </p>
               <p className="font-serif text-lg font-semibold">
-                {confirmedSchedule
-                  ? confirmedSchedule.dateLabel
-                  : `Saturday, ${currentMonth.label.split(" ")[0]} ${selectedDay}, ${currentMonth.year}`}
+                {weekdayName}, {currentMonth.label.split(" ")[0]} {selectedDay}
+                , {currentMonth.year}
               </p>
               <p className="text-xs text-white/85">
                 Time:{" "}
                 <span className="font-semibold">
-                  {confirmedSchedule ? confirmedSchedule.time : selectedTime}
+                  {activeTimeSlots.length > 0
+                    ? activeTimeSlots.join(" • ")
+                    : "To be announced"}
                 </span>
               </p>
               <p className="text-xs text-white/75">
-                Venue: JDJS University Main Campus – Testing Hall A
+                Venue: JDJS University Main Campus – Testing Hall A (or Online
+                Examination Portal)
               </p>
 
               <div className="pt-2.5 border-t border-white/15">
                 <p className="text-[11px] text-white/65 mb-1.5">
-                  Available Dates in {currentMonth.label}:
+                  Official Dates in {currentMonth.label}:
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {currentMonth.availableDays.map((d) => (
-                    <span
+                    <button
                       key={d}
-                      className="rounded bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[#d4a037]"
+                      type="button"
+                      onClick={() => setSelectedDay(d)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        selectedDay === d
+                          ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                          : "bg-white/10 text-[#d4a037] hover:bg-white/20"
+                      }`}
                     >
                       {currentMonth.label.split(" ")[0]} {d}, {currentMonth.year}
-                    </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -594,6 +802,7 @@ export default function DashboardPage() {
       </div>
     </section>
   );
+  };
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
@@ -713,7 +922,7 @@ export default function DashboardPage() {
                   : "text-white/80 hover:bg-white/10"
               }`}
             >
-              Edit Credentials &amp; Docs
+              Credentials &amp; Docs
             </button>
           </nav>
         </div>
@@ -755,7 +964,30 @@ export default function DashboardPage() {
           </button>
 
           <div className="flex items-center gap-3">
-            <NotificationBell items={STUDENT_NOTIFICATIONS} />
+            <NotificationBell
+              items={notifications}
+              loading={isLoadingNotifications}
+              onMarkRead={(id) => {
+                setNotifications((prev) =>
+                  prev.map((n) => (n.id === id ? { ...n, unread: false } : n))
+                );
+                fetch("/api/notifications", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id }),
+                }).catch(() => {});
+              }}
+              onMarkAllRead={() => {
+                setNotifications((prev) =>
+                  prev.map((n) => ({ ...n, unread: false }))
+                );
+                fetch("/api/notifications", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ markAll: true, applicantId: user.id }),
+                }).catch(() => {});
+              }}
+            />
             <span className="text-xs sm:text-sm font-medium text-[#132337]">
               Welcome,{" "}
               <span className="font-semibold">
@@ -767,6 +999,39 @@ export default function DashboardPage() {
             </div>
           </div>
         </header>
+
+        {/* Flowing Running Banner */}
+        <div className="bg-[#132337] text-white h-9 overflow-hidden flex items-center border-b border-white/10">
+          <div className="animate-marquee items-center text-xs tracking-wide whitespace-nowrap">
+            {[0, 1, 2, 3].map((dup) => (
+              <div key={dup} className="flex shrink-0 items-center gap-8 pr-8">
+                <span className="inline-flex items-center gap-2 font-serif font-semibold text-white">
+                  <Image
+                    src="/902388482_2035060637139785_7112406203382343773_n.png"
+                    alt="JDJS University Crest"
+                    width={18}
+                    height={18}
+                    className="h-4 w-4 object-contain"
+                  />
+                  JDJS University
+                </span>
+                <span className="text-[#d4a037]">&bull;</span>
+                <span className="font-semibold text-[#d4a037]">
+                  Entrance Exam Is Underway — Don&apos;t Miss It!
+                </span>
+                <span className="text-[#d4a037]">&bull;</span>
+                <span className="text-white/90">
+                  Check Your Exam Calendar &amp; Online Examination Requirements
+                </span>
+                <span className="text-[#d4a037]">&bull;</span>
+                <span className="text-white/80">
+                  AY 2027–2028 Merit Scholarships Open for Top Examinees
+                </span>
+                <span className="text-[#d4a037]">&bull;</span>
+              </div>
+            ))}
+          </div>
+        </div>
 
         {/* Tab-Specific Content */}
         <main className="flex-1 p-6 sm:p-8 max-w-7xl mx-auto w-full space-y-6">
@@ -825,11 +1090,13 @@ export default function DashboardPage() {
                         </span>
                       </div>
                       <div className="flex justify-between gap-2">
-                        <span className="text-[#132337]/60">Exam Date</span>
+                        <span className="text-[#132337]/60">Next Exam Date</span>
                         <span className="font-semibold text-right">
                           {confirmedSchedule
                             ? confirmedSchedule.dateLabel
-                            : "Pending Selection"}
+                            : currentMonth.availableDays[0]
+                              ? `${currentMonth.label.split(" ")[0]} ${currentMonth.availableDays[0]}, ${currentMonth.year}`
+                              : "To Be Announced"}
                         </span>
                       </div>
                     </div>
@@ -1003,6 +1270,8 @@ export default function DashboardPage() {
               {selectedOnlineTest ? (
                 <TestPreviewRunner
                   test={selectedOnlineTest}
+                  sessionKey={`${selectedOnlineTest.id}_${user.id}`}
+                  enableAntiCheat
                   onSubmitResponse={(resp: AdmissionTestResponse) => {
                     try {
                       const raw = localStorage.getItem(
@@ -1051,22 +1320,62 @@ export default function DashboardPage() {
                           connection meet the requirements below before starting.
                         </p>
                       </div>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border ${
-                          isOnline
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-red-50 text-red-700 border-red-200"
-                        }`}
-                      >
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            isOnline ? "bg-emerald-500" : "bg-red-500"
-                          }`}
-                        />
-                        {isOnline
-                          ? "Network Connected"
-                          : "Offline — Check Connection"}
-                      </span>
+                      {(() => {
+                        const bars = isOnline ? signalBars : 0;
+                        const palette =
+                          bars >= 4
+                            ? {
+                                pill: "bg-emerald-50 text-emerald-700 border-emerald-200",
+                                bar: "bg-emerald-500",
+                                label: "Strong Signal",
+                              }
+                            : bars === 3
+                              ? {
+                                  pill: "bg-teal-50 text-teal-700 border-teal-200",
+                                  bar: "bg-teal-500",
+                                  label: "Good Signal",
+                                }
+                              : bars === 2
+                                ? {
+                                    pill: "bg-amber-50 text-amber-700 border-amber-200",
+                                    bar: "bg-amber-500",
+                                    label: "Fair Signal",
+                                  }
+                                : bars === 1
+                                  ? {
+                                      pill: "bg-orange-50 text-orange-700 border-orange-200",
+                                      bar: "bg-orange-500",
+                                      label: "Weak Signal",
+                                    }
+                                  : {
+                                      pill: "bg-red-50 text-red-700 border-red-200",
+                                      bar: "bg-red-400",
+                                      label: "Offline",
+                                    };
+                        const heights = ["h-1.5", "h-2.5", "h-3.5", "h-4"];
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold border shrink-0 ${palette.pill}`}
+                          >
+                            <span
+                              className="inline-flex items-end gap-[2px] h-4"
+                              aria-hidden="true"
+                            >
+                              {heights.map((h, idx) => (
+                                <span
+                                  key={h}
+                                  className={`w-[3px] rounded-xs transition-colors ${h} ${
+                                    idx < bars
+                                      ? palette.bar
+                                      : "bg-current opacity-20"
+                                  }`}
+                                />
+                              ))}
+                            </span>
+                            <span>{palette.label}</span>
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1114,7 +1423,7 @@ export default function DashboardPage() {
                               autoPlay
                               playsInline
                               muted
-                              className="w-full h-40 object-cover rounded-lg bg-black border border-[#132337]/15"
+                              className="w-60 sm:w-64 aspect-square mx-auto object-cover rounded-lg bg-black border border-[#132337]/15 -scale-x-100"
                             />
                             <button
                               type="button"
@@ -1205,23 +1514,75 @@ export default function DashboardPage() {
 
           {activeTab === "credentials" && (
             <form
+              key={savedCredentials?.submittedAt || "credentials-form"}
               ref={credentialsFormRef}
               onSubmit={handleSaveCredentials}
+              onInput={() => {
+                setHasCredentialsChanges(true);
+                setCredentialsSaved(false);
+              }}
+              onChange={() => {
+                setHasCredentialsChanges(true);
+                setCredentialsSaved(false);
+              }}
               className="max-w-5xl mx-auto space-y-6"
             >
-              <div className="flex items-center justify-between rounded-xl bg-white px-5 py-3.5 border border-[#d4a037]/50 shadow-xs">
-                <p className="text-xs text-[#132337]/75">
-                  Update your family, Senior High School, and Philippine college
-                  admission documents.
-                </p>
-                <button
-                  type="button"
-                  onClick={fillTestCredentials}
-                  className="shrink-0 rounded-md bg-[#d4a037] hover:bg-[#132337] text-[#0c1826] hover:text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  Auto-fill Test Form
-                </button>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl bg-white px-5 py-3.5 border border-[#132337]/15 shadow-xs">
+                <div>
+                  <p className="text-sm font-semibold text-[#132337]">
+                    Submitted Credentials &amp; Documents
+                  </p>
+                  <p className="text-xs text-[#132337]/65">
+                    Review your saved applicant records from the database.
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 text-xs font-semibold">
+                  {savedCredentials?.status || "Submitted"}
+                </span>
               </div>
+
+              {savedCredentials?.addressInfo && (
+                <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-4">
+                  <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                    Applicant Address &amp; Birth Place
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    <div className="rounded-lg bg-[#f9fafb] p-3.5 border border-[#132337]/10">
+                      <p className="font-semibold text-[#132337]/60 uppercase tracking-wider text-[10px]">
+                        Current Address
+                      </p>
+                      <p className="mt-1 text-sm text-[#132337]">
+                        {formatAddressPart(
+                          savedCredentials.addressInfo.currentAddress,
+                          savedCredentials.addressInfo.formattedCurrentAddress
+                        )}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-[#f9fafb] p-3.5 border border-[#132337]/10">
+                      <p className="font-semibold text-[#132337]/60 uppercase tracking-wider text-[10px]">
+                        Permanent Address
+                      </p>
+                      <p className="mt-1 text-sm text-[#132337]">
+                        {formatAddressPart(
+                          savedCredentials.addressInfo.permanentAddress,
+                          savedCredentials.addressInfo.formattedPermanentAddress
+                        )}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-[#f9fafb] p-3.5 border border-[#132337]/10">
+                      <p className="font-semibold text-[#132337]/60 uppercase tracking-wider text-[10px]">
+                        Place of Birth
+                      </p>
+                      <p className="mt-1 text-sm text-[#132337]">
+                        {formatAddressPart(
+                          savedCredentials.addressInfo.birthAddress,
+                          savedCredentials.addressInfo.formattedBirthAddress
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              )}
 
               <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6">
                 <h2 className="font-serif text-2xl font-semibold text-[#132337]">
@@ -1233,43 +1594,97 @@ export default function DashboardPage() {
                     Father&apos;s Information
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Father's First Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Father's Middle Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Father's Last Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Father&apos;s First Name
+                      </label>
+                      <input
+                        required
+                        name="fatherFirstName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.fatherFirstName ?? ""
+                        )}
+                        placeholder="* Father's First Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Father&apos;s Middle Name
+                      </label>
+                      <input
+                        name="fatherMiddleName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.fatherMiddleName ?? ""
+                        )}
+                        placeholder="Father's Middle Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Father&apos;s Last Name
+                      </label>
+                      <input
+                        required
+                        name="fatherLastName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.fatherLastName ?? ""
+                        )}
+                        placeholder="* Father's Last Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Father's Occupation"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="tel"
-                      placeholder="* Father's Contact No."
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Father's Current Address"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Father&apos;s Occupation
+                      </label>
+                      <input
+                        required
+                        name="fatherOccupation"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.fatherOccupation ?? ""
+                        )}
+                        placeholder="* Father's Occupation"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Father&apos;s Contact No.
+                      </label>
+                      <input
+                        required
+                        name="fatherContact"
+                        type="tel"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.fatherContact ?? ""
+                        )}
+                        placeholder="* Father's Contact No."
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Father&apos;s Current Address
+                      </label>
+                      <input
+                        required
+                        name="fatherAddress"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.fatherAddress ?? ""
+                        )}
+                        placeholder="* Father's Current Address"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1278,111 +1693,166 @@ export default function DashboardPage() {
                     Mother&apos;s Information
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Mother's Maiden First Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Mother's Middle Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Mother's Maiden Last Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Mother&apos;s First Name
+                      </label>
+                      <input
+                        required
+                        name="motherFirstName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.motherFirstName ?? ""
+                        )}
+                        placeholder="* Mother's First Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Mother&apos;s Maiden Middle Name
+                      </label>
+                      <input
+                        name="motherMiddleName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.motherMiddleName ?? ""
+                        )}
+                        placeholder="Mother's Maiden Middle Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Mother&apos;s Maiden Last Name
+                      </label>
+                      <input
+                        required
+                        name="motherLastName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.motherLastName ?? ""
+                        )}
+                        placeholder="* Mother's Maiden Last Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Mother's Occupation"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="tel"
-                      placeholder="* Mother's Contact No."
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Mother's Current Address"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Mother&apos;s Occupation
+                      </label>
+                      <input
+                        required
+                        name="motherOccupation"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.motherOccupation ?? ""
+                        )}
+                        placeholder="* Mother's Occupation"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Mother&apos;s Contact No.
+                      </label>
+                      <input
+                        required
+                        name="motherContact"
+                        type="tel"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.motherContact ?? ""
+                        )}
+                        placeholder="* Mother's Contact No."
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Mother&apos;s Current Address
+                      </label>
+                      <input
+                        required
+                        name="motherAddress"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.motherAddress ?? ""
+                        )}
+                        placeholder="* Mother's Current Address"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
                 <div className="pt-4 border-t border-[#132337]/10 space-y-4">
                   <h3 className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
-                    Siblings &amp; Legal Guardian
+                    Legal Guardian
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <input
-                      required
-                      type="number"
-                      min={0}
-                      max={20}
-                      placeholder="* Number of Siblings"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <select
-                      required
-                      defaultValue=""
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
-                    >
-                      <option value="" disabled>
-                        * Birth Order
-                      </option>
-                      <option value="1st">1st (Eldest / Only Child)</option>
-                      <option value="2nd">2nd</option>
-                      <option value="3rd">3rd</option>
-                      <option value="4th+">4th or Younger</option>
-                    </select>
-                    <select
-                      required
-                      defaultValue=""
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
-                    >
-                      <option value="" disabled>
-                        * Monthly Household Income
-                      </option>
-                      <option value="below-25k">Below ₱25,000</option>
-                      <option value="25k-50k">₱25,000 – ₱50,000</option>
-                      <option value="50k-100k">₱50,001 – ₱100,000</option>
-                      <option value="above-100k">Above ₱100,000</option>
-                    </select>
-                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Legal Guardian Full Name"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Guardian Relationship"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="tel"
-                      placeholder="* Guardian Contact No."
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
-                    <input
-                      required
-                      type="text"
-                      placeholder="* Guardian Current Address"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                    />
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Guardian Full Name
+                      </label>
+                      <input
+                        required
+                        name="guardianFullName"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.guardianFullName ?? ""
+                        )}
+                        placeholder="* Legal Guardian Full Name"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Relationship
+                      </label>
+                      <input
+                        required
+                        name="guardianRelationship"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.guardianRelationship ??
+                            ""
+                        )}
+                        placeholder="* Guardian Relationship"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Guardian Contact No.
+                      </label>
+                      <input
+                        required
+                        name="guardianContact"
+                        type="tel"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.guardianContact ?? ""
+                        )}
+                        placeholder="* Guardian Contact No."
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                        Guardian Address
+                      </label>
+                      <input
+                        required
+                        name="guardianAddress"
+                        type="text"
+                        defaultValue={String(
+                          savedCredentials?.familyInfo?.guardianAddress ?? ""
+                        )}
+                        placeholder="* Guardian Current Address"
+                        className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1392,82 +1862,157 @@ export default function DashboardPage() {
                   Senior High School Academic Background
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <input
-                    required
-                    type="text"
-                    placeholder="* Senior High School Name"
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                  />
-                  <input
-                    required
-                    type="text"
-                    placeholder="* Senior High School Address"
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      Senior High School Name
+                    </label>
+                    <input
+                      required
+                      name="shsName"
+                      type="text"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.shsName ?? ""
+                      )}
+                      placeholder="* Senior High School Name"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      Senior High School Address
+                    </label>
+                    <input
+                      required
+                      name="shsAddress"
+                      type="text"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.shsAddress ?? ""
+                      )}
+                      placeholder="* Senior High School Address"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <select
-                    required
-                    defaultValue=""
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
-                  >
-                    <option value="" disabled>
-                      * School Type
-                    </option>
-                    <option value="public">Public High School</option>
-                    <option value="private">Private High School</option>
-                    <option value="science">Science High School</option>
-                  </select>
-                  <input
-                    required
-                    type="text"
-                    placeholder="* Learner Reference Number (LRN)"
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                  />
-                  <select
-                    required
-                    defaultValue=""
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
-                  >
-                    <option value="" disabled>
-                      * SHS Track / Strand
-                    </option>
-                    <option value="STEM">STEM</option>
-                    <option value="ABM">ABM</option>
-                    <option value="HUMSS">HUMSS</option>
-                    <option value="GAS">GAS</option>
-                    <option value="TVL">TVL</option>
-                    <option value="Arts">Arts &amp; Design</option>
-                  </select>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      School Type
+                    </label>
+                    <select
+                      required
+                      name="schoolType"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.schoolType ?? ""
+                      )}
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
+                    >
+                      <option value="" disabled>
+                        * School Type
+                      </option>
+                      <option value="public">Public High School</option>
+                      <option value="private">Private High School</option>
+                      <option value="science">Science High School</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      Learner Reference Number (LRN)
+                    </label>
+                    <input
+                      required
+                      name="lrn"
+                      type="text"
+                      inputMode="numeric"
+                      minLength={12}
+                      maxLength={12}
+                      pattern="[0-9]{12}"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.lrn ?? ""
+                      )}
+                      placeholder="* Learner Reference Number (LRN)"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      SHS Track / Strand
+                    </label>
+                    <select
+                      required
+                      name="strand"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.strand ?? ""
+                      )}
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
+                    >
+                      <option value="" disabled>
+                        * SHS Track / Strand
+                      </option>
+                      <option value="STEM">STEM</option>
+                      <option value="ABM">ABM</option>
+                      <option value="HUMSS">HUMSS</option>
+                      <option value="GAS">GAS</option>
+                      <option value="TVL">TVL</option>
+                      <option value="Arts">Arts &amp; Design</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <input
-                    required
-                    type="text"
-                    placeholder="* General Weighted Average (GWA)"
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                  />
-                  <input
-                    required
-                    type="text"
-                    placeholder="* Year Graduated / Expected"
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Honors / Academic Awards"
-                    className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      General Weighted Average (GWA)
+                    </label>
+                    <input
+                      required
+                      name="gwa"
+                      type="text"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.gwa ?? ""
+                      )}
+                      placeholder="* General Weighted Average (GWA)"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      Year Graduated / Expected
+                    </label>
+                    <input
+                      required
+                      name="shsYearGraduated"
+                      type="text"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.yearGraduated ?? ""
+                      )}
+                      placeholder="* Year Graduated / Expected"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                      Honors / Academic Awards
+                    </label>
+                    <input
+                      name="honors"
+                      type="text"
+                      defaultValue={String(
+                        savedCredentials?.shsBackground?.honors ?? ""
+                      )}
+                      placeholder="Honors / Academic Awards"
+                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                    />
+                  </div>
                 </div>
               </section>
 
               <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
                 <h2 className="font-serif text-2xl font-semibold text-[#132337]">
-                  Required Philippine College Admission Documents
+                  Submitted Admission Documents
                 </h2>
                 <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                   {REQUIRED_DOCUMENTS.map((doc) => {
                     const fileName = uploadedFiles[doc.key];
+                    const docUrl = savedCredentials?.documents?.[doc.key]?.url;
                     return (
                       <div
                         key={doc.key}
@@ -1491,6 +2036,28 @@ export default function DashboardPage() {
                           <p className="mt-1 text-xs text-[#132337]/70">
                             {doc.description}
                           </p>
+                          {fileName && (
+                            <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate text-[#132337] font-medium">
+                                {fileName}
+                              </span>
+                              {docUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      title: doc.title,
+                                      fileName,
+                                      url: docUrl,
+                                    })
+                                  }
+                                  className="shrink-0 font-semibold text-[#132337] underline hover:text-[#d4a037] cursor-pointer"
+                                >
+                                  View &rsaquo;
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <input
                           type="file"
@@ -1502,6 +2069,11 @@ export default function DashboardPage() {
                                 ...prev,
                                 [doc.key]: file.name,
                               }));
+                              setSelectedCredentialFiles((prev) => ({
+                                ...prev,
+                                [doc.key]: file,
+                              }));
+                              setHasCredentialsChanges(true);
                               setCredentialsSaved(false);
                             }
                           }}
@@ -1512,6 +2084,12 @@ export default function DashboardPage() {
                   })}
                 </div>
 
+                {credentialsSaveError && (
+                  <div className="mt-5 rounded-xl bg-red-50 text-red-700 p-4 border border-red-200 text-sm">
+                    {credentialsSaveError}
+                  </div>
+                )}
+
                 {credentialsSaved && (
                   <div className="mt-5 rounded-xl bg-[#132337] text-white p-4 border-l-4 border-[#d4a037] text-sm">
                     Credentials &amp; {Object.keys(uploadedFiles).length} of{" "}
@@ -1520,19 +2098,123 @@ export default function DashboardPage() {
                   </div>
                 )}
 
-                <div className="mt-6 flex justify-end">
-                  <button
-                    type="submit"
-                    className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer"
-                  >
-                    Save Updated Credentials ›
-                  </button>
-                </div>
+                {hasCredentialsChanges && (
+                  <div className="mt-6 flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={isSavingCredentials}
+                      className="rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-60 text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer"
+                    >
+                      {isSavingCredentials ? "Submitting..." : "Submit"}
+                    </button>
+                  </div>
+                )}
               </section>
             </form>
           )}
         </main>
       </div>
+
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl border border-[#132337]/15 overflow-hidden flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-[#132337] text-white flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold truncate">
+                  {previewDoc.title}
+                </p>
+                <p className="text-xs text-white/70 truncate">
+                  {previewDoc.fileName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                aria-label="Close document preview"
+                className="h-8 w-8 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center text-sm font-bold shrink-0 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 bg-[#f4f6f9] flex-1 overflow-auto flex items-center justify-center">
+              {previewDoc.url.toLowerCase().includes(".pdf") ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.title}
+                  className="w-full h-[68vh] rounded-lg border border-[#132337]/15 bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.title}
+                  className="max-h-[68vh] w-auto max-w-full object-contain rounded-lg shadow-sm"
+                />
+              )}
+            </div>
+            <div className="px-6 py-3 bg-white border-t border-[#132337]/10 flex items-center justify-end gap-3 shrink-0">
+              <a
+                href={previewDoc.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9]"
+              >
+                Open Original &rsaquo;
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {promoQueue.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-[#d4a037]/40 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setPromoQueue((prev) => prev.slice(1))}
+              aria-label="Close announcement"
+              className="absolute top-3 right-3 z-10 h-9 w-9 rounded-full bg-black/60 text-white hover:bg-black/85 flex items-center justify-center text-base font-bold shadow-md cursor-pointer"
+            >
+              ✕
+            </button>
+
+            <div className="relative h-64 sm:h-72 w-full bg-[#132337]">
+              <Image
+                src={promoQueue[0].imageUrl}
+                alt={promoQueue[0].title}
+                fill
+                className="object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#132337] via-[#132337]/25 to-transparent" />
+              <span className="absolute bottom-4 left-6 rounded-full bg-[#d4a037] text-[#0c1826] px-3 py-1 text-[11px] font-bold uppercase tracking-wider shadow">
+                {promoQueue[0].badge}
+              </span>
+            </div>
+
+            <div className="p-6 sm:p-7 space-y-2.5 bg-white">
+              <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#132337]">
+                {promoQueue[0].title}
+              </h3>
+              <p className="text-sm text-[#132337]/80 leading-relaxed">
+                {promoQueue[0].description}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

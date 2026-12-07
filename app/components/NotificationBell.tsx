@@ -1,31 +1,76 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 
 export interface NotificationItem {
   id: string;
   title: string;
   message: string;
+  imageUrl?: string;
   timeAgo: string;
   unread: boolean;
 }
 
 export function NotificationBell({
   items,
+  loading = false,
+  onMarkRead,
+  onMarkAllRead,
 }: {
   items: NotificationItem[];
+  loading?: boolean;
+  onMarkRead?: (id: string) => void;
+  onMarkAllRead?: () => void;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(items);
+  const [localOverrides, setLocalOverrides] = useState<
+    Record<string, boolean>
+  >({});
+  const [selectedNotif, setSelectedNotif] = useState<NotificationItem | null>(
+    null
+  );
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        open &&
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [open]);
+
+  const notifications = items.map((n) => ({
+    ...n,
+    unread: n.id in localOverrides ? localOverrides[n.id] : n.unread,
+  }));
 
   const unreadCount = notifications.filter((n) => n.unread).length;
 
   const markAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+    const next: Record<string, boolean> = {};
+    for (const n of notifications) {
+      next[n.id] = false;
+    }
+    setLocalOverrides(next);
+    onMarkAllRead?.();
+  };
+
+  const handleOpenNotification = (item: NotificationItem) => {
+    setLocalOverrides((prev) => ({ ...prev, [item.id]: false }));
+    onMarkRead?.(item.id);
+    setOpen(false);
+    setSelectedNotif({ ...item, unread: false });
   };
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
@@ -58,43 +103,125 @@ export function NotificationBell({
             <span className="text-xs font-semibold uppercase tracking-wider">
               Notifications ({unreadCount} unread)
             </span>
-            <button
-              type="button"
-              onClick={markAllRead}
-              className="text-[11px] text-[#d4a037] hover:underline font-semibold cursor-pointer"
-            >
-              Mark all read
-            </button>
+            {notifications.length > 0 && (
+              <button
+                type="button"
+                onClick={markAllRead}
+                className="text-[11px] text-[#d4a037] hover:underline font-semibold cursor-pointer"
+              >
+                Mark all read
+              </button>
+            )}
           </div>
 
           <div className="max-h-72 overflow-y-auto divide-y divide-[#132337]/10">
-            {notifications.map((item) => (
-              <div
-                key={item.id}
-                onClick={() =>
-                  setNotifications((prev) =>
-                    prev.map((n) =>
-                      n.id === item.id ? { ...n, unread: false } : n
-                    )
-                  )
-                }
-                className={`p-3.5 text-xs transition-colors cursor-pointer ${
-                  item.unread
-                    ? "bg-[#f4f6f9] hover:bg-[#e9eef5]"
-                    : "bg-white hover:bg-[#f9fafb]"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="font-semibold text-[#132337]">{item.title}</p>
-                  <span className="shrink-0 text-[10px] text-[#132337]/50">
-                    {item.timeAgo}
+            {loading ? (
+              <div className="p-4 space-y-2.5 animate-pulse">
+                <div className="h-3 w-40 rounded bg-[#132337]/10" />
+                <div className="h-2.5 w-full rounded bg-[#132337]/10" />
+                <div className="h-2.5 w-2/3 rounded bg-[#132337]/10" />
+              </div>
+            ) : notifications.length > 0 ? (
+              notifications.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => handleOpenNotification(item)}
+                  className={`p-3.5 text-xs transition-colors cursor-pointer ${
+                    item.unread
+                      ? "bg-[#f4f6f9] hover:bg-[#e9eef5]"
+                      : "bg-white hover:bg-[#f9fafb]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-semibold text-[#132337] flex items-center gap-1.5">
+                      {item.unread && (
+                        <span className="h-2 w-2 rounded-full bg-[#d4a037] shrink-0" />
+                      )}
+                      <span>{item.title}</span>
+                    </p>
+                    <span className="shrink-0 text-[10px] text-[#132337]/50">
+                      {item.timeAgo}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[#132337]/75 leading-relaxed line-clamp-2">
+                    {item.message}
+                  </p>
+                </div>
+              ))
+            ) : (
+              <p className="p-6 text-xs text-center text-[#132337]/55">
+                No notifications to show.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {selectedNotif && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setSelectedNotif(null)}
+        >
+          <div
+            className="w-full max-w-2xl sm:max-w-3xl rounded-2xl bg-white shadow-2xl border border-[#132337]/15 overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {selectedNotif.imageUrl ? (
+              <div className="relative h-64 sm:h-80 w-full bg-[#132337] shrink-0">
+                <Image
+                  src={selectedNotif.imageUrl}
+                  alt={selectedNotif.title}
+                  fill
+                  className="object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#132337]/85 via-[#132337]/20 to-transparent" />
+                <button
+                  type="button"
+                  onClick={() => setSelectedNotif(null)}
+                  aria-label="Close notification"
+                  className="absolute top-4 right-4 h-9 w-9 rounded-full bg-black/55 text-white hover:bg-black/80 flex items-center justify-center text-sm font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+                <div className="absolute bottom-4 left-6 right-6">
+                  <span className="inline-block rounded-full bg-[#d4a037] text-[#0c1826] px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
+                    JDJS University Notice &bull; {selectedNotif.timeAgo}
                   </span>
                 </div>
-                <p className="mt-1 text-[#132337]/75 leading-relaxed">
-                  {item.message}
-                </p>
               </div>
-            ))}
+            ) : (
+              <div className="px-6 py-4 bg-[#132337] text-white flex items-center justify-between shrink-0">
+                <span className="inline-block rounded-full bg-[#d4a037] text-[#0c1826] px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
+                  JDJS University Notice &bull; {selectedNotif.timeAgo}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNotif(null)}
+                  aria-label="Close notification"
+                  className="h-8 w-8 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center text-sm font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            <div className="p-6 sm:p-8 space-y-4 overflow-y-auto">
+              <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#132337]">
+                {selectedNotif.title}
+              </h3>
+              <p className="text-sm sm:text-base text-[#132337]/80 leading-relaxed whitespace-pre-line">
+                {selectedNotif.message}
+              </p>
+              <div className="pt-4 flex justify-end border-t border-[#132337]/10">
+                <button
+                  type="button"
+                  onClick={() => setSelectedNotif(null)}
+                  className="rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white px-6 py-2.5 text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
