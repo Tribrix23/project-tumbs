@@ -15,6 +15,14 @@ import {
   NotificationBell,
   type NotificationItem,
 } from "@/app/components/NotificationBell";
+import {
+  ADMISSION_RESPONSES_STORAGE_KEY,
+  ADMISSION_TESTS_STORAGE_KEY,
+  DEFAULT_ADMISSION_TESTS,
+  type AdmissionTest,
+  type AdmissionTestResponse,
+} from "@/lib/admission-test";
+import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
 
 const STUDENT_NOTIFICATIONS: NotificationItem[] = [
   {
@@ -93,8 +101,17 @@ export default function DashboardPage() {
   const [user, setUser] = useState<HardcodedUser>(HARDCODED_APPLICANTS[0]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "calendar" | "credentials"
+    "overview" | "calendar" | "online-test" | "credentials"
   >("overview");
+  const [toolGuideSlide, setToolGuideSlide] = useState(0);
+  const [publishedTests, setPublishedTests] = useState<AdmissionTest[]>([]);
+  const [selectedOnlineTest, setSelectedOnlineTest] =
+    useState<AdmissionTest | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [isOnline, setIsOnline] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   // Calendar state
   const [examMonths, setExamMonths] =
@@ -118,74 +135,178 @@ export default function DashboardPage() {
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>({});
   const [credentialsSaved, setCredentialsSaved] = useState(false);
 
+  // Load published online tests & track browser network status
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+      try {
+        const raw = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
+        const list = raw
+          ? (JSON.parse(raw) as AdmissionTest[])
+          : DEFAULT_ADMISSION_TESTS;
+        setPublishedTests(list.filter((t) => t.status === "published"));
+      } catch {
+        setPublishedTests(
+          DEFAULT_ADMISSION_TESTS.filter((t) => t.status === "published")
+        );
+      }
+    });
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const stopCameraPreview = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  };
+
+  const startCameraPreview = async () => {
+    setCameraError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera preview is not supported in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      });
+    } catch {
+      setCameraError(
+        "Unable to access camera. Please allow camera permission and ensure no other app is using it."
+      );
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
   // Logout confirmation modal state
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
-    const rawUser = sessionStorage.getItem("jdjs_applicant");
+    const rawUser =
+      localStorage.getItem("jdjs_applicant") ||
+      sessionStorage.getItem("jdjs_applicant");
     if (rawUser) {
       try {
-        setUser(JSON.parse(rawUser) as HardcodedUser);
+        const parsed = JSON.parse(rawUser) as HardcodedUser;
+        requestAnimationFrame(() => setUser(parsed));
+        const params = new URLSearchParams();
+        if (parsed.id) params.set("id", parsed.id);
+        if (parsed.email) params.set("email", parsed.email);
+        fetch(`/api/portal/me?${params.toString()}`, { cache: "no-store" })
+          .then(async (res) => {
+            if (res.status === 401 || res.status === 403) {
+              localStorage.removeItem("jdjs_applicant");
+              sessionStorage.removeItem("jdjs_applicant");
+              router.push("/login");
+              return;
+            }
+            if (!res.ok) return;
+            const json = (await res.json()) as { user?: HardcodedUser };
+            if (json.user) {
+              setUser(json.user);
+              localStorage.setItem("jdjs_applicant", JSON.stringify(json.user));
+              sessionStorage.setItem(
+                "jdjs_applicant",
+                JSON.stringify(json.user)
+              );
+            }
+          })
+          .catch(() => {
+            // keep current session on transient network error
+          });
       } catch {
         // fallback
       }
     }
-    const rawExam = sessionStorage.getItem("jdjs_exam_schedule");
-    if (rawExam) {
-      try {
-        setConfirmedSchedule(
-          JSON.parse(rawExam) as { dateLabel: string; time: string }
-        );
-      } catch {
-        // ignore
-      }
-    }
-    const rawMonths = localStorage.getItem("jdjs_exam_months");
-    if (rawMonths) {
-      try {
-        const parsed = JSON.parse(rawMonths) as ExamMonth[];
-        setExamMonths(parsed);
-        if (parsed[0]?.availableDays[0]) {
-          setSelectedDay(parsed[0].availableDays[0]);
+    const rafId = requestAnimationFrame(() => {
+      const rawExam = sessionStorage.getItem("jdjs_exam_schedule");
+      if (rawExam) {
+        try {
+          setConfirmedSchedule(
+            JSON.parse(rawExam) as { dateLabel: string; time: string }
+          );
+        } catch {
+          // ignore
         }
-      } catch {
-        // fallback
       }
-    }
-    const rawSessions = localStorage.getItem("jdjs_exam_sessions");
-    if (rawSessions) {
-      try {
-        const parsed = JSON.parse(rawSessions) as ExamSessionConfig;
-        setSessions(parsed);
-        if (parsed.morningEnabled) {
-          setSelectedTime(`${parsed.morningTime} (Morning Session)`);
-        } else if (parsed.afternoonEnabled) {
-          setSelectedTime(`${parsed.afternoonTime} (Afternoon Session)`);
+      const rawMonths = localStorage.getItem("jdjs_exam_months");
+      if (rawMonths) {
+        try {
+          const parsed = JSON.parse(rawMonths) as ExamMonth[];
+          setExamMonths(parsed);
+          if (parsed[0]?.availableDays[0]) {
+            setSelectedDay(parsed[0].availableDays[0]);
+          }
+        } catch {
+          // fallback
         }
-      } catch {
-        // fallback
       }
-    }
-    const rawUserForVerify = sessionStorage.getItem("jdjs_applicant");
-    const activeEmail = rawUserForVerify
-      ? (JSON.parse(rawUserForVerify) as HardcodedUser).email
-      : HARDCODED_APPLICANTS[0].email;
-    if (localStorage.getItem(`jdjs_verified_${activeEmail}`) === "true") {
-      setIsVerified(true);
-    }
-    const rawSub = localStorage.getItem("jdjs_submission");
-    if (rawSub) {
-      try {
-        const parsed = JSON.parse(rawSub) as {
-          uploadedFiles?: Record<string, string>;
-        };
-        if (parsed.uploadedFiles) {
-          setUploadedFiles(parsed.uploadedFiles);
+      const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+      if (rawSessions) {
+        try {
+          const parsed = JSON.parse(rawSessions) as ExamSessionConfig;
+          setSessions(parsed);
+          if (parsed.morningEnabled) {
+            setSelectedTime(`${parsed.morningTime} (Morning Session)`);
+          } else if (parsed.afternoonEnabled) {
+            setSelectedTime(`${parsed.afternoonTime} (Afternoon Session)`);
+          }
+        } catch {
+          // fallback
         }
-      } catch {
-        // ignore
       }
-    }
+      const rawUserForVerify =
+        localStorage.getItem("jdjs_applicant") ||
+        sessionStorage.getItem("jdjs_applicant");
+      const activeEmail = rawUserForVerify
+        ? (JSON.parse(rawUserForVerify) as HardcodedUser).email
+        : HARDCODED_APPLICANTS[0].email;
+      if (localStorage.getItem(`jdjs_verified_${activeEmail}`) === "true") {
+        setIsVerified(true);
+      }
+      const rawSub = localStorage.getItem("jdjs_submission");
+      if (rawSub) {
+        try {
+          const parsed = JSON.parse(rawSub) as {
+            uploadedFiles?: Record<string, string>;
+          };
+          if (parsed.uploadedFiles) {
+            setUploadedFiles(parsed.uploadedFiles);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
   const activeTimeSlots: string[] = [];
@@ -212,6 +333,7 @@ export default function DashboardPage() {
   };
 
   const confirmLogout = () => {
+    localStorage.removeItem("jdjs_applicant");
     sessionStorage.removeItem("jdjs_applicant");
     router.push("/");
   };
@@ -573,6 +695,17 @@ export default function DashboardPage() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("online-test")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "online-test"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Online Examination
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("credentials")}
               className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
                 activeTab === "credentials"
@@ -703,18 +836,110 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
-                      Applicant Tool Guide
-                    </p>
-                    <h3 className="mt-1 font-serif text-lg font-semibold text-[#132337]">
-                      What to Bring on Exam Day
-                    </h3>
-                    <ul className="mt-3 space-y-2 text-xs text-[#132337]/80">
-                      <li>• Printed JDJS Exam Permit &amp; Valid School ID</li>
-                      <li>• Two (2) #2 Lead Pencils &amp; Eraser</li>
-                      <li>• Arrive 30 minutes before your selected time slot</li>
-                      <li>• Smart casual or Senior High School uniform</li>
-                    </ul>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
+                        Applicant Tool Guide
+                      </p>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setToolGuideSlide((prev) => (prev === 0 ? 1 : 0))
+                          }
+                          aria-label="Previous tool guide slide"
+                          className="h-6 w-6 rounded-md border border-[#132337]/15 text-xs text-[#132337] hover:bg-[#f4f6f9] flex items-center justify-center cursor-pointer"
+                        >
+                          &lsaquo;
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setToolGuideSlide((prev) => (prev === 1 ? 0 : 1))
+                          }
+                          aria-label="Next tool guide slide"
+                          className="h-6 w-6 rounded-md border border-[#132337]/15 text-xs text-[#132337] hover:bg-[#f4f6f9] flex items-center justify-center cursor-pointer"
+                        >
+                          &rsaquo;
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-1 overflow-hidden">
+                      <div
+                        className="flex transition-transform duration-300 ease-out"
+                        style={{
+                          transform: `translateX(-${toolGuideSlide * 100}%)`,
+                        }}
+                      >
+                        <div className="w-full shrink-0">
+                          <h3 className="font-serif text-lg font-semibold text-[#132337]">
+                            What to Bring on Exam Day
+                          </h3>
+                          <ul className="mt-3 space-y-2 text-xs text-[#132337]/80">
+                            <li>
+                              • Printed JDJS Exam Permit &amp; Valid School ID
+                            </li>
+                            <li>• Two (2) #2 Lead Pencils &amp; Eraser</li>
+                            <li>
+                              • Arrive 30 minutes before your selected time slot
+                            </li>
+                            <li>• Smart casual or Senior High School uniform</li>
+                          </ul>
+                        </div>
+
+                        <div className="w-full shrink-0">
+                          <h3 className="font-serif text-lg font-semibold text-[#132337]">
+                            Online Exam Requirements
+                          </h3>
+                          <ul className="mt-3 space-y-2 text-xs text-[#132337]/80">
+                            <li>
+                              •{" "}
+                              <strong>
+                                Clear Camera &amp; Proper Lighting:
+                              </strong>{" "}
+                              Keep your face clearly visible — not too
+                              bright/backlit and not too dark
+                            </li>
+                            <li>
+                              • <strong>Good Network Connection:</strong> Stable
+                              Wi-Fi or wired internet so your timer and answers
+                              stay synced
+                            </li>
+                            <li>
+                              •{" "}
+                              <strong>Working Webcam &amp; Microphone:</strong>{" "}
+                              Enable browser camera &amp; mic access before
+                              starting
+                            </li>
+                            <li>
+                              • <strong>Quiet, Private Space:</strong> Take the
+                              test alone with your Valid ID ready and keep your
+                              device charged
+                            </li>
+                            <li>
+                              • <strong>Stay on Exam Tab:</strong> Do not switch
+                              tabs or open other apps while taking the test
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-center gap-1.5">
+                      {[0, 1].map((idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setToolGuideSlide(idx)}
+                          aria-label={`Tool guide slide ${idx + 1}`}
+                          className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                            toolGuideSlide === idx
+                              ? "w-5 bg-[#132337]"
+                              : "w-1.5 bg-[#132337]/25 hover:bg-[#132337]/45"
+                          }`}
+                        />
+                      ))}
+                    </div>
                   </div>
 
                   <div className="rounded-2xl overflow-hidden bg-[#132337] text-white shadow-sm border border-[#132337]/10">
@@ -771,6 +996,211 @@ export default function DashboardPage() {
 
           {activeTab === "calendar" && (
             <div className="max-w-5xl mx-auto">{renderCalendarSection()}</div>
+          )}
+
+          {activeTab === "online-test" && (
+            <div className="max-w-5xl mx-auto space-y-6">
+              {selectedOnlineTest ? (
+                <TestPreviewRunner
+                  test={selectedOnlineTest}
+                  onSubmitResponse={(resp: AdmissionTestResponse) => {
+                    try {
+                      const raw = localStorage.getItem(
+                        ADMISSION_RESPONSES_STORAGE_KEY
+                      );
+                      const existing = raw
+                        ? (JSON.parse(raw) as AdmissionTestResponse[])
+                        : [];
+                      const applicantFullName = [
+                        user.firstName,
+                        user.middleName,
+                        user.lastName,
+                      ]
+                        .filter(Boolean)
+                        .join(" ");
+                      const enriched: AdmissionTestResponse = {
+                        ...resp,
+                        applicantName:
+                          applicantFullName || resp.applicantName,
+                        applicantEmail: user.email || resp.applicantEmail,
+                      };
+                      localStorage.setItem(
+                        ADMISSION_RESPONSES_STORAGE_KEY,
+                        JSON.stringify([enriched, ...existing])
+                      );
+                    } catch {
+                      // ignore storage error
+                    }
+                  }}
+                  onExitPreview={() => setSelectedOnlineTest(null)}
+                />
+              ) : (
+                <>
+                  {/* Online Exam Tool Guide & Readiness Check */}
+                  <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-xs border border-[#132337]/10">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
+                          Applicant Tool Guide &bull; Online Examination
+                        </p>
+                        <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+                          Before You Take the Online Test
+                        </h2>
+                        <p className="mt-1 text-xs text-[#132337]/65">
+                          Make sure your camera, lighting, and internet
+                          connection meet the requirements below before starting.
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border ${
+                          isOnline
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-red-50 text-red-700 border-red-200"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            isOnline ? "bg-emerald-500" : "bg-red-500"
+                          }`}
+                        />
+                        {isOnline
+                          ? "Network Connected"
+                          : "Offline — Check Connection"}
+                      </span>
+                    </div>
+
+                    <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="rounded-xl bg-[#f4f6f9] p-4 border border-[#132337]/10 space-y-2.5 text-xs text-[#132337]/85">
+                        <p className="font-bold text-sm text-[#132337]">
+                          Online Exam Checklist
+                        </p>
+                        <p>
+                          • <strong>Clear Camera &amp; Lighting:</strong> Sit in
+                          a well-lit area. Avoid sitting with a bright window
+                          behind you (too bright/backlit) or in a dim room (too
+                          dark) so your face stays clearly visible.
+                        </p>
+                        <p>
+                          • <strong>Good Network Connection:</strong> Use a
+                          reliable Wi-Fi or wired connection and avoid
+                          downloads/streaming during the exam.
+                        </p>
+                        <p>
+                          • <strong>Quiet, Distraction-Free Room:</strong> Make
+                          sure no one else is in the room and keep your Valid ID
+                          ready.
+                        </p>
+                        <p>
+                          • <strong>Device &amp; Browser Readiness:</strong> Keep
+                          your laptop/device plugged in and stay on the exam tab
+                          until you submit.
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl bg-[#f4f6f9] p-4 border border-[#132337]/10 flex flex-col justify-between gap-3">
+                        <div>
+                          <p className="font-bold text-sm text-[#132337]">
+                            Camera &amp; Lighting Check
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#132337]/65">
+                            Preview your camera to confirm your face is clear
+                            (not too light or too dark).
+                          </p>
+                        </div>
+                        {cameraActive ? (
+                          <div className="space-y-2">
+                            <video
+                              ref={videoRef}
+                              autoPlay
+                              playsInline
+                              muted
+                              className="w-full h-40 object-cover rounded-lg bg-black border border-[#132337]/15"
+                            />
+                            <button
+                              type="button"
+                              onClick={stopCameraPreview}
+                              className="w-full rounded-md border border-[#132337]/20 bg-white hover:bg-[#132337]/5 py-1.5 text-xs font-semibold text-[#132337] cursor-pointer"
+                            >
+                              Stop Camera Preview
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {cameraError && (
+                              <p className="text-xs text-red-600">
+                                {cameraError}
+                              </p>
+                            )}
+                            <button
+                              type="button"
+                              onClick={startCameraPreview}
+                              className="w-full rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white py-2 text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              Test Camera &amp; Lighting
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Available Online Entrance Tests */}
+                  <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-xs border border-[#132337]/10">
+                    <h3 className="font-serif text-xl font-semibold text-[#132337]">
+                      Available Online Entrance Tests
+                    </h3>
+                    <p className="mt-1 text-xs text-[#132337]/65">
+                      Select an active examination below to begin.
+                    </p>
+
+                    <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {publishedTests.length > 0 ? (
+                        publishedTests.map((t) => (
+                          <div
+                            key={t.id}
+                            className="rounded-xl border border-[#132337]/15 p-5 flex flex-col justify-between gap-4 hover:border-[#132337]/35 transition-colors"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                  Published
+                                </span>
+                                <span className="text-xs text-[#132337]/60">
+                                  {t.timeLimitMinutes > 0
+                                    ? `${t.timeLimitMinutes} mins`
+                                    : "Untimed"}{" "}
+                                  &bull; {t.questions.length} items
+                                </span>
+                              </div>
+                              <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
+                                {t.title}
+                              </h4>
+                              <p className="mt-1 text-xs text-[#132337]/70 line-clamp-2">
+                                {t.description}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                stopCameraPreview();
+                                setSelectedOnlineTest(t);
+                              }}
+                              className="w-full rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white text-xs font-semibold py-2.5 transition-colors cursor-pointer"
+                            >
+                              Take Online Test &rsaquo;
+                            </button>
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-xs text-[#132337]/60">
+                          No online entrance tests are currently published.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
           )}
 
           {activeTab === "credentials" && (

@@ -1,12 +1,23 @@
+import { randomBytes, randomInt } from "node:crypto";
 import { NextResponse } from "next/server";
+import { sendConfirmationEmail } from "@/lib/mailer";
 import { evaluatePassword } from "@/lib/password-rules";
 import { getSupabaseAdmin, hashPassword } from "@/lib/supabase-admin";
 
-const idempotencyCache = new Map<
-  string,
-  { status: number; body: unknown; expiresAt: number }
->();
-const inFlightKeys = new Set<string>();
+async function generateUniqueApplicantId(
+  supabase: ReturnType<typeof getSupabaseAdmin>
+): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = `APP-2027-${randomInt(100000, 1000000)}`;
+    const { data } = await supabase
+      .from("applicants")
+      .select("id")
+      .eq("id", candidate)
+      .maybeSingle();
+    if (!data) return candidate;
+  }
+  return `APP-2027-${Date.now().toString().slice(-6)}${randomInt(10, 99)}`;
+}
 
 interface RegisterBody {
   firstName?: string;
@@ -19,6 +30,12 @@ interface RegisterBody {
   sex?: string;
   program?: string;
 }
+
+const idempotencyCache = new Map<
+  string,
+  { status: number; body: unknown; expiresAt: number }
+>();
+const inFlightKeys = new Set<string>();
 
 export async function POST(req: Request) {
   const idempotencyKey = req.headers.get("x-idempotency-key")?.trim() || "";
@@ -65,6 +82,13 @@ export async function POST(req: Request) {
       );
     }
 
+    if (!/^[0-9+\-\s]{7,20}$/.test(mobile)) {
+      return NextResponse.json(
+        { error: "Mobile number must contain digits only (7–20 characters)." },
+        { status: 400 }
+      );
+    }
+
     const pwChecks = evaluatePassword(password);
     if (!pwChecks.isValid) {
       return NextResponse.json(
@@ -77,78 +101,141 @@ export async function POST(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
-    const applicantId = `JDJS-2027-${Math.floor(10000 + Math.random() * 90000)}`;
 
-    // Create real user in Supabase Auth (works out-of-the-box over REST)
-    const { data: authData, error: authError } =
-      await supabase.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: {
+    // Check public.applicants directly (never use auth schema)
+    const { data: existing, error: lookupError } = await supabase
+      .from("applicants")
+      .select("id")
+      .eq("email", email)
+      .maybeSingle();
+
+    if (lookupError) {
+      return NextResponse.json(
+        { error: lookupError.message },
+        { status: 500 }
+      );
+    }
+
+    if (existing) {
+      return NextResponse.json(
+        {
+          error:
+            "Email is already taken. Please use a different email or sign in instead.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const activationToken = randomBytes(32).toString("hex");
+    const activationExpiresAt = new Date(
+      Date.now() + 24 * 60 * 60 * 1000
+    ).toISOString();
+    const passwordHash = hashPassword(password);
+
+    let applicantId = "";
+    let created: {
+      id: string;
+      email: string;
+      first_name: string;
+      middle_name: string;
+      last_name: string;
+      mobile: string;
+      dob: string;
+      sex: string;
+      program: string;
+      status: string;
+      is_active: boolean;
+    } | null = null;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      applicantId = await generateUniqueApplicantId(supabase);
+      const { data, error: insertError } = await supabase
+        .from("applicants")
+        .insert({
           id: applicantId,
-          firstName,
-          middleName,
-          lastName,
+          email,
+          password_hash: passwordHash,
+          first_name: firstName,
+          middle_name: middleName,
+          last_name: lastName,
           mobile,
           dob,
           sex,
           program,
-          status: "For Verification",
+          status: "Pending Email Confirmation",
           is_active: true,
-        },
-      });
+          activated: false,
+          activation_token: activationToken,
+          activation_expires_at: activationExpiresAt,
+        })
+        .select(
+          "id, email, first_name, middle_name, last_name, mobile, dob, sex, program, status, is_active"
+        )
+        .single();
 
-    if (authError) {
-      const msg = authError.message.toLowerCase();
-      if (msg.includes("already") || msg.includes("registered")) {
-        return NextResponse.json(
-          {
-            error:
-              "An admissions account with this email already exists. Please sign in instead.",
-          },
-          { status: 409 }
-        );
+      if (!insertError && data) {
+        created = data;
+        break;
       }
-      return NextResponse.json({ error: authError.message }, { status: 400 });
+
+      if (insertError?.code === "23505") {
+        const msg = `${insertError.message} ${insertError.details ?? ""}`.toLowerCase();
+        if (msg.includes("email")) {
+          return NextResponse.json(
+            {
+              error:
+                "Email is already taken. Please use a different email or sign in instead.",
+            },
+            { status: 409 }
+          );
+        }
+        // Primary key ID collision — retry with a fresh unique ID
+        continue;
+      }
+
+      return NextResponse.json(
+        { error: insertError?.message || "Failed to create applicant record." },
+        { status: 500 }
+      );
     }
 
-    // Best-effort sync to public.applicants table if it exists
-    const { error: tableError } = await supabase.from("applicants").insert({
-      id: applicantId,
-      email,
-      password_hash: hashPassword(password),
-      first_name: firstName,
-      middle_name: middleName,
-      last_name: lastName,
-      mobile,
-      dob,
-      sex,
+    if (!created) {
+      return NextResponse.json(
+        { error: "Unable to allocate a unique Applicant ID. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    const origin = new URL(req.url).origin;
+    const confirmUrl = `${origin}/auth/confirm?token=${encodeURIComponent(
+      activationToken
+    )}&email=${encodeURIComponent(email)}`;
+
+    const mailResult = await sendConfirmationEmail({
+      toEmail: email,
+      firstName,
+      lastName,
+      applicantId,
       program,
-      status: "For Verification",
-      is_active: true,
+      confirmUrl,
     });
-
-    if (tableError && tableError.code !== "PGRST205") {
-      console.warn("Optional public.applicants sync failed:", tableError.message);
-    }
-
-    const meta = authData.user.user_metadata as Record<string, unknown>;
 
     const responsePayload = {
       applicant: {
-        id: String(meta.id || applicantId),
-        email: authData.user.email ?? email,
-        firstName: String(meta.firstName || firstName),
-        middleName: String(meta.middleName || middleName),
-        lastName: String(meta.lastName || lastName),
-        mobile: String(meta.mobile || mobile),
-        dob: String(meta.dob || dob),
-        sex: String(meta.sex || sex),
-        program: String(meta.program || program),
-        status: String(meta.status || "For Verification"),
-        isActive: meta.is_active !== false,
+        id: created.id,
+        email: created.email,
+        firstName: created.first_name,
+        middleName: created.middle_name,
+        lastName: created.last_name,
+        mobile: created.mobile,
+        dob: created.dob,
+        sex: created.sex,
+        program: created.program,
+        status: created.status,
+        isActive: created.is_active,
       },
+      emailSent: mailResult.sent,
+      emailError: mailResult.error,
     };
 
     if (idempotencyKey) {

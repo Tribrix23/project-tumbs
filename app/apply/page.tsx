@@ -6,6 +6,7 @@ import Link from "next/link";
 import { COLLEGE_COURSES } from "@/lib/db";
 import { evaluatePassword } from "@/lib/password-rules";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
+import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
 
 const ANNOUNCEMENT_SLIDES = [
   [
@@ -93,6 +94,9 @@ export default function ApplyPage() {
   const [submittedName, setSubmittedName] = useState("");
   const [submittedEmail, setSubmittedEmail] = useState("");
   const [submittedId, setSubmittedId] = useState("");
+  const [emailWarning, setEmailWarning] = useState("");
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [resendNotice, setResendNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
@@ -211,6 +215,8 @@ export default function ApplyPage() {
       });
       const json = (await res.json()) as {
         error?: string;
+        emailSent?: boolean;
+        emailError?: string;
         applicant?: {
           id: string;
           firstName: string;
@@ -234,19 +240,13 @@ export default function ApplyPage() {
           "Applicant"
       );
       setSubmittedEmail(json.applicant.email);
+      if (json.emailSent === false) {
+        setEmailWarning(
+          json.emailError ||
+            "Account created, but the confirmation email could not be delivered right now."
+        );
+      }
       setActivationStage("sent");
-
-      activationTimersRef.current.forEach(clearTimeout);
-      const t1 = setTimeout(() => {
-        setActivationStage("activated");
-      }, 1200);
-      const t2 = setTimeout(() => {
-        setActivationStage("redirecting");
-      }, 2000);
-      const t3 = setTimeout(() => {
-        navigateWithLoader("/login", "Opening Student Login...");
-      }, 2800);
-      activationTimersRef.current = [t1, t2, t3];
     } catch {
       setSubmitError("Network error while registering. Please try again.");
       submitLockRef.current = false;
@@ -461,15 +461,92 @@ export default function ApplyPage() {
                           </svg>
                         </div>
                         <h3 className="mt-5 font-serif text-2xl font-semibold text-[#132337]">
-                          Activation Link Sent
+                          Check Your Inbox to Confirm
                         </h3>
                         <p className="mt-2 text-sm text-[#132337]/75 max-w-sm leading-relaxed">
-                          A verification and activation link has been sent to{" "}
+                          Welcome, <strong>{submittedName}</strong>
+                          {submittedId ? ` (${submittedId})` : ""}! A
+                          confirmation email has been sent to{" "}
                           <span className="font-semibold text-[#132337]">
                             {submittedEmail || "your email"}
                           </span>
-                          . Please activate your account.
+                          . Click <strong>Confirm Account</strong> in the email
+                          to activate your account.
                         </p>
+
+                        {emailWarning && (
+                          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 max-w-sm">
+                            {emailWarning}
+                          </p>
+                        )}
+
+                        {resendNotice && (
+                          <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 max-w-sm">
+                            {resendNotice}
+                          </p>
+                        )}
+
+                        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                          <button
+                            type="button"
+                            disabled={resendingEmail || !submittedEmail}
+                            onClick={async () => {
+                              setResendingEmail(true);
+                              setResendNotice("");
+                              try {
+                                const r = await fetch(
+                                  "/api/auth/resend-confirmation",
+                                  {
+                                    method: "POST",
+                                    headers: {
+                                      "Content-Type": "application/json",
+                                    },
+                                    body: JSON.stringify({
+                                      email: submittedEmail,
+                                    }),
+                                  }
+                                );
+                                const j = (await r.json()) as {
+                                  sent?: boolean;
+                                  error?: string;
+                                };
+                                if (r.ok && j.sent) {
+                                  setEmailWarning("");
+                                  setResendNotice(
+                                    "Confirmation email resent! Please check your inbox."
+                                  );
+                                } else {
+                                  setEmailWarning(
+                                    j.error || "Unable to resend email."
+                                  );
+                                }
+                              } catch {
+                                setEmailWarning(
+                                  "Network error while resending email."
+                                );
+                              } finally {
+                                setResendingEmail(false);
+                              }
+                            }}
+                            className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] disabled:opacity-50 cursor-pointer"
+                          >
+                            {resendingEmail
+                              ? "Resending..."
+                              : "Resend Confirmation"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigateWithLoader(
+                                "/login",
+                                "Opening Student Login..."
+                              )
+                            }
+                            className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2 text-xs font-semibold cursor-pointer"
+                          >
+                            Go to Login ›
+                          </button>
+                        </div>
                       </>
                     )}
 
@@ -577,13 +654,7 @@ export default function ApplyPage() {
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
                           * Mobile No
                         </label>
-                        <input
-                          required
-                          name="mobile"
-                          type="tel"
-                          placeholder="e.g. 0917 123 4567"
-                          className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                        />
+                        <PhoneNumberInput name="mobile" required />
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
@@ -699,56 +770,113 @@ export default function ApplyPage() {
                               : "border-[#132337]/20 focus:border-[#132337]"
                           }`}
                         />
-                        {passwordValue.length > 0 && (
-                          <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
-                            <span
-                              className={
-                                pwChecks.minLength
-                                  ? "text-emerald-700 font-medium"
-                                  : "text-[#132337]/55"
-                              }
-                            >
-                              {pwChecks.minLength ? "✓" : "•"} 8+ characters
-                            </span>
-                            <span
-                              className={
-                                pwChecks.hasUpper
-                                  ? "text-emerald-700 font-medium"
-                                  : "text-[#132337]/55"
-                              }
-                            >
-                              {pwChecks.hasUpper ? "✓" : "•"} Uppercase (A–Z)
-                            </span>
-                            <span
-                              className={
-                                pwChecks.hasLower
-                                  ? "text-emerald-700 font-medium"
-                                  : "text-[#132337]/55"
-                              }
-                            >
-                              {pwChecks.hasLower ? "✓" : "•"} Lowercase (a–z)
-                            </span>
-                            <span
-                              className={
-                                pwChecks.hasNumber
-                                  ? "text-emerald-700 font-medium"
-                                  : "text-[#132337]/55"
-                              }
-                            >
-                              {pwChecks.hasNumber ? "✓" : "•"} Number (0–9)
-                            </span>
-                            <span
-                              className={`col-span-2 ${
-                                pwChecks.hasSpecial
-                                  ? "text-emerald-700 font-medium"
-                                  : "text-[#132337]/55"
-                              }`}
-                            >
-                              {pwChecks.hasSpecial ? "✓" : "•"} Special character
-                              (!@#$%^&amp;* etc.)
-                            </span>
-                          </div>
-                        )}
+                        {passwordValue.length > 0 && (() => {
+                          const score = [
+                            pwChecks.minLength,
+                            pwChecks.hasUpper,
+                            pwChecks.hasLower,
+                            pwChecks.hasNumber,
+                            pwChecks.hasSpecial,
+                          ].filter(Boolean).length;
+
+                          const strengthMeta =
+                            score <= 2
+                              ? {
+                                  label: "Weak",
+                                  barColor: "bg-red-500",
+                                  textColor: "text-red-600",
+                                }
+                              : score === 3
+                              ? {
+                                  label: "Fair",
+                                  barColor: "bg-amber-500",
+                                  textColor: "text-amber-600",
+                                }
+                              : score === 4
+                              ? {
+                                  label: "Good",
+                                  barColor: "bg-sky-500",
+                                  textColor: "text-sky-600",
+                                }
+                              : {
+                                  label: "Strong",
+                                  barColor: "bg-emerald-500",
+                                  textColor: "text-emerald-700",
+                                };
+
+                          return (
+                            <div className="mt-2 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="grid flex-1 grid-cols-5 gap-1">
+                                  {[1, 2, 3, 4, 5].map((step) => (
+                                    <div
+                                      key={step}
+                                      className={`h-1.5 rounded-full transition-colors ${
+                                        score >= step
+                                          ? strengthMeta.barColor
+                                          : "bg-[#132337]/10"
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
+                                <span
+                                  className={`text-[11px] font-bold ${strengthMeta.textColor}`}
+                                >
+                                  {strengthMeta.label}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
+                                <span
+                                  className={
+                                    pwChecks.minLength
+                                      ? "text-emerald-700 font-medium"
+                                      : "text-[#132337]/55"
+                                  }
+                                >
+                                  {pwChecks.minLength ? "✓" : "•"} 8+ characters
+                                </span>
+                                <span
+                                  className={
+                                    pwChecks.hasUpper
+                                      ? "text-emerald-700 font-medium"
+                                      : "text-[#132337]/55"
+                                  }
+                                >
+                                  {pwChecks.hasUpper ? "✓" : "•"} Uppercase (A–Z)
+                                </span>
+                                <span
+                                  className={
+                                    pwChecks.hasLower
+                                      ? "text-emerald-700 font-medium"
+                                      : "text-[#132337]/55"
+                                  }
+                                >
+                                  {pwChecks.hasLower ? "✓" : "•"} Lowercase (a–z)
+                                </span>
+                                <span
+                                  className={
+                                    pwChecks.hasNumber
+                                      ? "text-emerald-700 font-medium"
+                                      : "text-[#132337]/55"
+                                  }
+                                >
+                                  {pwChecks.hasNumber ? "✓" : "•"} Number (0–9)
+                                </span>
+                                <span
+                                  className={`col-span-2 ${
+                                    pwChecks.hasSpecial
+                                      ? "text-emerald-700 font-medium"
+                                      : "text-[#132337]/55"
+                                  }`}
+                                >
+                                  {pwChecks.hasSpecial ? "✓" : "•"} Special character
+                                  (!@#$%^&amp;* etc.)
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
