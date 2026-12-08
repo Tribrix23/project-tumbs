@@ -92,6 +92,7 @@ interface SharedApplicant {
   intake: string;
   program: string;
   status: string;
+  credentialsSubmitted?: boolean;
   addressInfo?: {
     currentAddress?: Record<string, string>;
     permanentAddress?: Record<string, string>;
@@ -220,6 +221,7 @@ export default function FacultyDashboardPage() {
       const rawFac = sessionStorage.getItem("jdjs_faculty");
       let facIsCourse = false;
       let facEmail = "";
+      let facCourseId = "";
       if (rawFac) {
         try {
           const parsedFac = JSON.parse(rawFac) as FacultySession;
@@ -228,6 +230,7 @@ export default function FacultyDashboardPage() {
             parsedFac.courseFaculty === true ||
             parsedFac.role === "Course Faculty";
           facEmail = (parsedFac.email ?? "").trim().toLowerCase();
+          facCourseId = (parsedFac.courseId ?? "").trim();
         } catch {
           // fallback
         }
@@ -334,13 +337,22 @@ export default function FacultyDashboardPage() {
         .finally(() => setIsLoadingFacultyNotifs(false));
 
       // Hydrate real applicants + uploaded documents + exam disqualifications from Supabase
-      fetch("/api/faculty/applicants", { cache: "no-store" })
+      const appParams = new URLSearchParams();
+      if (facIsCourse) {
+        appParams.set("forCourseFaculty", "true");
+        if (facCourseId) appParams.set("courseId", facCourseId);
+        if (facEmail) appParams.set("facultyEmail", facEmail);
+      }
+      const appQuery = appParams.toString();
+      fetch(`/api/faculty/applicants${appQuery ? `?${appQuery}` : ""}`, {
+        cache: "no-store",
+      })
         .then(async (res) => {
           if (!res.ok) return;
           const json = (await res.json()) as {
             applicants?: SharedApplicant[];
           };
-          if (Array.isArray(json.applicants) && json.applicants.length > 0) {
+          if (Array.isArray(json.applicants)) {
             setApplicants(json.applicants);
           }
         })
@@ -544,9 +556,15 @@ export default function FacultyDashboardPage() {
     const timer = setTimeout(() => {
       setIsSearchingApplicants(true);
       const q = searchQuery.trim();
-      const url = q
-        ? `/api/faculty/applicants?q=${encodeURIComponent(q)}`
-        : "/api/faculty/applicants";
+      const searchParams = new URLSearchParams();
+      if (q) searchParams.set("q", q);
+      if (isCourseFaculty) {
+        searchParams.set("forCourseFaculty", "true");
+        if (faculty.courseId) searchParams.set("courseId", faculty.courseId);
+        if (faculty.email) searchParams.set("facultyEmail", faculty.email);
+      }
+      const qs = searchParams.toString();
+      const url = `/api/faculty/applicants${qs ? `?${qs}` : ""}`;
       fetch(url, { cache: "no-store", signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) return;
@@ -677,8 +695,24 @@ export default function FacultyDashboardPage() {
     }
   };
 
+  const canRemoveMonth = (m: ExamMonth) => {
+    if (examMonths.length <= 1) return false;
+    if (Array.isArray(m.availableDays) && m.availableDays.length > 0) {
+      return false;
+    }
+    if (
+      validCourseDeadline &&
+      m.year === validCourseDeadline.getFullYear() &&
+      m.monthIndex === validCourseDeadline.getMonth()
+    ) {
+      return false;
+    }
+    return true;
+  };
+
   const handleRemoveMonth = (removeIdx: number) => {
-    if (examMonths.length <= 1) return;
+    const target = examMonths[removeIdx];
+    if (!target || !canRemoveMonth(target)) return;
     setDatesSaved(false);
     setFocusedDay(null);
     setExamMonths((prev) => prev.filter((_, idx) => idx !== removeIdx));
@@ -930,6 +964,7 @@ export default function FacultyDashboardPage() {
           id: targetApp.id,
           email,
           status: nextStatus,
+          forCourseFaculty: isCourseFaculty,
         }),
       });
     } catch {
@@ -2281,7 +2316,7 @@ export default function FacultyDashboardPage() {
                             >
                               {m.label.split(" ")[0]}
                             </button>
-                            {examMonths.length > 1 && (
+                            {canRemoveMonth(m) && (
                               <button
                                 type="button"
                                 onClick={() => handleRemoveMonth(idx)}
@@ -2749,20 +2784,28 @@ export default function FacultyDashboardPage() {
                               disqualificationsByEmail[app.email.toLowerCase()];
                             const dq =
                               app.status === "Disqualified" || Boolean(dqRecord);
+                            const pendingCreds =
+                              app.credentialsSubmitted === false;
                             return (
                               <div>
                                 <span
                                   className={`rounded-full px-3 py-1 text-xs font-semibold ${
                                     dq
                                       ? "bg-red-100 text-red-800"
-                                      : app.status === "Verified & Approved"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : app.status === "Waiting to be Updated"
-                                          ? "bg-orange-100 text-orange-800"
-                                          : "bg-amber-100 text-amber-800"
+                                      : pendingCreds
+                                        ? "bg-slate-100 text-slate-700"
+                                        : app.status === "Verified & Approved"
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : app.status === "Waiting to be Updated"
+                                            ? "bg-orange-100 text-orange-800"
+                                            : "bg-amber-100 text-amber-800"
                                   }`}
                                 >
-                                  {dq ? "Disqualified" : app.status}
+                                  {dq
+                                    ? "Disqualified"
+                                    : pendingCreds
+                                      ? "Pending Credentials"
+                                      : app.status}
                                 </span>
                                 {dqRecord?.reason && (
                                   <p className="mt-1 text-[11px] text-red-700 max-w-xs">
@@ -2774,7 +2817,11 @@ export default function FacultyDashboardPage() {
                           })()}
                         </td>
                         <td className="py-4 pr-3 text-right space-x-2 whitespace-nowrap">
-                          {app.status === "Waiting to be Updated" ? (
+                          {app.credentialsSubmitted === false ? (
+                            <span className="text-xs italic font-medium text-[#132337]/55 pr-1">
+                              Credentials not submitted
+                            </span>
+                          ) : app.status === "Waiting to be Updated" ? (
                             <span className="text-xs italic font-medium text-[#132337]/55 pr-1">
                               Waiting to be updated
                             </span>

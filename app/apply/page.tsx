@@ -197,6 +197,14 @@ export default function ApplyPage() {
     const sex = String(data.get("sex") || "").trim();
     const program = programInput.trim();
 
+    const maxDobDate = `${new Date().getFullYear() - 15}-12-31`;
+    if (!dob || dob < "1940-01-01" || dob > maxDobDate) {
+      setSubmitError(
+        `Please enter a valid college applicant date of birth (between 1940-01-01 and ${maxDobDate}).`
+      );
+      return;
+    }
+
     if (!program) {
       setSubmitError("Please select or enter a Course / Program.");
       return;
@@ -686,6 +694,8 @@ export default function ApplyPage() {
                           required
                           name="dob"
                           type="date"
+                          min="1940-01-01"
+                          max={`${new Date().getFullYear() - 15}-12-31`}
                           className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                         />
                       </div>

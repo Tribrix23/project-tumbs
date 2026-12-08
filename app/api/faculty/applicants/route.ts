@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { sendApplicantVerifiedEmail } from "@/lib/mailer";
+import { COURSE_GPA_REQUIREMENTS } from "@/lib/admission-test";
 
 interface ApplicantRow {
   id: string;
@@ -13,6 +14,7 @@ interface ApplicantRow {
   sex: string | null;
   program: string | null;
   status: string | null;
+  course_review_status: string | null;
   credentials_submitted: boolean | null;
   created_at: string;
 }
@@ -36,14 +38,42 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const rawQ = (searchParams.get("q") ?? "").trim();
     const safeQ = rawQ.replace(/[%_,()]/g, " ").trim();
+    const forCourseFaculty =
+      searchParams.get("forCourseFaculty") === "true";
+    const courseIdParam = (searchParams.get("courseId") ?? "").trim();
+    const facultyEmailParam = (searchParams.get("facultyEmail") ?? "")
+      .trim()
+      .toLowerCase();
+
+    const matchedCourse = forCourseFaculty
+      ? COURSE_GPA_REQUIREMENTS.find(
+          (c) =>
+            (courseIdParam &&
+              c.id.toLowerCase() === courseIdParam.toLowerCase()) ||
+            (facultyEmailParam &&
+              c.id.replace("CRS-", "").toLowerCase() ===
+                facultyEmailParam.split(".")[0])
+        )
+      : undefined;
 
     const supabase = getSupabaseAdmin();
 
     let applicantsQuery = supabase
       .from("applicants")
       .select(
-        "id, first_name, middle_name, last_name, email, mobile, dob, sex, program, status, credentials_submitted, created_at"
+        "id, first_name, middle_name, last_name, email, mobile, dob, sex, program, status, course_review_status, credentials_submitted, created_at"
       );
+
+    if (forCourseFaculty) {
+      if (matchedCourse) {
+        applicantsQuery = applicantsQuery.ilike("program", matchedCourse.name);
+      } else {
+        return NextResponse.json(
+          { applicants: [] },
+          { headers: { "Cache-Control": "no-store, max-age=0" } }
+        );
+      }
+    }
 
     if (safeQ) {
       applicantsQuery = applicantsQuery
@@ -94,7 +124,10 @@ export async function GET(req: Request) {
         sex: a.sex ?? "",
         intake: "AY 2027–2028 Term 1",
         program: a.program ?? "",
-        status: a.status || "For Verification",
+        status: forCourseFaculty
+          ? a.course_review_status || "For Verification"
+          : a.status || "For Verification",
+        courseReviewStatus: a.course_review_status || "For Verification",
         credentialsSubmitted: Boolean(a.credentials_submitted),
         addressInfo: cred?.address_info ?? null,
         familyInfo: cred?.family_info ?? null,
@@ -125,10 +158,12 @@ export async function PATCH(req: Request) {
       id?: string;
       email?: string;
       status?: string;
+      forCourseFaculty?: boolean;
     };
     const id = (body.id ?? "").trim();
     const email = (body.email ?? "").trim().toLowerCase();
     const status = (body.status ?? "").trim();
+    const forCourseFaculty = Boolean(body.forCourseFaculty);
 
     if ((!id && !email) || !status) {
       return NextResponse.json(
@@ -150,7 +185,9 @@ export async function PATCH(req: Request) {
     }
     const { data: existingApp } = await lookupQuery.maybeSingle();
 
-    let updateQuery = supabase.from("applicants").update({ status });
+    let updateQuery = supabase
+      .from("applicants")
+      .update(forCourseFaculty ? { course_review_status: status } : { status });
     if (id) {
       updateQuery = updateQuery.eq("id", id);
     } else {
@@ -164,6 +201,7 @@ export async function PATCH(req: Request) {
 
     let emailSent = false;
     if (
+      !forCourseFaculty &&
       status === "Verified & Approved" &&
       existingApp &&
       existingApp.status !== "Verified & Approved"

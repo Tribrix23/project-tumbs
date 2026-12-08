@@ -82,6 +82,21 @@ export async function POST(req: Request) {
       );
     }
 
+    const maxDobDate = `${new Date().getFullYear() - 15}-12-31`;
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(dob) ||
+      Number.isNaN(new Date(`${dob}T00:00:00Z`).getTime()) ||
+      dob < "1940-01-01" ||
+      dob > maxDobDate
+    ) {
+      return NextResponse.json(
+        {
+          error: `Please enter a valid college applicant date of birth (between 1940-01-01 and ${maxDobDate}).`,
+        },
+        { status: 400 }
+      );
+    }
+
     if (!/^[0-9+\-\s]{7,20}$/.test(mobile)) {
       return NextResponse.json(
         { error: "Mobile number must contain digits only (7–20 characters)." },
