@@ -4,12 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ADMISSION_RESPONSES_STORAGE_KEY,
   ADMISSION_TESTS_STORAGE_KEY,
+  computeExamGpa,
   createId,
   DEFAULT_ADMISSION_RESPONSES,
   DEFAULT_ADMISSION_TESTS,
+  formatDurationShort,
+  getTestDurationSeconds,
+  getTotalSectionsDurationSeconds,
+  splitDurationSeconds,
   type AdmissionTest,
   type AdmissionTestResponse,
   type ExamDisqualification,
+  type ExamResult,
+  type QuestionResponseValue,
   type QuestionType,
   type TestQuestion,
 } from "@/lib/admission-test";
@@ -23,6 +30,16 @@ import { QuestionCard } from "./QuestionCard";
 import { TestPreviewRunner } from "./TestPreviewRunner";
 
 const ADMISSION_PUBLISHED_STORAGE_KEY = "jdjs_admission_tests_published";
+
+function enforceExamMinimumDuration(t: AdmissionTest): AdmissionTest {
+  const minSectionSecs = getTotalSectionsDurationSeconds(t.questions);
+  const examSecs = getTestDurationSeconds(t);
+  if (examSecs > 0 && minSectionSecs > examSecs) {
+    const { minutes, seconds } = splitDurationSeconds(minSectionSecs);
+    return { ...t, timeLimitMinutes: minutes, timeLimitSeconds: seconds };
+  }
+  return t;
+}
 
 function buildDefaultSnapshots(): Record<string, AdmissionTest> {
   const map: Record<string, AdmissionTest> = {};
@@ -72,16 +89,23 @@ function createBlankQuestion(type: QuestionType = "multiple_choice"): TestQuesti
 }
 
 export function AdmissionTestBuilder() {
-  const [tests, setTests] = useState<AdmissionTest[]>(DEFAULT_ADMISSION_TESTS);
-  const [activeTestId, setActiveTestId] = useState<string>(
-    DEFAULT_ADMISSION_TESTS[0].id
-  );
-  const [responses, setResponses] = useState<AdmissionTestResponse[]>(
-    DEFAULT_ADMISSION_RESPONSES
-  );
+  const [tests, setTests] = useState<AdmissionTest[]>([]);
+  const [activeTestId, setActiveTestId] = useState<string>("");
+  const [responses, setResponses] = useState<AdmissionTestResponse[]>([]);
   const [disqualifications, setDisqualifications] = useState<
     ExamDisqualification[]
   >([]);
+  const [applicantProgramsByEmail, setApplicantProgramsByEmail] = useState<
+    Record<string, string>
+  >({});
+  const [releasedResultsByResponseId, setReleasedResultsByResponseId] =
+    useState<Record<string, ExamResult>>({});
+  const [courseMinGpaByName, setCourseMinGpaByName] = useState<
+    Record<string, number>
+  >({});
+  const [submittingResultId, setSubmittingResultId] = useState<string | null>(
+    null
+  );
   const [subTab, setSubTab] = useState<BuilderTab>("questions");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [selectedResponseId, setSelectedResponseId] = useState<string | null>(
@@ -93,7 +117,7 @@ export function AdmissionTestBuilder() {
   const [showTimerEditor, setShowTimerEditor] = useState(false);
   const [publishedSnapshots, setPublishedSnapshots] = useState<
     Record<string, AdmissionTest>
-  >(buildDefaultSnapshots);
+  >({});
   const [publishModalMode, setPublishModalMode] =
     useState<PublishModalMode | null>(null);
   const skipNextDbSaveRef = useRef(true);
@@ -103,18 +127,23 @@ export function AdmissionTestBuilder() {
     let cancelled = false;
     (async () => {
       try {
-        const [testsRes, respsRes, dqsRes] = await Promise.all([
-          fetch("/api/admission-tests", { cache: "no-store" }),
-          fetch("/api/admission-test-responses", { cache: "no-store" }),
-          fetch("/api/exam-disqualifications", { cache: "no-store" }),
-        ]);
+        const [testsRes, respsRes, dqsRes, appsRes, resultsRes, coursesRes] =
+          await Promise.all([
+            fetch("/api/admission-tests", { cache: "no-store" }),
+            fetch("/api/admission-test-responses", { cache: "no-store" }),
+            fetch("/api/exam-disqualifications", { cache: "no-store" }),
+            fetch("/api/faculty/applicants", { cache: "no-store" }),
+            fetch("/api/exam-results", { cache: "no-store" }),
+            fetch("/api/courses", { cache: "no-store" }),
+          ]);
 
         if (!cancelled && testsRes.ok) {
           const data = (await testsRes.json()) as { tests?: AdmissionTest[] };
           if (Array.isArray(data.tests) && data.tests.length > 0) {
             skipNextDbSaveRef.current = true;
-            setTests(data.tests);
-            setActiveTestId(data.tests[0].id);
+            const normalized = data.tests.map(enforceExamMinimumDuration);
+            setTests(normalized);
+            setActiveTestId(normalized[0].id);
             setActiveQuestionId(null);
             const snaps: Record<string, AdmissionTest> = {};
             for (const t of data.tests) {
@@ -157,6 +186,43 @@ export function AdmissionTestBuilder() {
           if (Array.isArray(dqData.disqualifications)) {
             setDisqualifications(dqData.disqualifications);
           }
+        }
+
+        if (!cancelled && appsRes.ok) {
+          const appData = (await appsRes.json()) as {
+            applicants?: Array<{ email?: string; program?: string }>;
+          };
+          const progMap: Record<string, string> = {};
+          for (const a of appData.applicants ?? []) {
+            if (a.email && a.program) {
+              progMap[a.email.toLowerCase()] = a.program;
+            }
+          }
+          setApplicantProgramsByEmail(progMap);
+        }
+
+        if (!cancelled && resultsRes.ok) {
+          const resData = (await resultsRes.json()) as {
+            results?: ExamResult[];
+          };
+          const map: Record<string, ExamResult> = {};
+          for (const item of resData.results ?? []) {
+            map[item.responseId] = item;
+          }
+          setReleasedResultsByResponseId(map);
+        }
+
+        if (!cancelled && coursesRes.ok) {
+          const cData = (await coursesRes.json()) as {
+            courses?: Array<{ name?: string; minimum_gpa?: number }>;
+          };
+          const minMap: Record<string, number> = {};
+          for (const c of cData.courses ?? []) {
+            if (c.name && c.minimum_gpa !== undefined && c.minimum_gpa !== null) {
+              minMap[c.name.toLowerCase()] = Number(c.minimum_gpa);
+            }
+          }
+          setCourseMinGpaByName(minMap);
         }
       } catch {
         // Fallback to localStorage if offline
@@ -247,7 +313,10 @@ export function AdmissionTestBuilder() {
   }, [responses, publishedSnapshots, hydrated]);
 
   const activeTest = useMemo(
-    () => tests.find((t) => t.id === activeTestId) ?? tests[0],
+    () =>
+      tests.find((t) => t.id === activeTestId) ??
+      tests[0] ??
+      DEFAULT_ADMISSION_TESTS[0],
     [tests, activeTestId]
   );
 
@@ -355,7 +424,10 @@ export function AdmissionTestBuilder() {
     setTests((prev) =>
       prev.map((t) =>
         t.id === activeTest.id
-          ? { ...updater(t), updatedAt: new Date().toISOString() }
+          ? {
+              ...enforceExamMinimumDuration(updater(t)),
+              updatedAt: new Date().toISOString(),
+            }
           : t
       )
     );
@@ -435,11 +507,41 @@ export function AdmissionTestBuilder() {
     });
   };
 
-  const updateQuestion = (updated: TestQuestion) => {
-    updateActiveTest((t) => ({
+  const applyExamDuration = (t: AdmissionTest, requestedSeconds: number): AdmissionTest => {
+    const minSectionSecs = getTotalSectionsDurationSeconds(t.questions);
+    const clamped =
+      requestedSeconds <= 0
+        ? 0
+        : Math.min(300 * 60, Math.max(requestedSeconds, minSectionSecs));
+    const { minutes, seconds } = splitDurationSeconds(clamped);
+    return {
       ...t,
-      questions: t.questions.map((q) => (q.id === updated.id ? updated : q)),
-    }));
+      timeLimitMinutes: minutes,
+      timeLimitSeconds: seconds,
+    };
+  };
+
+  const updateQuestion = (updated: TestQuestion) => {
+    updateActiveTest((t) => {
+      const nextQuestions = t.questions.map((q) =>
+        q.id === updated.id ? updated : q
+      );
+      const minSectionSecs = getTotalSectionsDurationSeconds(nextQuestions);
+      const currentExamSecs = getTestDurationSeconds(t);
+      if (currentExamSecs > 0 && minSectionSecs > currentExamSecs) {
+        const { minutes, seconds } = splitDurationSeconds(minSectionSecs);
+        return {
+          ...t,
+          questions: nextQuestions,
+          timeLimitMinutes: minutes,
+          timeLimitSeconds: seconds,
+        };
+      }
+      return {
+        ...t,
+        questions: nextQuestions,
+      };
+    });
   };
 
   const duplicateQuestion = (q: TestQuestion) => {
@@ -490,35 +592,121 @@ export function AdmissionTestBuilder() {
 
 
 
+  const needsManualGrading = useCallback(
+    (q: TestQuestion) => {
+      if (activeTest.autoGrade === false) return true;
+      if (q.type === "paragraph" || q.type === "linear_scale") return true;
+      if (q.type === "short_answer") {
+        return !(q.correctTextAnswer && q.correctTextAnswer.trim().length > 0);
+      }
+      if (
+        q.type === "multiple_choice" ||
+        q.type === "checkboxes" ||
+        q.type === "dropdown" ||
+        q.type === "true_false"
+      ) {
+        return q.correctOptionIds.length === 0;
+      }
+      return false;
+    },
+    [activeTest.autoGrade]
+  );
+
+  const evaluateResponseQuestion = useCallback(
+    (
+      q: TestQuestion,
+      ans?: QuestionResponseValue
+    ): {
+      status: "correct" | "incorrect" | "manual";
+      earned: number;
+      expectedLabel?: string;
+    } => {
+      if (needsManualGrading(q)) {
+        return {
+          status: "manual",
+          earned: ans?.manualPoints ?? 0,
+        };
+      }
+      if (
+        q.type === "multiple_choice" ||
+        q.type === "dropdown" ||
+        q.type === "true_false"
+      ) {
+        const expectedLabel = q.correctOptionIds
+          .map((id) => q.options.find((o) => o.id === id)?.text ?? id)
+          .join(", ");
+        const selected = ans?.selectedOptionIds?.[0];
+        const ok = Boolean(selected && q.correctOptionIds.includes(selected));
+        return {
+          status: ok ? "correct" : "incorrect",
+          earned: ok ? q.points : 0,
+          expectedLabel,
+        };
+      }
+      if (q.type === "checkboxes") {
+        const expectedLabel = q.correctOptionIds
+          .map((id) => q.options.find((o) => o.id === id)?.text ?? id)
+          .join(", ");
+        const sel = [...(ans?.selectedOptionIds ?? [])].sort();
+        const cor = [...q.correctOptionIds].sort();
+        const ok =
+          sel.length === cor.length && sel.every((v, i) => v === cor[i]);
+        return {
+          status: ok ? "correct" : "incorrect",
+          earned: ok ? q.points : 0,
+          expectedLabel,
+        };
+      }
+      if (q.type === "short_answer") {
+        const expectedLabel = q.correctTextAnswer?.trim() ?? "";
+        const ok =
+          Boolean(expectedLabel) &&
+          (ans?.textAnswer ?? "").trim().toLowerCase() ===
+            expectedLabel.toLowerCase();
+        return {
+          status: ok ? "correct" : "incorrect",
+          earned: ok ? q.points : 0,
+          expectedLabel,
+        };
+      }
+      return { status: "manual", earned: ans?.manualPoints ?? 0 };
+    },
+    [needsManualGrading]
+  );
+
   const computeResponseTotal = useCallback(
     (resp: AdmissionTestResponse) => {
       let manualTotal = 0;
       for (const q of activeTest.questions) {
-        if (q.type === "paragraph") {
+        if (q.type === "section_break") continue;
+        if (needsManualGrading(q)) {
           manualTotal += resp.answers[q.id]?.manualPoints ?? 0;
         }
       }
       return resp.autoScore + manualTotal;
     },
-    [activeTest.questions]
+    [activeTest.questions, needsManualGrading]
   );
 
   const updateManualPoints = (
     respId: string,
     qId: string,
-    points: number
+    points: number,
+    marked?: boolean
   ) => {
     let updatedResp: AdmissionTestResponse | null = null;
     setResponses((prev) =>
       prev.map((r) => {
         if (r.id !== respId) return r;
+        const currentAns = r.answers[qId] ?? {};
         updatedResp = {
           ...r,
           answers: {
             ...r.answers,
             [qId]: {
-              ...(r.answers[qId] ?? {}),
+              ...currentAns,
               manualPoints: Math.max(0, points),
+              marked: marked !== undefined ? marked : currentAns.marked,
             },
           },
         };
@@ -531,6 +719,59 @@ export function AdmissionTestBuilder() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ response: updatedResp }),
       });
+    }
+  };
+
+  const handleSubmitExamResult = async (resp: AdmissionTestResponse) => {
+    setSubmittingResultId(resp.id);
+    try {
+      const totalScore = computeResponseTotal(resp);
+      const computedGpa = computeExamGpa(totalScore, resp.totalPossiblePoints);
+      const appliedProgram =
+        applicantProgramsByEmail[resp.applicantEmail.toLowerCase()];
+      const minGpaRequired = appliedProgram
+        ? courseMinGpaByName[appliedProgram.toLowerCase()] ?? 2.2
+        : undefined;
+      const qualified =
+        minGpaRequired !== undefined
+          ? computedGpa >= minGpaRequired
+          : resp.totalPossiblePoints > 0
+            ? (totalScore / resp.totalPossiblePoints) * 100 >=
+              activeTest.passingPercentage
+            : false;
+
+      const resultPayload: ExamResult = {
+        id: `res_${resp.id}`,
+        responseId: resp.id,
+        testId: resp.testId,
+        applicantId: resp.applicantId,
+        applicantName: resp.applicantName,
+        applicantEmail: resp.applicantEmail,
+        appliedProgram,
+        totalScore,
+        totalPossiblePoints: resp.totalPossiblePoints,
+        computedGpa,
+        minGpaRequired,
+        qualified,
+        status: "Released",
+        releasedAt: new Date().toISOString(),
+      };
+
+      const res = await fetch("/api/exam-results", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ result: resultPayload }),
+      });
+      if (res.ok) {
+        setReleasedResultsByResponseId((prev) => ({
+          ...prev,
+          [resp.id]: resultPayload,
+        }));
+        setSaveNotice(`Result submitted for ${resp.applicantName}.`);
+        setTimeout(() => setSaveNotice(""), 2500);
+      }
+    } finally {
+      setSubmittingResultId(null);
     }
   };
 
@@ -558,6 +799,58 @@ export function AdmissionTestBuilder() {
     testResponses.find((r) => r.id === selectedResponseId) ??
     testResponses[0] ??
     null;
+
+  if (!hydrated) {
+    return (
+      <div className="space-y-6 animate-pulse">
+        <div className="rounded-2xl bg-white border border-[#132337]/10 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-2">
+              <div className="h-3 w-32 rounded bg-[#132337]/10" />
+              <div className="h-7 w-64 rounded bg-[#132337]/15" />
+            </div>
+            <div className="flex gap-2">
+              <div className="h-9 w-40 rounded-lg bg-[#132337]/10" />
+              <div className="h-9 w-24 rounded-lg bg-[#132337]/15" />
+            </div>
+          </div>
+          <div className="flex gap-2 pt-2 border-t border-[#132337]/10">
+            <div className="h-8 w-28 rounded-lg bg-[#132337]/15" />
+            <div className="h-8 w-28 rounded-lg bg-[#132337]/10" />
+            <div className="h-8 w-24 rounded-lg bg-[#132337]/10" />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-9 space-y-4">
+            <div className="rounded-2xl bg-white border border-[#132337]/10 p-6 space-y-3">
+              <div className="h-4 w-24 rounded bg-[#132337]/10" />
+              <div className="h-7 w-80 rounded bg-[#132337]/15" />
+              <div className="h-14 w-full rounded-xl bg-[#f4f6f9]" />
+            </div>
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="rounded-2xl bg-white border border-[#132337]/10 p-6 space-y-3"
+              >
+                <div className="h-4 w-28 rounded bg-[#132337]/10" />
+                <div className="h-5 w-3/4 rounded bg-[#132337]/15" />
+                <div className="h-10 w-full rounded-lg bg-[#f4f6f9]" />
+              </div>
+            ))}
+          </div>
+          <div className="lg:col-span-3 space-y-4">
+            <div className="rounded-2xl bg-white border border-[#132337]/10 p-4 space-y-2.5">
+              <div className="h-3 w-24 rounded bg-[#132337]/10" />
+              {[1, 2, 3, 4, 5].map((n) => (
+                <div key={n} className="h-9 w-full rounded-xl bg-[#f4f6f9]" />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -900,115 +1193,154 @@ export function AdmissionTestBuilder() {
             </div>
 
             {/* Add / Specify Exam Timer Card */}
-            <div className="rounded-2xl bg-white border border-[#132337]/10 p-4 shadow-sm space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#132337]/65">
-                  Exam Timer
-                </p>
-                {activeTest.timeLimitMinutes > 0 && (
-                  <span className="rounded-full bg-[#132337] px-2 py-0.5 text-[10px] font-bold text-[#d4a037]">
-                    {activeTest.timeLimitMinutes} min
-                  </span>
-                )}
-              </div>
-
-              {!showTimerEditor ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (activeTest.timeLimitMinutes === 0) {
-                      updateActiveTest((t) => ({
-                        ...t,
-                        timeLimitMinutes: 30,
-                      }));
-                    }
-                    setShowTimerEditor(true);
-                  }}
-                  className="w-full rounded-xl border border-[#132337]/20 bg-[#f4f6f9] px-3 py-2.5 text-xs font-semibold text-[#132337] hover:border-[#d4a037] hover:bg-[#d4a037]/15 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <span>⏱</span>
-                  <span>
-                    {activeTest.timeLimitMinutes > 0
-                      ? `Edit Timer (${activeTest.timeLimitMinutes}m)`
-                      : "+ Add Timer"}
-                  </span>
-                </button>
-              ) : (
-                <div className="space-y-2.5 pt-1">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[15, 30, 45, 60, 90, 120].map((mins) => (
-                      <button
-                        key={mins}
-                        type="button"
-                        onClick={() =>
-                          updateActiveTest((t) => ({
-                            ...t,
-                            timeLimitMinutes: mins,
-                          }))
-                        }
-                        className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          activeTest.timeLimitMinutes === mins
-                            ? "bg-[#132337] text-[#d4a037]"
-                            : "bg-[#f4f6f9] text-[#132337] hover:bg-[#d4a037]/20"
-                        }`}
-                      >
-                        {mins}m
-                      </button>
-                    ))}
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#132337]/60">
-                      Custom Minutes
-                    </label>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={0}
-                        max={300}
-                        value={activeTest.timeLimitMinutes}
-                        onChange={(e) =>
-                          updateActiveTest((t) => ({
-                            ...t,
-                            timeLimitMinutes: Math.min(
-                              300,
-                              Math.max(0, Number(e.target.value) || 0)
-                            ),
-                          }))
-                        }
-                        className="w-full rounded-lg border border-[#132337]/20 px-2.5 py-1.5 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
-                      />
-                      <span className="text-xs font-medium text-[#132337]/60">
-                        min
+            {(() => {
+              const examDurationSecs = getTestDurationSeconds(activeTest);
+              const totalSectionSecs = getTotalSectionsDurationSeconds(
+                activeTest.questions
+              );
+              const { minutes: examMins, seconds: examSecs } =
+                splitDurationSeconds(examDurationSecs);
+              return (
+                <div className="rounded-2xl bg-white border border-[#132337]/10 p-4 shadow-sm space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#132337]/65">
+                      Exam Timer
+                    </p>
+                    {examDurationSecs > 0 && (
+                      <span className="rounded-full bg-[#132337] px-2 py-0.5 text-[10px] font-bold text-[#d4a037]">
+                        {formatDurationShort(examDurationSecs)}
                       </span>
-                    </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-1.5 pt-1">
+                  {!showTimerEditor ? (
                     <button
                       type="button"
                       onClick={() => {
-                        updateActiveTest((t) => ({
-                          ...t,
-                          timeLimitMinutes: 0,
-                        }));
-                        setShowTimerEditor(false);
+                        if (examDurationSecs === 0) {
+                          updateActiveTest((t) =>
+                            applyExamDuration(t, Math.max(30 * 60, totalSectionSecs))
+                          );
+                        }
+                        setShowTimerEditor(true);
                       }}
-                      className="rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                      className="w-full rounded-xl border border-[#132337]/20 bg-[#f4f6f9] px-3 py-2.5 text-xs font-semibold text-[#132337] hover:border-[#d4a037] hover:bg-[#d4a037]/15 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                     >
-                      Remove
+                      <span>⏱</span>
+                      <span>
+                        {examDurationSecs > 0
+                          ? `Edit Timer (${formatDurationShort(examDurationSecs)})`
+                          : "+ Add Timer"}
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowTimerEditor(false)}
-                      className="rounded-lg bg-[#132337] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0c1826] cursor-pointer"
-                    >
-                      Done
-                    </button>
-                  </div>
+                  ) : (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[15, 30, 45, 60, 90, 120].map((mins) => {
+                          const disabled = mins * 60 < totalSectionSecs;
+                          return (
+                            <button
+                              key={mins}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() =>
+                                updateActiveTest((t) =>
+                                  applyExamDuration(t, mins * 60)
+                                )
+                              }
+                              className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                                disabled
+                                  ? "bg-[#f4f6f9] text-[#132337]/30 cursor-not-allowed"
+                                  : examMins === mins && examSecs === 0
+                                    ? "bg-[#132337] text-[#d4a037] cursor-pointer"
+                                    : "bg-[#f4f6f9] text-[#132337] hover:bg-[#d4a037]/20 cursor-pointer"
+                              }`}
+                            >
+                              {mins}m
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-[#132337]/60">
+                          Custom Duration
+                        </label>
+                        <div className="mt-1 grid grid-cols-2 gap-1.5">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={300}
+                              value={examMins}
+                              onChange={(e) => {
+                                const nextMins = Math.min(
+                                  300,
+                                  Math.max(0, Math.floor(Number(e.target.value) || 0))
+                                );
+                                updateActiveTest((t) =>
+                                  applyExamDuration(t, nextMins * 60 + examSecs)
+                                );
+                              }}
+                              className="w-full rounded-lg border border-[#132337]/20 px-2 py-1.5 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                            />
+                            <span className="text-[11px] font-medium text-[#132337]/60">
+                              m
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={59}
+                              value={examSecs}
+                              onChange={(e) => {
+                                const nextSecs = Math.min(
+                                  59,
+                                  Math.max(0, Math.floor(Number(e.target.value) || 0))
+                                );
+                                updateActiveTest((t) =>
+                                  applyExamDuration(t, examMins * 60 + nextSecs)
+                                );
+                              }}
+                              className="w-full rounded-lg border border-[#132337]/20 px-2 py-1.5 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                            />
+                            <span className="text-[11px] font-medium text-[#132337]/60">
+                              s
+                            </span>
+                          </div>
+                        </div>
+                        {totalSectionSecs > 0 && (
+                          <p className="mt-1 text-[10px] text-[#132337]/60">
+                            Min: <strong>{formatDurationShort(totalSectionSecs)}</strong> (sum of sections)
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateActiveTest((t) => applyExamDuration(t, 0));
+                            setShowTimerEditor(false);
+                          }}
+                          className="rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowTimerEditor(false)}
+                          className="rounded-lg bg-[#132337] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0c1826] cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
           </aside>
         </div>
       )}
@@ -1048,6 +1380,58 @@ export function AdmissionTestBuilder() {
               <p className="mt-1 font-serif text-3xl font-bold text-red-700">
                 {testDisqualifications.length}
               </p>
+            </div>
+          </div>
+
+          {/* Auto-Submit Results Date */}
+          <div className="rounded-2xl bg-white border border-[#132337]/10 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                Scheduled Result Release
+              </p>
+              <h3 className="font-serif text-lg font-semibold text-[#132337]">
+                Auto-Submit Results Date
+              </h3>
+              <p className="text-xs text-[#132337]/65 mt-0.5">
+                Set a date &amp; time when all examinee results for this test
+                will automatically be submitted and released.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="datetime-local"
+                value={(() => {
+                  if (!activeTest.autoReleaseResultsAt) return "";
+                  const d = new Date(activeTest.autoReleaseResultsAt);
+                  if (Number.isNaN(d.getTime())) return "";
+                  const pad = (n: number) => String(n).padStart(2, "0");
+                  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                })()}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveTest((t) => ({
+                    ...t,
+                    autoReleaseResultsAt: val
+                      ? new Date(val).toISOString()
+                      : undefined,
+                  }));
+                }}
+                className="rounded-lg border border-[#132337]/20 bg-[#f4f6f9] px-3 py-2 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:bg-white focus:outline-none"
+              />
+              {activeTest.autoReleaseResultsAt && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActiveTest((t) => ({
+                      ...t,
+                      autoReleaseResultsAt: undefined,
+                    }))
+                  }
+                  className="rounded-lg border border-[#132337]/20 px-3 py-2 text-xs font-semibold text-[#132337]/70 hover:bg-[#f4f6f9] cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           </div>
 
@@ -1092,10 +1476,10 @@ export function AdmissionTestBuilder() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
               {/* Submissions List */}
-              <div className="rounded-2xl bg-white border border-[#132337]/10 p-4 space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#132337]/60 px-2 pb-1">
+              <div className="rounded-2xl bg-white border border-[#132337]/10 p-4 space-y-2 max-h-[600px] overflow-y-auto">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#132337]/60 px-2 pb-1 sticky top-0 bg-white">
                   Examinee Submissions
                 </p>
                 {testResponses.map((r) => {
@@ -1105,12 +1489,19 @@ export function AdmissionTestBuilder() {
                       ? Math.round((total / r.totalPossiblePoints) * 100)
                       : 0;
                   const isSelected = selectedResponse?.id === r.id;
+                  const released = Boolean(releasedResultsByResponseId[r.id]);
                   return (
-                    <button
+                    <div
                       key={r.id}
-                      type="button"
                       onClick={() => setSelectedResponseId(r.id)}
-                      className={`w-full text-left rounded-xl p-3 border transition-colors cursor-pointer ${
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          setSelectedResponseId(r.id);
+                        }
+                      }}
+                      className={`w-full text-left rounded-xl p-3 border transition-colors cursor-pointer space-y-2 ${
                         isSelected
                           ? "border-[#d4a037] bg-[#d4a037]/10"
                           : "border-[#132337]/10 hover:bg-[#f4f6f9]"
@@ -1124,17 +1515,52 @@ export function AdmissionTestBuilder() {
                           {total}/{r.totalPossiblePoints} ({pct}%)
                         </span>
                       </div>
-                      <p className="text-xs text-[#132337]/60 mt-0.5">
-                        {r.applicantEmail}
+                      <p className="text-xs text-[#132337]/60 flex items-center justify-between gap-2">
+                        <span className="truncate">{r.applicantEmail}</span>
+                        <span className="shrink-0 font-semibold text-[#132337]/75">
+                          GPA {computeExamGpa(total, r.totalPossiblePoints).toFixed(2)}
+                        </span>
                       </p>
-                    </button>
+                      <div className="pt-1 flex justify-end">
+                        {released ? (
+                          <span className="inline-block rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold">
+                            Result Submitted
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={submittingResultId === r.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleSubmitExamResult(r);
+                            }}
+                            className="rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                          >
+                            {submittingResultId === r.id
+                              ? "Submitting..."
+                              : "Submit Result"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   );
                 })}
               </div>
 
               {/* Selected Response Inspector */}
-              {selectedResponse && (
-                <div className="lg:col-span-2 rounded-2xl bg-white border border-[#132337]/10 p-6 space-y-4">
+              {selectedResponse && (() => {
+                const totalEarned = computeResponseTotal(selectedResponse);
+                const computedGpa = computeExamGpa(
+                  totalEarned,
+                  selectedResponse.totalPossiblePoints
+                );
+                const appliedProgram =
+                  applicantProgramsByEmail[
+                    selectedResponse.applicantEmail.toLowerCase()
+                  ];
+
+                return (
+                <div className="lg:col-span-2 rounded-2xl bg-white border border-[#132337]/10 p-6 space-y-4 max-h-[600px] overflow-y-auto">
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#132337]/10">
                     <div>
                       <h3 className="font-serif text-xl font-semibold text-[#132337]">
@@ -1144,15 +1570,45 @@ export function AdmissionTestBuilder() {
                         {selectedResponse.applicantEmail} • Submitted{" "}
                         {new Date(selectedResponse.submittedAt).toLocaleString()}
                       </p>
+                      {appliedProgram && (
+                        <p className="text-xs text-[#132337]/80 mt-0.5">
+                          Applied Program: <strong>{appliedProgram}</strong>
+                        </p>
+                      )}
                     </div>
-                    <div className="text-right">
+                    <div className="text-right space-y-1">
                       <span className="text-xs text-[#132337]/60">
-                        Total Score
+                        Total Score &amp; GPA
                       </span>
                       <p className="font-serif text-2xl font-bold text-[#132337]">
-                        {computeResponseTotal(selectedResponse)} /{" "}
+                        {totalEarned} /{" "}
                         {selectedResponse.totalPossiblePoints}
                       </p>
+                      <p className="text-xs font-bold text-[#9c6e12]">
+                        GPA {computedGpa.toFixed(2)} / 4.00
+                      </p>
+                      <div className="pt-1">
+                        {releasedResultsByResponseId[selectedResponse.id] ? (
+                          <span className="inline-block rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1 text-xs font-semibold">
+                            Result Submitted
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={
+                              submittingResultId === selectedResponse.id
+                            }
+                            onClick={() =>
+                              void handleSubmitExamResult(selectedResponse)
+                            }
+                            className="rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                          >
+                            {submittingResultId === selectedResponse.id
+                              ? "Submitting..."
+                              : "Submit Result"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1161,6 +1617,7 @@ export function AdmissionTestBuilder() {
                       .filter((q) => q.type !== "section_break")
                       .map((q, idx) => {
                         const ans = selectedResponse.answers[q.id];
+                        const evalResult = evaluateResponseQuestion(q, ans);
                         const selectedLabels = (ans?.selectedOptionIds ?? [])
                           .map(
                             (id) =>
@@ -1168,59 +1625,121 @@ export function AdmissionTestBuilder() {
                           )
                           .join(", ");
 
+                        const cardStyle =
+                          evalResult.status === "correct"
+                            ? "border-emerald-300 bg-emerald-50/70"
+                            : evalResult.status === "incorrect"
+                              ? "border-red-300 bg-red-50/70"
+                              : (ans?.manualPoints ?? 0) > 0
+                                ? "border-emerald-300 bg-emerald-50/50"
+                                : "border-amber-300 bg-amber-50/60";
+
                         return (
                           <div
                             key={q.id}
-                            className="rounded-xl border border-[#132337]/10 bg-[#f4f6f9]/60 p-4 space-y-2"
+                            className={`rounded-xl border p-4 space-y-2 ${cardStyle}`}
                           >
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold uppercase tracking-wider text-[#132337]/55">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold uppercase tracking-wider text-[#132337]/65">
                                 Item {idx + 1} ({q.points} pts)
                               </span>
+                              {evalResult.status === "correct" ? (
+                                <span className="rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                  ✓ Correct (+{evalResult.earned} pts)
+                                </span>
+                              ) : evalResult.status === "incorrect" ? (
+                                <span className="rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                  ✕ Incorrect (0 / {q.points} pts)
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-amber-500 text-[#0c1826] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                  Manual Review ({evalResult.earned} / {q.points} pts)
+                                </span>
+                              )}
                             </div>
                             <MarkdownMath
                               content={q.title}
                               className="text-sm font-medium"
                             />
-                            <div className="rounded-lg bg-white p-3 border border-[#132337]/10 text-xs sm:text-sm">
-                              <span className="font-semibold text-[#132337]/65">
-                                Answer:{" "}
-                              </span>
-                              {selectedLabels ? (
-                                <MarkdownMath
-                                  content={selectedLabels}
-                                  className="inline-block"
-                                />
-                              ) : ans?.textAnswer ? (
-                                <span>{ans.textAnswer}</span>
-                              ) : ans?.scaleValue !== undefined ? (
-                                <span>{ans.scaleValue}</span>
-                              ) : (
-                                <span className="italic text-[#132337]/45">
-                                  No response
+                            <div className="rounded-lg bg-white p-3 border border-[#132337]/10 text-xs sm:text-sm space-y-1">
+                              <div>
+                                <span className="font-semibold text-[#132337]/65">
+                                  Answer:{" "}
                                 </span>
-                              )}
+                                {selectedLabels ? (
+                                  <MarkdownMath
+                                    content={selectedLabels}
+                                    className="inline-block"
+                                  />
+                                ) : ans?.textAnswer ? (
+                                  <span>{ans.textAnswer}</span>
+                                ) : ans?.scaleValue !== undefined ? (
+                                  <span>{ans.scaleValue}</span>
+                                ) : (
+                                  <span className="italic text-[#132337]/45">
+                                    No response
+                                  </span>
+                                )}
+                              </div>
+                              {evalResult.status === "incorrect" &&
+                                evalResult.expectedLabel && (
+                                  <div className="text-xs text-emerald-800 pt-1 border-t border-[#132337]/10">
+                                    <span className="font-semibold">
+                                      Correct Answer:{" "}
+                                    </span>
+                                    <MarkdownMath
+                                      content={evalResult.expectedLabel}
+                                      className="inline-block"
+                                    />
+                                  </div>
+                                )}
                             </div>
 
-                            {q.type === "paragraph" && (
-                              <div className="flex items-center gap-2 pt-1">
+                            {needsManualGrading(q) && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                                 <label className="text-xs font-semibold text-[#132337]">
-                                  Manual Essay Score (max {q.points}):
+                                  Manual Score (no answer key / essay • max {q.points} pts):
                                 </label>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={q.points}
-                                  value={ans?.manualPoints ?? 0}
-                                  onChange={(e) =>
-                                    updateManualPoints(
-                                      selectedResponse.id,
-                                      q.id,
-                                      Number(e.target.value) || 0
-                                    )
-                                  }
-                                  className="w-20 rounded-md border border-[#132337]/20 bg-white px-2.5 py-1 text-xs font-semibold"
-                                />
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={q.points}
+                                    value={ans?.manualPoints ?? 0}
+                                    onChange={(e) =>
+                                      updateManualPoints(
+                                        selectedResponse.id,
+                                        q.id,
+                                        Math.min(
+                                          q.points,
+                                          Math.max(0, Number(e.target.value) || 0)
+                                        )
+                                      )
+                                    }
+                                    className="w-20 rounded-md border border-[#132337]/20 bg-white px-2.5 py-1 text-xs font-semibold"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateManualPoints(
+                                        selectedResponse.id,
+                                        q.id,
+                                        Math.min(
+                                          q.points,
+                                          Math.max(0, ans?.manualPoints ?? 0)
+                                        ),
+                                        !ans?.marked
+                                      )
+                                    }
+                                    className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                                      ans?.marked
+                                        ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                        : "bg-[#132337] text-white hover:bg-[#0c1826]"
+                                    }`}
+                                  >
+                                    {ans?.marked ? "Marked" : "Mark"}
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </div>
@@ -1228,7 +1747,8 @@ export function AdmissionTestBuilder() {
                       })}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1249,21 +1769,67 @@ export function AdmissionTestBuilder() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-[#132337]">
-                Time Limit (Minutes, 0 = Untimed)
+                Time Limit (Minutes &amp; Seconds, 0 = Untimed)
               </label>
-              <input
-                type="number"
-                min={0}
-                max={300}
-                value={activeTest.timeLimitMinutes}
-                onChange={(e) =>
-                  updateActiveTest((t) => ({
-                    ...t,
-                    timeLimitMinutes: Math.max(0, Number(e.target.value) || 0),
-                  }))
-                }
-                className="mt-1.5 w-full rounded-lg border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#d4a037] focus:outline-none"
-              />
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={300}
+                    value={activeTest.timeLimitMinutes}
+                    onChange={(e) => {
+                      const nextMins = Math.max(
+                        0,
+                        Math.min(300, Math.floor(Number(e.target.value) || 0))
+                      );
+                      const nextSecs = activeTest.timeLimitSeconds ?? 0;
+                      updateActiveTest((t) =>
+                        applyExamDuration(t, nextMins * 60 + nextSecs)
+                      );
+                    }}
+                    className="w-full rounded-lg border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#d4a037] focus:outline-none"
+                  />
+                  <span className="text-xs font-medium text-[#132337]/60">
+                    min
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={activeTest.timeLimitSeconds ?? 0}
+                    onChange={(e) => {
+                      const nextSecs = Math.max(
+                        0,
+                        Math.min(59, Math.floor(Number(e.target.value) || 0))
+                      );
+                      updateActiveTest((t) =>
+                        applyExamDuration(
+                          t,
+                          activeTest.timeLimitMinutes * 60 + nextSecs
+                        )
+                      );
+                    }}
+                    className="w-full rounded-lg border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#d4a037] focus:outline-none"
+                  />
+                  <span className="text-xs font-medium text-[#132337]/60">
+                    sec
+                  </span>
+                </div>
+              </div>
+              {getTotalSectionsDurationSeconds(activeTest.questions) > 0 && (
+                <p className="mt-1 text-[11px] text-[#132337]/60">
+                  Minimum when timed:{" "}
+                  <strong>
+                    {formatDurationShort(
+                      getTotalSectionsDurationSeconds(activeTest.questions)
+                    )}
+                  </strong>{" "}
+                  (sum of section timers)
+                </p>
+              )}
             </div>
 
             <div>

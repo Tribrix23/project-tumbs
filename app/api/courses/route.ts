@@ -6,7 +6,7 @@ export async function GET() {
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
       .from("courses")
-      .select("id, name, college, is_active")
+      .select("id, name, college, minimum_gpa, is_board_course, is_active")
       .eq("is_active", true)
       .order("created_at", { ascending: true });
 

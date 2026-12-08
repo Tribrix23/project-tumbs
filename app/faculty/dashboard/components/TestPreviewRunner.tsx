@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
   createId,
+  formatDurationLong,
+  formatDurationShort,
+  getSectionDurationSeconds,
+  getTestDurationSeconds,
   type AdmissionTest,
   type AdmissionTestResponse,
   type QuestionResponseValue,
@@ -77,7 +81,8 @@ export function TestPreviewRunner({
   const [sectionElapsedSeconds, setSectionElapsedSeconds] = useState(0);
   const [attemptSeed, setAttemptSeed] = useState(1);
   const sectionStartPerfRef = useRef<number | null>(null);
-  const [hasStarted, setHasStarted] = useState(test.timeLimitMinutes <= 0);
+  const examDurationSeconds = getTestDurationSeconds(test);
+  const [hasStarted, setHasStarted] = useState(examDurationSeconds <= 0);
   const autoSubmittedRef = useRef(false);
   const startPerfRef = useRef<number | null>(null);
   const clockDisplayRef = useRef<HTMLSpanElement | null>(null);
@@ -401,8 +406,9 @@ export function TestPreviewRunner({
   }, [sectionIdx]);
 
   const currentSection = sections[sectionIdx] ?? sections[0];
-  const sectionTimeLimitMinutes =
-    currentSection?.header?.sectionTimeLimitMinutes ?? 0;
+  const sectionDurationSeconds = getSectionDurationSeconds(
+    currentSection?.header
+  );
   const totalQuestions = test.questions.filter(
     (q) => q.type !== "section_break"
   ).length;
@@ -528,17 +534,14 @@ export function TestPreviewRunner({
   // Auto-advance section when per-section timer expires, or auto-submit when overall timer expires
   useEffect(() => {
     if (submittedResp || !hasStarted) return;
-    if (
-      test.timeLimitMinutes > 0 &&
-      elapsedSeconds >= test.timeLimitMinutes * 60
-    ) {
+    if (examDurationSeconds > 0 && elapsedSeconds >= examDurationSeconds) {
       const id = requestAnimationFrame(() => {
         performSubmit(true);
       });
       return () => cancelAnimationFrame(id);
     }
-    if (sectionTimeLimitMinutes > 0) {
-      const secLimit = sectionTimeLimitMinutes * 60;
+    if (sectionDurationSeconds > 0) {
+      const secLimit = sectionDurationSeconds;
       if (
         sectionElapsedSeconds >= secLimit &&
         lastAutoAdvancedSectionRef.current !== sectionIdx
@@ -560,13 +563,13 @@ export function TestPreviewRunner({
   }, [
     elapsedSeconds,
     sectionElapsedSeconds,
-    sectionTimeLimitMinutes,
+    sectionDurationSeconds,
     sectionIdx,
     sections.length,
     performSubmit,
     submittedResp,
     hasStarted,
-    test.timeLimitMinutes,
+    examDurationSeconds,
   ]);
 
   const resetPreview = () => {
@@ -580,7 +583,7 @@ export function TestPreviewRunner({
     setCameraReady(false);
     setStartCountdown(null);
     setAttemptSeed((s) => s + 1);
-    setHasStarted(test.timeLimitMinutes <= 0);
+    setHasStarted(examDurationSeconds <= 0);
   };
 
   const formatTime = (secs: number) => {
@@ -590,18 +593,18 @@ export function TestPreviewRunner({
   };
 
   const remainingSeconds =
-    test.timeLimitMinutes > 0
-      ? Math.max(0, test.timeLimitMinutes * 60 - elapsedSeconds)
+    examDurationSeconds > 0
+      ? Math.max(0, examDurationSeconds - elapsedSeconds)
       : null;
 
   const sectionRemainingSeconds =
-    sectionTimeLimitMinutes > 0
-      ? Math.max(0, sectionTimeLimitMinutes * 60 - sectionElapsedSeconds)
+    sectionDurationSeconds > 0
+      ? Math.max(0, sectionDurationSeconds - sectionElapsedSeconds)
       : null;
 
   const prevSectionTimed =
     sectionIdx > 0 &&
-    (sections[sectionIdx - 1]?.header?.sectionTimeLimitMinutes ?? 0) > 0;
+    getSectionDurationSeconds(sections[sectionIdx - 1]?.header) > 0;
   const isSectionLocked =
     sectionRemainingSeconds !== null && sectionRemainingSeconds > 0;
 
@@ -637,7 +640,7 @@ export function TestPreviewRunner({
   );
 
   // Timed Test Start Confirmation Pop-up
-  if (!hasStarted && test.timeLimitMinutes > 0 && !submittedResp) {
+  if (!hasStarted && examDurationSeconds > 0 && !submittedResp) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/75 backdrop-blur-xs px-4">
         <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-7 shadow-2xl border border-[#132337]/15">
@@ -665,7 +668,7 @@ export function TestPreviewRunner({
             <p>
               This is a <strong>timed test</strong>. Once you click{" "}
               <strong>Start Test</strong>, the{" "}
-              <strong>{test.timeLimitMinutes}-minute</strong> countdown will
+              <strong>{formatDurationLong(examDurationSeconds)}</strong> countdown will
               begin immediately and your answers will be automatically submitted
               when time runs out.
             </p>
@@ -673,7 +676,7 @@ export function TestPreviewRunner({
             <div className="rounded-xl bg-[#f4f6f9] p-3.5 text-xs space-y-1 border border-[#132337]/10">
               <p>
                 • Time Limit:{" "}
-                <strong>{test.timeLimitMinutes} minutes</strong>
+                <strong>{formatDurationLong(examDurationSeconds)}</strong>
               </p>
               <p>
                 • Total Items: <strong>{totalQuestions}</strong> ({totalPoints}{" "}
@@ -836,7 +839,7 @@ export function TestPreviewRunner({
                 onClick={onExitPreview}
                 className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
               >
-                Back to Form Editor
+                {isLiveExam ? "Back to Online Examination" : "Back to Form Editor"}
               </button>
             )}
           </div>
@@ -1402,7 +1405,7 @@ export function TestPreviewRunner({
         <div className="flex gap-2">
           {sectionIdx > 0 &&
             allowBackNav &&
-            sectionTimeLimitMinutes <= 0 &&
+            sectionDurationSeconds <= 0 &&
             !prevSectionTimed && (
               <button
                 type="button"
@@ -1471,7 +1474,7 @@ export function TestPreviewRunner({
                     Exam Clock
                   </span>
                   <span className="text-[10px] font-medium text-white/60">
-                    {test.timeLimitMinutes}m limit
+                    {formatDurationShort(examDurationSeconds)} limit
                   </span>
                 </div>
 
@@ -1544,7 +1547,7 @@ export function TestPreviewRunner({
                     Section {sectionIdx + 1} Clock
                   </span>
                   <span className="text-[10px] font-medium text-white/60">
-                    {sectionTimeLimitMinutes}m limit
+                    {formatDurationShort(sectionDurationSeconds)} limit
                   </span>
                 </div>
                 <div className="p-4">

@@ -43,7 +43,8 @@ export interface TestQuestion {
   links: AttachedLink[];
   explanation?: string; // Supports Markdown & LaTeX
   shuffleOptions?: boolean;
-  sectionTimeLimitMinutes?: number; // Optional per-section timer for section_break
+  sectionTimeLimitMinutes?: number; // Optional per-section timer minutes for section_break
+  sectionTimeLimitSeconds?: number; // Optional per-section timer extra seconds (0-59)
 }
 
 export interface AdmissionTest {
@@ -52,7 +53,8 @@ export interface AdmissionTest {
   description: string; // Supports Markdown & LaTeX
   subject: string;
   status: "draft" | "published";
-  timeLimitMinutes: number; // 0 = untimed
+  timeLimitMinutes: number; // 0 = untimed (combined with timeLimitSeconds)
+  timeLimitSeconds?: number; // Extra seconds (0-59)
   passingPercentage: number;
   shuffleQuestions: boolean;
   shuffleOptions?: boolean;
@@ -62,6 +64,7 @@ export interface AdmissionTest {
   showProgressBar?: boolean;
   customStatusBadge?: string;
   customConfirmationMessage?: string;
+  autoReleaseResultsAt?: string;
   updatedAt: string;
   questions: TestQuestion[];
 }
@@ -71,6 +74,7 @@ export interface QuestionResponseValue {
   textAnswer?: string;
   scaleValue?: number;
   manualPoints?: number;
+  marked?: boolean;
 }
 
 export interface AdmissionTestResponse {
@@ -99,11 +103,124 @@ export interface ExamDisqualification {
   disqualifiedAt: string;
 }
 
+export interface ExamResult {
+  id: string;
+  responseId: string;
+  testId: string;
+  applicantId?: string;
+  applicantName: string;
+  applicantEmail: string;
+  appliedProgram?: string;
+  totalScore: number;
+  totalPossiblePoints: number;
+  computedGpa: number;
+  minGpaRequired?: number;
+  qualified: boolean;
+  status: string;
+  releasedAt: string;
+}
+
 export const ADMISSION_TESTS_STORAGE_KEY = "jdjs_admission_tests";
 export const ADMISSION_RESPONSES_STORAGE_KEY = "jdjs_admission_test_responses";
 
 export function createId(prefix = "id"): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
+}
+
+export function getTestDurationSeconds(
+  test?: Pick<AdmissionTest, "timeLimitMinutes" | "timeLimitSeconds"> | null
+): number {
+  if (!test) return 0;
+  return Math.max(
+    0,
+    Math.round((test.timeLimitMinutes || 0) * 60) +
+      Math.max(0, Math.min(59, Math.round(test.timeLimitSeconds || 0)))
+  );
+}
+
+export function getSectionDurationSeconds(
+  q?: Pick<
+    TestQuestion,
+    "sectionTimeLimitMinutes" | "sectionTimeLimitSeconds"
+  > | null
+): number {
+  if (!q) return 0;
+  return Math.max(
+    0,
+    Math.round((q.sectionTimeLimitMinutes || 0) * 60) +
+      Math.max(0, Math.min(59, Math.round(q.sectionTimeLimitSeconds || 0)))
+  );
+}
+
+export function getTotalSectionsDurationSeconds(
+  questions: TestQuestion[]
+): number {
+  return questions.reduce(
+    (sum, q) =>
+      q.type === "section_break" ? sum + getSectionDurationSeconds(q) : sum,
+    0
+  );
+}
+
+export function splitDurationSeconds(totalSeconds: number): {
+  minutes: number;
+  seconds: number;
+} {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  return {
+    minutes: Math.floor(safe / 60),
+    seconds: safe % 60,
+  };
+}
+
+export function formatDurationShort(totalSeconds: number): string {
+  const { minutes, seconds } = splitDurationSeconds(totalSeconds);
+  if (minutes > 0 && seconds > 0) return `${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m`;
+  if (seconds > 0) return `${seconds}s`;
+  return "0m";
+}
+
+export function formatDurationLong(totalSeconds: number): string {
+  const { minutes, seconds } = splitDurationSeconds(totalSeconds);
+  const parts: string[] = [];
+  if (minutes > 0) {
+    parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+  }
+  if (seconds > 0) {
+    parts.push(`${seconds} ${seconds === 1 ? "second" : "seconds"}`);
+  }
+  return parts.length > 0 ? parts.join(" ") : "0 minutes";
+}
+
+export interface CourseGpaRequirement {
+  id: string;
+  name: string;
+  minGpa: number; // 4.00 scale
+  isBoardCourse: boolean;
+}
+
+export const COURSE_GPA_REQUIREMENTS: CourseGpaRequirement[] = [
+  { id: "CRS-BSCpE", name: "BS Computer Engineering & Robotics", minGpa: 3.5, isBoardCourse: false },
+  { id: "CRS-BSDSAI", name: "BS Data Science & Artificial Intelligence", minGpa: 3.4, isBoardCourse: false },
+  { id: "CRS-BSA", name: "BS Accountancy", minGpa: 3.3, isBoardCourse: true },
+  { id: "CRS-BSCE", name: "BS Civil Engineering", minGpa: 3.2, isBoardCourse: true },
+  { id: "CRS-BSN", name: "BS Nursing", minGpa: 3.2, isBoardCourse: true },
+  { id: "CRS-BSARCH", name: "BS Architecture", minGpa: 3.1, isBoardCourse: true },
+  { id: "CRS-BSSE", name: "BS Software Engineering", minGpa: 2.9, isBoardCourse: false },
+  { id: "CRS-BSCS", name: "BS Computer Science", minGpa: 2.8, isBoardCourse: false },
+  { id: "CRS-BSCYS", name: "BS Cybersecurity", minGpa: 2.8, isBoardCourse: false },
+  { id: "CRS-BSP", name: "BS Psychology", minGpa: 2.8, isBoardCourse: true },
+  { id: "CRS-BSIT", name: "BS Information Technology", minGpa: 2.2, isBoardCourse: false },
+  { id: "CRS-BSBA", name: "BS Business Administration", minGpa: 2.2, isBoardCourse: false },
+  { id: "CRS-BSIE", name: "BS Innovation & Entrepreneurship", minGpa: 2.2, isBoardCourse: false },
+  { id: "CRS-ABCOMM", name: "AB Communication", minGpa: 2.0, isBoardCourse: false },
+];
+
+export function computeExamGpa(earnedPoints: number, totalPossiblePoints: number): number {
+  if (totalPossiblePoints <= 0) return 0;
+  const ratio = Math.max(0, Math.min(1, earnedPoints / totalPossiblePoints));
+  return Number((ratio * 4.0).toFixed(2));
 }
 
 export const DEFAULT_ADMISSION_TESTS: AdmissionTest[] = [

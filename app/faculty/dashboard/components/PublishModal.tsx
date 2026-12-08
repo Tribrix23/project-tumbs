@@ -2,7 +2,13 @@
 
 import Image from "next/image";
 import { useMemo } from "react";
-import type { AdmissionTest, TestQuestion } from "@/lib/admission-test";
+import {
+  formatDurationLong,
+  formatDurationShort,
+  getTestDurationSeconds,
+  type AdmissionTest,
+  type TestQuestion,
+} from "@/lib/admission-test";
 
 export type PublishModalMode =
   | "confirm-publish"
@@ -92,17 +98,13 @@ export function PublishModal({
         after: draftTest.description || "(empty)",
       });
     }
-    if (publishedTest.timeLimitMinutes !== draftTest.timeLimitMinutes) {
+    const pubSecs = getTestDurationSeconds(publishedTest);
+    const draftSecs = getTestDurationSeconds(draftTest);
+    if (pubSecs !== draftSecs) {
       sDiffs.push({
         label: "Exam Timer",
-        before:
-          publishedTest.timeLimitMinutes > 0
-            ? `${publishedTest.timeLimitMinutes} min`
-            : "Untimed",
-        after:
-          draftTest.timeLimitMinutes > 0
-            ? `${draftTest.timeLimitMinutes} min`
-            : "Untimed",
+        before: pubSecs > 0 ? formatDurationShort(pubSecs) : "Untimed",
+        after: draftSecs > 0 ? formatDurationShort(draftSecs) : "Untimed",
       });
     }
     if (publishedTest.passingPercentage !== draftTest.passingPercentage) {
@@ -206,8 +208,8 @@ export function PublishModal({
                   <p>
                     • Timer:{" "}
                     <strong>
-                      {draftTest.timeLimitMinutes > 0
-                        ? `${draftTest.timeLimitMinutes} minutes`
+                      {getTestDurationSeconds(draftTest) > 0
+                        ? formatDurationLong(getTestDurationSeconds(draftTest))
                         : "Untimed"}
                     </strong>
                   </p>

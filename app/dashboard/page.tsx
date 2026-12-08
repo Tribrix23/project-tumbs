@@ -19,9 +19,12 @@ import {
   ADMISSION_RESPONSES_STORAGE_KEY,
   ADMISSION_TESTS_STORAGE_KEY,
   DEFAULT_ADMISSION_TESTS,
+  formatDurationShort,
+  getTestDurationSeconds,
   type AdmissionTest,
   type AdmissionTestResponse,
   type ExamDisqualification,
+  type ExamResult,
   type QuestionResponseValue,
 } from "@/lib/admission-test";
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
@@ -225,6 +228,9 @@ export default function DashboardPage() {
   const [disqualifiedTestMap, setDisqualifiedTestMap] = useState<
     Record<string, ExamDisqualification>
   >({});
+  const [releasedResultMap, setReleasedResultMap] = useState<
+    Record<string, ExamResult>
+  >({});
 
   const computeSignalBars = (): 0 | 1 | 2 | 3 | 4 => {
     if (typeof navigator === "undefined" || !navigator.onLine) return 0;
@@ -347,11 +353,14 @@ export default function DashboardPage() {
       try {
         const params = new URLSearchParams();
         if (user.email) params.set("applicantEmail", user.email);
-        const [respRes, dqRes] = await Promise.all([
+        const [respRes, dqRes, resultsRes] = await Promise.all([
           fetch(`/api/admission-test-responses?${params.toString()}`, {
             cache: "no-store",
           }),
           fetch(`/api/exam-disqualifications?${params.toString()}`, {
+            cache: "no-store",
+          }),
+          fetch(`/api/exam-results?${params.toString()}`, {
             cache: "no-store",
           }),
         ]);
@@ -374,6 +383,16 @@ export default function DashboardPage() {
             if (!dqMap[d.testId]) dqMap[d.testId] = d;
           }
           setDisqualifiedTestMap(dqMap);
+        }
+        if (!cancelled && resultsRes.ok) {
+          const data = (await resultsRes.json()) as {
+            results?: ExamResult[];
+          };
+          const resMap: Record<string, ExamResult> = {};
+          for (const item of data.results ?? []) {
+            if (!resMap[item.testId]) resMap[item.testId] = item;
+          }
+          setReleasedResultMap(resMap);
         }
 
         // Keep localStorage exam session in sync with Supabase (clear stale local disqualified/submitted flags)
@@ -842,11 +861,11 @@ export default function DashboardPage() {
 
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="font-serif text-xl font-semibold text-[#132337]">
               {currentMonth.label}
             </h3>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {examMonths.map((m, idx) => (
                 <button
                   key={m.label}
@@ -1275,32 +1294,165 @@ export default function DashboardPage() {
 
         {/* Tab-Specific Content */}
         <main className="flex-1 p-6 sm:p-8 max-w-7xl mx-auto w-full space-y-6">
-          {activeTab === "overview" && (
+          {activeTab === "overview" && (() => {
+            const dqRecords = Object.values(disqualifiedTestMap);
+            const isDisqualified =
+              dqRecords.length > 0 || applicantStatus === "Disqualified";
+            const releasedResults = Object.values(releasedResultMap);
+            const latestResult = releasedResults[0] ?? null;
+            const hasSubmittedExam = Object.values(submittedTestMap).length > 0;
+            return (
             <>
-              <div className="rounded-2xl bg-[#132337] text-white p-5 sm:p-6 shadow-md border-l-4 border-[#d4a037] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div
+                className={`rounded-2xl bg-[#132337] text-white p-5 sm:p-6 shadow-md border-l-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 ${
+                  isDisqualified
+                    ? "border-red-500"
+                    : latestResult
+                      ? latestResult.qualified
+                        ? "border-emerald-400"
+                        : "border-amber-400"
+                      : hasSubmittedExam
+                        ? "border-[#d4a037]"
+                        : isVerified
+                          ? "border-emerald-400"
+                          : "border-[#d4a037]"
+                }`}
+              >
                 <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                    Submission Complete
+                  <p
+                    className={`text-xs uppercase tracking-[0.2em] font-semibold ${
+                      isDisqualified
+                        ? "text-red-400"
+                        : latestResult
+                          ? latestResult.qualified
+                            ? "text-emerald-300"
+                            : "text-amber-300"
+                          : hasSubmittedExam
+                            ? "text-[#d4a037]"
+                            : isVerified
+                              ? "text-emerald-300"
+                              : "text-[#d4a037]"
+                    }`}
+                  >
+                    {isDisqualified
+                      ? "Examination Disqualified"
+                      : latestResult
+                        ? "Official Examination Result"
+                        : hasSubmittedExam
+                          ? "Examination Submitted"
+                          : isVerified
+                            ? "Verified & Approved"
+                            : "Submission Complete"}
                   </p>
                   <h1 className="mt-1 font-serif text-xl sm:text-2xl font-semibold">
-                    Thank you, {user.firstName}! Your application is under
-                    review.
+                    {isDisqualified
+                      ? `Your examination attempt has been disqualified, ${user.firstName}.`
+                      : latestResult
+                        ? latestResult.qualified
+                          ? `Congratulations, ${user.firstName}! You qualified for ${latestResult.appliedProgram || user.program}.`
+                          : `Your examination result has been released, ${user.firstName}.`
+                        : hasSubmittedExam
+                          ? `Great job, ${user.firstName}! Your examination has been submitted.`
+                          : isVerified
+                            ? `Congratulations, ${user.firstName}! Your application is verified.`
+                            : `Thank you, ${user.firstName}! Your application is under review.`}
                   </h1>
                   <p className="mt-1 text-xs sm:text-sm text-white/80">
-                    When your submission is verified by the Office of
-                    Admissions, you will be notified via email at{" "}
-                    <span className="font-semibold text-white underline">
-                      {user.email}
-                    </span>
-                    .
+                    {isDisqualified ? (
+                      <>
+                        A proctoring or integrity violation was recorded
+                        {dqRecords[0]?.reason ? ` (${dqRecords[0].reason})` : ""}.
+                        Please contact the Office of Admissions for further
+                        guidance.
+                      </>
+                    ) : latestResult ? (
+                      <>
+                        Score:{" "}
+                        <strong className="text-white">
+                          {latestResult.totalScore} /{" "}
+                          {latestResult.totalPossiblePoints}
+                        </strong>{" "}
+                        • Computed GPA:{" "}
+                        <strong className="text-white">
+                          {latestResult.computedGpa.toFixed(2)} / 4.00
+                        </strong>
+                        {latestResult.minGpaRequired !== undefined && (
+                          <>
+                            {" "}
+                            (Required Min GPA:{" "}
+                            <strong className="text-white">
+                              {latestResult.minGpaRequired.toFixed(2)}
+                            </strong>
+                            )
+                          </>
+                        )}
+                      </>
+                    ) : hasSubmittedExam ? (
+                      <>
+                        Your examination responses have been recorded and are
+                        under review by the{" "}
+                        <span className="font-semibold text-white">
+                          Admissions Committee
+                        </span>
+                        . You will be notified of your results via email at{" "}
+                        <span className="font-semibold text-white underline">
+                          {user.email}
+                        </span>
+                        .
+                      </>
+                    ) : isVerified ? (
+                      <>
+                        Your credentials have been approved by the Office of
+                        Admissions. You may now check your{" "}
+                        <span className="font-semibold text-white">
+                          Exam Calendar
+                        </span>{" "}
+                        and proceed to your{" "}
+                        <span className="font-semibold text-white">
+                          Online Examination
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>
+                        When your submission is verified by the Office of
+                        Admissions, you will be notified via email at{" "}
+                        <span className="font-semibold text-white underline">
+                          {user.email}
+                        </span>
+                        .
+                      </>
+                    )}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-4 py-1.5 text-xs font-semibold">
-                  Credentials Submitted
+                <span
+                  className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold border ${
+                    isDisqualified
+                      ? "bg-red-500/20 text-red-200 border-red-400/40"
+                      : latestResult
+                        ? latestResult.qualified
+                          ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
+                          : "bg-amber-500/20 text-amber-200 border-amber-400/40"
+                        : hasSubmittedExam
+                          ? "bg-[#d4a037]/20 text-[#f3d485] border-[#d4a037]/40"
+                          : "bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
+                  }`}
+                >
+                  {isDisqualified
+                    ? "Disqualified"
+                    : latestResult
+                      ? latestResult.qualified
+                        ? "Qualified"
+                        : "Not Qualified"
+                      : hasSubmittedExam
+                        ? "Examination Submitted"
+                        : isVerified
+                          ? "Verified & Approved"
+                          : "Credentials Submitted"}
                 </span>
               </div>
 
-              {!isVerified && (
+              {!isVerified && !isDisqualified && (
                 <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-800">
@@ -1342,10 +1494,22 @@ export default function DashboardPage() {
                       </div>
                       <div className="flex justify-between gap-2 pb-2 border-b border-[#132337]/10">
                         <span className="text-[#132337]/60">Status</span>
-                        <span className="font-semibold text-emerald-700 text-right">
-                          {isVerified
-                            ? "Verified & Approved"
-                            : "For Registrar Verification"}
+                        <span
+                          className={`font-semibold text-right ${
+                            isDisqualified
+                              ? "text-red-600"
+                              : hasSubmittedExam
+                                ? "text-[#9c6e12]"
+                                : "text-emerald-700"
+                          }`}
+                        >
+                          {isDisqualified
+                            ? "Disqualified"
+                            : hasSubmittedExam
+                              ? "Examination Submitted"
+                              : isVerified
+                                ? "Verified & Approved"
+                                : "For Registrar Verification"}
                         </span>
                       </div>
                       <div className="flex justify-between gap-2">
@@ -1518,7 +1682,8 @@ export default function DashboardPage() {
                 </aside>
               </div>
             </>
-          )}
+            );
+          })()}
 
           {activeTab === "calendar" && (
             <div className="max-w-5xl mx-auto">{renderCalendarSection()}</div>
@@ -1838,8 +2003,10 @@ export default function DashboardPage() {
                                       </span>
                                     )}
                                     <span className="text-xs text-[#132337]/60">
-                                      {t.timeLimitMinutes > 0
-                                        ? `${t.timeLimitMinutes} mins`
+                                      {getTestDurationSeconds(t) > 0
+                                        ? formatDurationShort(
+                                            getTestDurationSeconds(t)
+                                          )
                                         : "Untimed"}{" "}
                                       &bull; {t.questions.length} items
                                     </span>
@@ -2560,7 +2727,7 @@ export default function DashboardPage() {
 
       {promoQueue.length > 0 && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-[#d4a037]/40 overflow-hidden">
+          <div className="relative w-full max-w-2xl rounded-md bg-white shadow-2xl border border-[#d4a037]/40 overflow-hidden">
             <button
               type="button"
               onClick={() => setPromoQueue((prev) => prev.slice(1))}
@@ -2570,7 +2737,7 @@ export default function DashboardPage() {
               ✕
             </button>
 
-            <div className="relative h-64 sm:h-72 w-full bg-[#132337]">
+            <div className="relative h-72 sm:h-80 w-full bg-[#132337]">
               <Image
                 src={promoQueue[0].imageUrl}
                 alt={promoQueue[0].title}

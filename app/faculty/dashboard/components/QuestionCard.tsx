@@ -3,6 +3,8 @@
 import { useState, type ChangeEvent } from "react";
 import {
   createId,
+  formatDurationShort,
+  getSectionDurationSeconds,
   type AttachedLink,
   type QuestionType,
   type TestQuestion,
@@ -258,14 +260,14 @@ export function QuestionCard({
             ) : (
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  (question.sectionTimeLimitMinutes ?? 0) > 0
+                  getSectionDurationSeconds(question) > 0
                     ? "bg-[#d4a037]/20 text-[#8a6510]"
                     : "bg-[#f4f6f9] text-[#132337]/60"
                 }`}
               >
                 ⏱{" "}
-                {(question.sectionTimeLimitMinutes ?? 0) > 0
-                  ? `${question.sectionTimeLimitMinutes} min section timer`
+                {getSectionDurationSeconds(question) > 0
+                  ? `${formatDurationShort(getSectionDurationSeconds(question))} section timer`
                   : "Uses overall exam timer"}
               </span>
             )}
@@ -519,32 +521,56 @@ export function QuestionCard({
                       timer.
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={0}
-                      max={240}
-                      value={question.sectionTimeLimitMinutes ?? 0}
-                      onChange={(e) =>
-                        onChange({
-                          ...question,
-                          sectionTimeLimitMinutes: Math.max(
-                            0,
-                            Math.min(240, Number(e.target.value) || 0)
-                          ),
-                        })
-                      }
-                      className="w-20 rounded-md border border-[#132337]/20 bg-white px-2.5 py-1 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
-                    />
-                    <span className="text-xs font-medium text-[#132337]/70">
-                      mins
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={240}
+                        value={question.sectionTimeLimitMinutes ?? 0}
+                        onChange={(e) =>
+                          onChange({
+                            ...question,
+                            sectionTimeLimitMinutes: Math.max(
+                              0,
+                              Math.min(240, Math.floor(Number(e.target.value) || 0))
+                            ),
+                          })
+                        }
+                        className="w-16 rounded-md border border-[#132337]/20 bg-white px-2 py-1 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                      />
+                      <span className="text-xs font-medium text-[#132337]/70">
+                        min
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        value={question.sectionTimeLimitSeconds ?? 0}
+                        onChange={(e) =>
+                          onChange({
+                            ...question,
+                            sectionTimeLimitSeconds: Math.max(
+                              0,
+                              Math.min(59, Math.floor(Number(e.target.value) || 0))
+                            ),
+                          })
+                        }
+                        className="w-16 rounded-md border border-[#132337]/20 bg-white px-2 py-1 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                      />
+                      <span className="text-xs font-medium text-[#132337]/70">
+                        sec
+                      </span>
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {[0, 5, 10, 15, 20, 30].map((mins) => {
                     const active =
-                      (question.sectionTimeLimitMinutes ?? 0) === mins;
+                      (question.sectionTimeLimitMinutes ?? 0) === mins &&
+                      (question.sectionTimeLimitSeconds ?? 0) === 0;
                     return (
                       <button
                         key={mins}
@@ -553,6 +579,7 @@ export function QuestionCard({
                           onChange({
                             ...question,
                             sectionTimeLimitMinutes: mins,
+                            sectionTimeLimitSeconds: 0,
                           })
                         }
                         className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${

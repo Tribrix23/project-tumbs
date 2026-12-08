@@ -31,6 +31,7 @@ export function NotificationBell({
   const [selectedNotif, setSelectedNotif] = useState<NotificationItem | null>(
     null
   );
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -169,9 +170,14 @@ export function NotificationBell({
             {selectedNotif.imageUrl ? (
               <div className="relative h-64 sm:h-80 w-full bg-[#132337] shrink-0">
                 <Image
-                  src={selectedNotif.imageUrl}
+                  src={
+                    imgFailed
+                      ? "/ChatGPT Image Nov 27, 2026, 05_24_50 PM.png"
+                      : selectedNotif.imageUrl
+                  }
                   alt={selectedNotif.title}
                   fill
+                  onError={() => setImgFailed(true)}
                   className="object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#132337]/85 via-[#132337]/20 to-transparent" />

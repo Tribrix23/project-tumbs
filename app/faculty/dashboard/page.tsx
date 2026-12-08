@@ -17,6 +17,7 @@ import {
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
+import { type ExamDisqualification } from "@/lib/admission-test";
 import { evaluatePassword } from "@/lib/password-rules";
 import { PasswordInput } from "@/app/components/PasswordInput";
 
@@ -172,8 +173,15 @@ export default function FacultyDashboardPage() {
   const [problemFeedback, setProblemFeedback] = useState("");
   const [problemSuccess, setProblemSuccess] = useState(false);
   const [statusFilter, setStatusFilter] = useState<
-    "All" | "For Verification" | "Waiting to be Updated" | "Verified & Approved"
+    | "All"
+    | "For Verification"
+    | "Waiting to be Updated"
+    | "Verified & Approved"
+    | "Disqualified"
   >("All");
+  const [disqualificationsByEmail, setDisqualificationsByEmail] = useState<
+    Record<string, ExamDisqualification>
+  >({});
   const [facultyNotifications, setFacultyNotifications] = useState<
     NotificationItem[]
   >([]);
@@ -284,7 +292,7 @@ export default function FacultyDashboardPage() {
         .catch(() => {})
         .finally(() => setIsLoadingFacultyNotifs(false));
 
-      // Hydrate real applicants + uploaded documents from Supabase
+      // Hydrate real applicants + uploaded documents + exam disqualifications from Supabase
       fetch("/api/faculty/applicants", { cache: "no-store" })
         .then(async (res) => {
           if (!res.ok) return;
@@ -298,6 +306,21 @@ export default function FacultyDashboardPage() {
         .catch(() => {
           // keep fallback if offline
         });
+
+      fetch("/api/exam-disqualifications", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            disqualifications?: ExamDisqualification[];
+          };
+          const map: Record<string, ExamDisqualification> = {};
+          for (const d of json.disqualifications ?? []) {
+            const key = d.applicantEmail.toLowerCase();
+            if (!map[key]) map[key] = d;
+          }
+          setDisqualificationsByEmail(map);
+        })
+        .catch(() => {});
 
       // Hydrate from Supabase exam_settings
       fetch("/api/exam-settings", { cache: "no-store" })
@@ -641,8 +664,15 @@ export default function FacultyDashboardPage() {
     router.push("/");
   };
 
+  const isApplicantDisqualified = (app: SharedApplicant) =>
+    app.status === "Disqualified" ||
+    Boolean(disqualificationsByEmail[app.email.toLowerCase()]);
+
   const filteredApplicants = applicants.filter((app) => {
-    if (statusFilter !== "All" && app.status !== statusFilter) {
+    const dq = isApplicantDisqualified(app);
+    if (statusFilter === "Disqualified") {
+      if (!dq) return false;
+    } else if (statusFilter !== "All" && app.status !== statusFilter) {
       return false;
     }
     const q = searchQuery.trim().toLowerCase();
@@ -2210,13 +2240,17 @@ export default function FacultyDashboardPage() {
                     "For Verification",
                     "Waiting to be Updated",
                     "Verified & Approved",
+                    "Disqualified",
                   ] as const
                 ).map((statusOpt) => {
                   const active = statusFilter === statusOpt;
                   const count =
                     statusOpt === "All"
                       ? applicants.length
-                      : applicants.filter((a) => a.status === statusOpt).length;
+                      : statusOpt === "Disqualified"
+                        ? applicants.filter((a) => isApplicantDisqualified(a))
+                            .length
+                        : applicants.filter((a) => a.status === statusOpt).length;
                   return (
                     <button
                       key={statusOpt}
@@ -2224,8 +2258,12 @@ export default function FacultyDashboardPage() {
                       onClick={() => setStatusFilter(statusOpt)}
                       className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
                         active
-                          ? "bg-[#132337] text-white border-[#132337]"
-                          : "bg-[#f4f6f9] text-[#132337]/80 border-[#132337]/15 hover:border-[#d4a037]"
+                          ? statusOpt === "Disqualified"
+                            ? "bg-red-700 text-white border-red-700"
+                            : "bg-[#132337] text-white border-[#132337]"
+                          : statusOpt === "Disqualified"
+                            ? "bg-red-50 text-red-700 border-red-200 hover:border-red-400"
+                            : "bg-[#f4f6f9] text-[#132337]/80 border-[#132337]/15 hover:border-[#d4a037]"
                       }`}
                     >
                       {statusOpt} ({count})
@@ -2262,17 +2300,34 @@ export default function FacultyDashboardPage() {
                         <td className="py-4 pr-4">{app.program}</td>
                         <td className="py-4 pr-4">{app.intake}</td>
                         <td className="py-4 pr-4">
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                              app.status === "Verified & Approved"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : app.status === "Waiting to be Updated"
-                                  ? "bg-orange-100 text-orange-800"
-                                  : "bg-amber-100 text-amber-800"
-                            }`}
-                          >
-                            {app.status}
-                          </span>
+                          {(() => {
+                            const dqRecord =
+                              disqualificationsByEmail[app.email.toLowerCase()];
+                            const dq =
+                              app.status === "Disqualified" || Boolean(dqRecord);
+                            return (
+                              <div>
+                                <span
+                                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                                    dq
+                                      ? "bg-red-100 text-red-800"
+                                      : app.status === "Verified & Approved"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : app.status === "Waiting to be Updated"
+                                          ? "bg-orange-100 text-orange-800"
+                                          : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {dq ? "Disqualified" : app.status}
+                                </span>
+                                {dqRecord?.reason && (
+                                  <p className="mt-1 text-[11px] text-red-700 max-w-xs">
+                                    {dqRecord.reason}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-4 pr-3 text-right space-x-2 whitespace-nowrap">
                           {app.status === "Waiting to be Updated" ? (
@@ -2288,15 +2343,19 @@ export default function FacultyDashboardPage() {
                               >
                                 Inspect Files
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => toggleVerifyApplicant(app.email)}
-                                className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
-                              >
-                                {app.status === "Verified & Approved"
-                                  ? "Unverify"
-                                  : "Verify"}
-                              </button>
+                              {app.status === "Verified & Approved" ? (
+                                <span className="inline-block rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 px-3.5 py-1.5 text-xs font-semibold">
+                                  Verified
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleVerifyApplicant(app.email)}
+                                  className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                                >
+                                  Verify
+                                </button>
+                              )}
                             </>
                           )}
                         </td>

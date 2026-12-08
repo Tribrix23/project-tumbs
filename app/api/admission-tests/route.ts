@@ -33,6 +33,7 @@ export async function GET(req: Request) {
         status: row.status === "published" ? "published" : "draft",
         description: cfg.description ?? "",
         timeLimitMinutes: cfg.timeLimitMinutes ?? 60,
+        timeLimitSeconds: cfg.timeLimitSeconds ?? 0,
         passingPercentage: cfg.passingPercentage ?? 75,
         shuffleQuestions: cfg.shuffleQuestions ?? false,
         showScoreImmediately: cfg.showScoreImmediately ?? false,

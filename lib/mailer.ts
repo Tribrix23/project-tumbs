@@ -20,6 +20,35 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function buildEmailHeader(eyebrow: string, title: string): string {
+  return `          <!-- Navy & Gold Header -->
+          <tr>
+            <td style="background-color:#132337;padding:26px 32px;border-bottom:4px solid #d4a037;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td width="60" valign="middle" style="padding-right:16px;">
+                    <img
+                      src="https://jdjs.devctr.com/icon.png"
+                      alt="JDJS University Crest"
+                      width="52"
+                      height="52"
+                      style="display:block;width:52px;height:52px;object-fit:contain;border-radius:10px;background-color:#ffffff;padding:4px;"
+                    />
+                  </td>
+                  <td valign="middle">
+                    <p style="margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#d4a037;font-weight:700;">
+                      ${eyebrow}
+                    </p>
+                    <h1 style="margin:6px 0 0;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:1.25;color:#ffffff;font-weight:600;">
+                      ${title}
+                    </h1>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>`;
+}
+
 export function buildConfirmationEmailHtml(
   params: ConfirmationEmailParams
 ): string {
@@ -235,10 +264,7 @@ export async function sendApplicantVerifiedEmail(params: {
     <tr><td align="center">
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
         <tr>
-          <td style="background-color:#132337;padding:24px 32px;border-bottom:4px solid #d4a037;">
-            <p style="margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#d4a037;font-weight:700;">JDJS University • Office of Admissions</p>
-            <h1 style="margin:6px 0 0;font-family:Georgia,'Times New Roman',serif;font-size:22px;color:#ffffff;font-weight:600;">Documents Verified &amp; Approved</h1>
-          </td>
+          ${buildEmailHeader("JDJS University • Office of Admissions", "Documents Verified &amp; Approved")}
         </tr>
         <tr>
           <td style="padding:32px;">
@@ -295,10 +321,7 @@ export async function sendApplicantProblemEmail(params: {
     <tr><td align="center">
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
         <tr>
-          <td style="background-color:#132337;padding:24px 32px;border-bottom:4px solid #d4a037;">
-            <p style="margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#d4a037;font-weight:700;">JDJS University • Admissions Review</p>
-            <h1 style="margin:6px 0 0;font-family:Georgia,'Times New Roman',serif;font-size:22px;color:#ffffff;font-weight:600;">Action Required on Submitted Documents</h1>
-          </td>
+          ${buildEmailHeader("JDJS University • Admissions Review", "Action Required on Submitted Documents")}
         </tr>
         <tr>
           <td style="padding:32px;">
@@ -333,6 +356,115 @@ export async function sendApplicantProblemEmail(params: {
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: "JDJS University: Action Required on Your Submitted Documents",
+    htmlContent,
+  });
+}
+
+export async function sendExamResultEmail(params: {
+  toEmail: string;
+  applicantName: string;
+  testTitle: string;
+  appliedProgram?: string;
+  totalScore: number;
+  totalPossiblePoints: number;
+  computedGpa: number;
+  minGpaRequired?: number;
+  qualified: boolean;
+  availableCourses: Array<{
+    name: string;
+    minGpa: number;
+    isBoardCourse: boolean;
+  }>;
+}): Promise<{ sent: boolean; error?: string }> {
+  const fullName = escapeHtml(params.applicantName.trim() || "Applicant");
+  const testTitle = escapeHtml(
+    params.testTitle.trim() || "College Admission Test"
+  );
+  const appliedProgram = params.appliedProgram
+    ? escapeHtml(params.appliedProgram)
+    : null;
+  const gpaStr = params.computedGpa.toFixed(2);
+  const minGpaStr =
+    params.minGpaRequired !== undefined
+      ? params.minGpaRequired.toFixed(2)
+      : null;
+
+  const coursesHtml =
+    params.availableCourses.length > 0
+      ? params.availableCourses
+          .map(
+            (c) =>
+              `<li style="margin:6px 0;font-size:13px;color:#132337;"><strong>${escapeHtml(
+                c.name
+              )}</strong>${
+                c.isBoardCourse
+                  ? ' <span style="font-size:11px;color:#9c6e12;font-weight:700;">(Board Course)</span>'
+                  : ""
+              } <span style="color:#64748b;">• Min GPA: ${c.minGpa.toFixed(2)}</span></li>`
+          )
+          .join("")
+      : `<li style="margin:6px 0;font-size:13px;color:#64748b;">Your current GPA (${gpaStr}) did not meet the minimum GPA cut-off for the listed degree programs. Please contact the Office of Admissions for advising.</li>`;
+
+  const statusBadge = params.qualified
+    ? `<span style="display:inline-block;padding:4px 12px;border-radius:999px;background-color:#dcfce7;color:#166534;font-size:12px;font-weight:700;">Qualified</span>`
+    : `<span style="display:inline-block;padding:4px 12px;border-radius:999px;background-color:#fef3c7;color:#92400e;font-size:12px;font-weight:700;">Below Program Cut-off</span>`;
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Official Entrance Examination Result</title></head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#132337;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        ${buildEmailHeader("JDJS University • Office of Admissions", "Official Entrance Examination Result")}
+        <tr>
+          <td style="padding:32px;">
+            <p style="margin:0 0 14px;font-size:15px;">Dear <strong>${fullName}</strong>,</p>
+            <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#334155;">
+              Your official result for <strong>${testTitle}</strong> has been released by the Office of Admissions.
+            </p>
+
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:20px;">
+              <tr>
+                <td style="padding:18px 20px;font-size:13px;line-height:1.8;color:#132337;">
+                  <div><span style="color:#64748b;">Examination Score:</span> <strong>${params.totalScore} / ${params.totalPossiblePoints}</strong></div>
+                  <div><span style="color:#64748b;">Computed Entrance GPA:</span> <strong style="color:#9c6e12;">${gpaStr} / 4.00</strong></div>
+                  ${
+                    appliedProgram
+                      ? `<div><span style="color:#64748b;">Applied Program:</span> <strong>${appliedProgram}</strong>${minGpaStr ? ` (Min GPA: ${minGpaStr})` : ""} &nbsp;${statusBadge}</div>`
+                      : `<div><span style="color:#64748b;">Result Status:</span> ${statusBadge}</div>`
+                  }
+                </td>
+              </tr>
+            </table>
+
+            <p style="margin:0 0 8px;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#64748b;font-weight:700;">
+              Available Courses You Can Enroll In
+            </p>
+            <ul style="margin:0 0 20px;padding:12px 24px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:10px;">
+              ${coursesHtml}
+            </ul>
+
+            <p style="margin:0;font-size:13px;color:#475569;">
+              Please sign in to the <strong>JDJS Student Portal</strong> for your complete admissions summary and next steps.
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#0c1826;padding:18px 32px;text-align:center;">
+            <p style="margin:0;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#d4a037;font-weight:600;">Learn • Grow • Achieve</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return sendBrevoEmail({
+    toEmail: params.toEmail,
+    toName: params.applicantName.trim() || "Applicant",
+    subject: `JDJS University: Your Entrance Examination Result (GPA ${gpaStr})`,
     htmlContent,
   });
 }
