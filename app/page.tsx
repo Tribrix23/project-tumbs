@@ -12,73 +12,8 @@ import {
   type ExamSessionConfig,
 } from "@/lib/db";
 
-const DEGREE_GROUPS = [
-  {
-    college: "College of Computing & Engineering",
-    programs: [
-      "BS Computer Science",
-      "BS Information Technology",
-      "BS Computer Engineering & Robotics",
-      "BS Data Science & Artificial Intelligence",
-      "BS Cybersecurity",
-      "BS Software Engineering",
-      "BS Civil Engineering",
-    ],
-  },
-  {
-    college: "College of Business & Architecture",
-    programs: [
-      "BS Business Administration",
-      "BS Accountancy",
-      "BS Innovation & Entrepreneurship",
-      "BS Architecture",
-    ],
-  },
-  {
-    college: "College of Health & Liberal Arts",
-    programs: ["BS Nursing", "BS Psychology", "AB Communication"],
-  },
-];
 
 
-const CALENDAR_EVENTS = [
-  {
-    day: 10,
-    dateLabel: "April 10, 2027",
-    title: "Entrance Examination – Batch 1",
-    time: "8:00 AM – 11:00 AM & 1:00 PM – 4:00 PM",
-    location: "JDJS University Main Campus – Testing Hall A",
-    description:
-      "First official college admission testing date for AY 2027–2028 applicants.",
-  },
-  {
-    day: 17,
-    dateLabel: "April 17, 2027",
-    title: "Entrance Examination – Batch 2",
-    time: "8:00 AM – 11:00 AM & 1:00 PM – 4:00 PM",
-    location: "JDJS University Main Campus – Testing Hall A",
-    description:
-      "Second official college admission testing date and merit scholarship screening.",
-  },
-  {
-    day: 24,
-    dateLabel: "April 24, 2027",
-    title: "Entrance Examination – Batch 3",
-    time: "8:00 AM – 11:00 AM & 1:00 PM – 4:00 PM",
-    location: "JDJS University Main Campus – Testing Hall A",
-    description:
-      "Final April testing schedule for BS Computer Science, Engineering, and Business.",
-  },
-  {
-    day: 30,
-    dateLabel: "April 30, 2027",
-    title: "Early Credential Verification Deadline",
-    time: "5:00 PM Cutoff",
-    location: "Office of the Registrar / Online Portal",
-    description:
-      "Last day to upload Form 138, PSA Birth Certificate, and Good Moral Certificate for Batch 1–3.",
-  },
-];
 
 const HERO_SLIDES = [
   {

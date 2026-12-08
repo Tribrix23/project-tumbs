@@ -6,18 +6,26 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const testId = searchParams.get("testId");
+    const applicantId = searchParams.get("applicantId");
+    const applicantEmail = searchParams.get("applicantEmail");
 
     const supabase = getSupabaseAdmin();
     let query = supabase
       .from("admission_test_responses")
       .select(
-        "id, test_id, applicant_name, applicant_email, answers, auto_score, total_possible_points, duration_seconds, submitted_at"
+        "id, test_id, applicant_id, applicant_name, applicant_email, answers, auto_score, total_possible_points, duration_seconds, submitted_at"
       )
       .eq("is_active", true)
       .order("submitted_at", { ascending: false });
 
     if (testId) {
       query = query.eq("test_id", testId);
+    }
+    if (applicantId) {
+      query = query.eq("applicant_id", applicantId);
+    }
+    if (applicantEmail) {
+      query = query.eq("applicant_email", applicantEmail);
     }
 
     const { data, error } = await query;
@@ -28,6 +36,7 @@ export async function GET(req: Request) {
     const responses: AdmissionTestResponse[] = (data ?? []).map((row) => ({
       id: row.id,
       testId: row.test_id,
+      applicantId: row.applicant_id ?? undefined,
       applicantName: row.applicant_name,
       applicantEmail: row.applicant_email,
       submittedAt: row.submitted_at,
@@ -68,10 +77,21 @@ export async function POST(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
+    let validApplicantId: string | null = null;
+    if (r.applicantId) {
+      const { data: appRow } = await supabase
+        .from("applicants")
+        .select("id")
+        .eq("id", r.applicantId)
+        .maybeSingle();
+      if (appRow?.id) validApplicantId = appRow.id;
+    }
+
     const { error } = await supabase.from("admission_test_responses").upsert(
       {
         id: r.id,
         test_id: r.testId,
+        applicant_id: validApplicantId,
         applicant_name: r.applicantName || "Applicant",
         applicant_email: r.applicantEmail || "applicant@jdjs.edu",
         answers: r.answers ?? {},

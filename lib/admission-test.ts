@@ -76,6 +76,7 @@ export interface QuestionResponseValue {
 export interface AdmissionTestResponse {
   id: string;
   testId: string;
+  applicantId?: string;
   applicantName: string;
   applicantEmail: string;
   submittedAt: string;
@@ -83,6 +84,19 @@ export interface AdmissionTestResponse {
   answers: Record<string, QuestionResponseValue>;
   autoScore: number;
   totalPossiblePoints: number;
+}
+
+export interface ExamDisqualification {
+  id: string;
+  testId: string;
+  applicantId?: string;
+  applicantName: string;
+  applicantEmail: string;
+  reason: string;
+  warningsCount: number;
+  answers: Record<string, QuestionResponseValue>;
+  durationSeconds: number;
+  disqualifiedAt: string;
 }
 
 export const ADMISSION_TESTS_STORAGE_KEY = "jdjs_admission_tests";

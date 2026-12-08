@@ -33,18 +33,38 @@ export function TestPreviewRunner({
   onSubmitResponse,
   onExitPreview,
   onExamActiveChange,
+  onDisqualify,
   sessionKey,
   enableAntiCheat = false,
+  mode = "preview",
+  applicantId,
+  initialApplicantName,
+  initialApplicantEmail,
 }: {
   test: AdmissionTest;
   onSubmitResponse: (resp: AdmissionTestResponse) => void;
   onExitPreview?: () => void;
   onExamActiveChange?: (inProgress: boolean) => void;
+  onDisqualify?: (info: {
+    reason: string;
+    warningsCount: number;
+    answers: Record<string, QuestionResponseValue>;
+    durationSeconds: number;
+  }) => void;
   sessionKey?: string;
   enableAntiCheat?: boolean;
+  mode?: "preview" | "exam";
+  applicantId?: string;
+  initialApplicantName?: string;
+  initialApplicantEmail?: string;
 }) {
-  const [applicantName, setApplicantName] = useState("Preview Applicant");
-  const [applicantEmail, setApplicantEmail] = useState("applicant@jdjs.edu");
+  const isLiveExam = mode === "exam";
+  const [applicantName, setApplicantName] = useState(
+    initialApplicantName || (isLiveExam ? "Applicant" : "Preview Applicant")
+  );
+  const [applicantEmail, setApplicantEmail] = useState(
+    initialApplicantEmail || "applicant@jdjs.edu"
+  );
   const [answers, setAnswers] = useState<Record<string, QuestionResponseValue>>(
     {}
   );
@@ -66,6 +86,7 @@ export function TestPreviewRunner({
   const sectionStartedAtEpochRef = useRef<number | null>(null);
   const [isRestoredSession, setIsRestoredSession] = useState(false);
   const skipNextSectionResetRef = useRef(false);
+  const prevSectionIdxRef = useRef(0);
   const lastAutoAdvancedSectionRef = useRef<number>(-1);
   const lastViolationAtRef = useRef<number>(0);
   const [warningsCount, setWarningsCount] = useState(0);
@@ -75,6 +96,11 @@ export function TestPreviewRunner({
   );
   const [disqualified, setDisqualified] = useState(false);
   const [lastViolationReason, setLastViolationReason] = useState("");
+  const pendingDisqualifyRef = useRef<{
+    reason: string;
+    warningsCount: number;
+  } | null>(null);
+  const notifiedDisqualifyRef = useRef(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [startCountdown, setStartCountdown] = useState<number | null>(null);
 
@@ -136,6 +162,7 @@ export function TestPreviewRunner({
         if (saved.submittedResp) setSubmittedResp(saved.submittedResp);
         if (typeof saved.sectionIdx === "number" && saved.sectionIdx > 0) {
           skipNextSectionResetRef.current = true;
+          prevSectionIdxRef.current = saved.sectionIdx;
           setSectionIdx(saved.sectionIdx);
         }
         if (
@@ -230,6 +257,7 @@ export function TestPreviewRunner({
           setShowTabWarningModal(true);
         } else if (next >= 3) {
           setShowTabWarningModal(false);
+          pendingDisqualifyRef.current = { reason, warningsCount: next };
           setDisqualified(true);
         }
         return next;
@@ -306,7 +334,7 @@ export function TestPreviewRunner({
     return result;
   }, [test.questions, test.shuffleQuestions, test.shuffleOptions, attemptSeed]);
 
-  // Monotonic timer; keeps running across page refreshes for restored sessions
+  // Monotonic timer; waits for camera+countdown on fresh start, keeps running immediately on page refresh
   const timerRunning =
     (examActive || (hasStarted && isRestoredSession)) &&
     !submittedResp &&
@@ -318,17 +346,22 @@ export function TestPreviewRunner({
       sectionStartPerfRef.current = null;
       return;
     }
+    const nowEpoch = Date.now();
+    const nowPerf = performance.now();
     if (startedAtEpochRef.current === null) {
-      startedAtEpochRef.current = Date.now() - elapsedSeconds * 1000;
+      startedAtEpochRef.current = nowEpoch - elapsedSeconds * 1000;
     }
     if (sectionStartedAtEpochRef.current === null) {
-      sectionStartedAtEpochRef.current = Date.now() - sectionElapsedSeconds * 1000;
+      sectionStartedAtEpochRef.current =
+        sectionIdx === 0 && elapsedSeconds === 0 && sectionElapsedSeconds === 0
+          ? startedAtEpochRef.current
+          : nowEpoch - sectionElapsedSeconds * 1000;
     }
     if (startPerfRef.current === null) {
-      startPerfRef.current = performance.now() - elapsedSeconds * 1000;
+      startPerfRef.current = nowPerf - elapsedSeconds * 1000;
     }
     if (sectionStartPerfRef.current === null) {
-      sectionStartPerfRef.current = performance.now() - sectionElapsedSeconds * 1000;
+      sectionStartPerfRef.current = nowPerf - sectionElapsedSeconds * 1000;
     }
     const timer = setInterval(() => {
       if (startedAtEpochRef.current !== null) {
@@ -350,12 +383,17 @@ export function TestPreviewRunner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timerRunning]);
 
-  // Reset per-section timer whenever advancing to a new section
+  // Reset per-section timer only when user/auto-advance moves to a different section
   useEffect(() => {
     if (skipNextSectionResetRef.current) {
       skipNextSectionResetRef.current = false;
+      prevSectionIdxRef.current = sectionIdx;
       return;
     }
+    if (prevSectionIdxRef.current === sectionIdx) {
+      return;
+    }
+    prevSectionIdxRef.current = sectionIdx;
     sectionStartPerfRef.current = performance.now();
     sectionStartedAtEpochRef.current = Date.now();
     const id = requestAnimationFrame(() => setSectionElapsedSeconds(0));
@@ -444,7 +482,9 @@ export function TestPreviewRunner({
       const resp: AdmissionTestResponse = {
         id: createId("resp"),
         testId: test.id,
-        applicantName: applicantName.trim() || "Preview Applicant",
+        applicantId,
+        applicantName:
+          applicantName.trim() || (isLiveExam ? "Applicant" : "Preview Applicant"),
         applicantEmail: applicantEmail.trim() || "applicant@jdjs.edu",
         submittedAt: new Date().toISOString(),
         durationSeconds: elapsedSeconds,
@@ -465,10 +505,25 @@ export function TestPreviewRunner({
       gradeQuestion,
       isAutoGradeEnabled,
       onSubmitResponse,
+      applicantId,
+      isLiveExam,
       test.id,
       test.questions,
     ]
   );
+
+  useEffect(() => {
+    if (!disqualified || notifiedDisqualifyRef.current) return;
+    if (!pendingDisqualifyRef.current) return;
+    notifiedDisqualifyRef.current = true;
+    const info = pendingDisqualifyRef.current;
+    onDisqualify?.({
+      reason: info.reason,
+      warningsCount: info.warningsCount,
+      answers,
+      durationSeconds: elapsedSeconds,
+    });
+  }, [disqualified, onDisqualify, answers, elapsedSeconds]);
 
   // Auto-advance section when per-section timer expires, or auto-submit when overall timer expires
   useEffect(() => {
@@ -766,13 +821,15 @@ export function TestPreviewRunner({
           )}
 
           <div className="mt-6 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={resetPreview}
-              className="rounded-lg bg-[#132337] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c1826] cursor-pointer"
-            >
-              Retake Preview
-            </button>
+            {!isLiveExam && (
+              <button
+                type="button"
+                onClick={resetPreview}
+                className="rounded-lg bg-[#132337] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c1826] cursor-pointer"
+              >
+                Retake Preview
+              </button>
+            )}
             {onExitPreview && (
               <button
                 type="button"
@@ -983,7 +1040,9 @@ export function TestPreviewRunner({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <span className="inline-block rounded-full bg-[#d4a037]/20 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#9c6e12]">
-              Interactive Test Preview • {test.subject}
+              {isLiveExam
+                ? `Official Online Examination • ${test.subject}`
+                : `Interactive Test Preview • ${test.subject}`}
             </span>
             <h2 className="mt-2 font-serif text-2xl sm:text-3xl font-semibold text-[#132337]">
               {test.title}
@@ -1024,29 +1083,39 @@ export function TestPreviewRunner({
           </div>
         )}
 
-        {/* Preview Examinee Info */}
+        {/* Examinee Info */}
         {sectionIdx === 0 && (
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#f4f6f9] p-3.5">
             <div>
               <label className="block text-[11px] font-semibold text-[#132337]/70">
-                Examinee Name (Preview)
+                {isLiveExam ? "Examinee Name" : "Examinee Name (Preview)"}
               </label>
               <input
                 type="text"
                 value={applicantName}
-                onChange={(e) => setApplicantName(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#132337]/15 bg-white px-3 py-1.5 text-xs focus:border-[#d4a037] focus:outline-none"
+                readOnly={isLiveExam}
+                onChange={(e) => {
+                  if (!isLiveExam) setApplicantName(e.target.value);
+                }}
+                className={`mt-1 w-full rounded-lg border border-[#132337]/15 px-3 py-1.5 text-xs focus:border-[#d4a037] focus:outline-none ${
+                  isLiveExam ? "bg-[#eef2f6] text-[#132337]/80" : "bg-white"
+                }`}
               />
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-[#132337]/70">
-                Examinee Email (Preview)
+                {isLiveExam ? "Examinee Email" : "Examinee Email (Preview)"}
               </label>
               <input
                 type="email"
                 value={applicantEmail}
-                onChange={(e) => setApplicantEmail(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#132337]/15 bg-white px-3 py-1.5 text-xs focus:border-[#d4a037] focus:outline-none"
+                readOnly={isLiveExam}
+                onChange={(e) => {
+                  if (!isLiveExam) setApplicantEmail(e.target.value);
+                }}
+                className={`mt-1 w-full rounded-lg border border-[#132337]/15 px-3 py-1.5 text-xs focus:border-[#d4a037] focus:outline-none ${
+                  isLiveExam ? "bg-[#eef2f6] text-[#132337]/80" : "bg-white"
+                }`}
               />
             </div>
           </div>
@@ -1343,7 +1412,7 @@ export function TestPreviewRunner({
                 ← Back
               </button>
             )}
-          {onExitPreview && (
+          {onExitPreview && !isLiveExam && (
             <button
               type="button"
               onClick={onExitPreview}

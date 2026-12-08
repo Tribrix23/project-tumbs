@@ -21,6 +21,8 @@ import {
   DEFAULT_ADMISSION_TESTS,
   type AdmissionTest,
   type AdmissionTestResponse,
+  type ExamDisqualification,
+  type QuestionResponseValue,
 } from "@/lib/admission-test";
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
 import { FaceEyeProctor } from "@/app/components/FaceEyeProctor";
@@ -217,6 +219,12 @@ export default function DashboardPage() {
   const [promoQueue, setPromoQueue] = useState<PromoPopup[]>([]);
   const [isExamInProgress, setIsExamInProgress] = useState(false);
   const [signalBars, setSignalBars] = useState<0 | 1 | 2 | 3 | 4>(4);
+  const [submittedTestMap, setSubmittedTestMap] = useState<
+    Record<string, AdmissionTestResponse>
+  >({});
+  const [disqualifiedTestMap, setDisqualifiedTestMap] = useState<
+    Record<string, ExamDisqualification>
+  >({});
 
   const computeSignalBars = (): 0 | 1 | 2 | 3 | 4 => {
     if (typeof navigator === "undefined" || !navigator.onLine) return 0;
@@ -330,6 +338,83 @@ export default function DashboardPage() {
       navConn?.removeEventListener?.("change", onConnChange);
     };
   }, []);
+
+  // Hydrate applicant's submitted responses & disqualifications from database
+  useEffect(() => {
+    if (!user.email && !user.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams();
+        if (user.email) params.set("applicantEmail", user.email);
+        const [respRes, dqRes] = await Promise.all([
+          fetch(`/api/admission-test-responses?${params.toString()}`, {
+            cache: "no-store",
+          }),
+          fetch(`/api/exam-disqualifications?${params.toString()}`, {
+            cache: "no-store",
+          }),
+        ]);
+        const subMap: Record<string, AdmissionTestResponse> = {};
+        if (!cancelled && respRes.ok) {
+          const data = (await respRes.json()) as {
+            responses?: AdmissionTestResponse[];
+          };
+          for (const r of data.responses ?? []) {
+            if (!subMap[r.testId]) subMap[r.testId] = r;
+          }
+          setSubmittedTestMap(subMap);
+        }
+        const dqMap: Record<string, ExamDisqualification> = {};
+        if (!cancelled && dqRes.ok) {
+          const data = (await dqRes.json()) as {
+            disqualifications?: ExamDisqualification[];
+          };
+          for (const d of data.disqualifications ?? []) {
+            if (!dqMap[d.testId]) dqMap[d.testId] = d;
+          }
+          setDisqualifiedTestMap(dqMap);
+        }
+
+        // Keep localStorage exam session in sync with Supabase (clear stale local disqualified/submitted flags)
+        if (!cancelled && respRes.ok && dqRes.ok && user.id) {
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const key = localStorage.key(i);
+              if (
+                !key ||
+                !key.startsWith("jdjs_exam_session_") ||
+                !key.endsWith(`_${user.id}`)
+              ) {
+                continue;
+              }
+              const testId = key
+                .slice("jdjs_exam_session_".length, key.length - `_${user.id}`.length);
+              if (!subMap[testId] && !dqMap[testId]) {
+                const raw = localStorage.getItem(key);
+                if (raw) {
+                  const parsed = JSON.parse(raw) as {
+                    disqualified?: boolean;
+                    submittedResp?: unknown;
+                  };
+                  if (parsed.disqualified || parsed.submittedResp) {
+                    localStorage.removeItem(key);
+                  }
+                }
+              }
+            }
+          } catch {
+            // ignore storage errors
+          }
+        }
+      } catch {
+        // ignore network errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user.id, user.email]);
 
   const stopCameraPreview = () => {
     if (streamRef.current) {
@@ -1444,9 +1529,54 @@ export default function DashboardPage() {
               {selectedOnlineTest ? (
                 <TestPreviewRunner
                   test={selectedOnlineTest}
+                  mode="exam"
+                  applicantId={user.id}
+                  initialApplicantName={[
+                    user.firstName,
+                    user.middleName,
+                    user.lastName,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  initialApplicantEmail={user.email}
                   sessionKey={`${selectedOnlineTest.id}_${user.id}`}
                   enableAntiCheat
                   onExamActiveChange={setIsExamInProgress}
+                  onDisqualify={(info: {
+                    reason: string;
+                    warningsCount: number;
+                    answers: Record<string, QuestionResponseValue>;
+                    durationSeconds: number;
+                  }) => {
+                    const applicantFullName = [
+                      user.firstName,
+                      user.middleName,
+                      user.lastName,
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
+                    const dq: ExamDisqualification = {
+                      id: `dq_${selectedOnlineTest.id}_${user.id}`,
+                      testId: selectedOnlineTest.id,
+                      applicantId: user.id,
+                      applicantName: applicantFullName || "Applicant",
+                      applicantEmail: user.email || "applicant@jdjs.edu",
+                      reason: info.reason,
+                      warningsCount: info.warningsCount,
+                      answers: info.answers,
+                      durationSeconds: info.durationSeconds,
+                      disqualifiedAt: new Date().toISOString(),
+                    };
+                    setDisqualifiedTestMap((prev) => ({
+                      ...prev,
+                      [selectedOnlineTest.id]: dq,
+                    }));
+                    void fetch("/api/exam-disqualifications", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ disqualification: dq }),
+                    });
+                  }}
                   onSubmitResponse={(resp: AdmissionTestResponse) => {
                     try {
                       const raw = localStorage.getItem(
@@ -1464,10 +1594,15 @@ export default function DashboardPage() {
                         .join(" ");
                       const enriched: AdmissionTestResponse = {
                         ...resp,
+                        applicantId: user.id,
                         applicantName:
                           applicantFullName || resp.applicantName,
                         applicantEmail: user.email || resp.applicantEmail,
                       };
+                      setSubmittedTestMap((prev) => ({
+                        ...prev,
+                        [selectedOnlineTest.id]: enriched,
+                      }));
                       localStorage.setItem(
                         ADMISSION_RESPONSES_STORAGE_KEY,
                         JSON.stringify([enriched, ...existing])
@@ -1641,81 +1776,109 @@ export default function DashboardPage() {
 
                     <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                       {publishedTests.length > 0 ? (
-                        publishedTests.map((t) => (
-                          <div
-                            key={t.id}
-                            className={`relative overflow-hidden rounded-xl border p-5 transition-colors ${
-                              isExamDateToday
-                                ? "border-[#132337]/15 hover:border-[#132337]/35"
-                                : "border-[#132337]/10 bg-[#f4f6f9]"
-                            }`}
-                          >
-                            {!isExamDateToday && (
-                              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#f4f6f9]/70 backdrop-blur-[1px] px-4 text-center">
-                                <div className="h-12 w-12 rounded-full bg-[#132337]/85 text-white flex items-center justify-center shadow-md">
-                                  <svg
-                                    className="h-5 w-5"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    strokeWidth={2}
-                                  >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                                    />
-                                  </svg>
-                                </div>
-                                <p className="mt-2.5 text-xs font-bold uppercase tracking-[0.14em] text-[#132337]">
-                                  Wait for Examination Date
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-[#132337]/70">
-                                  Unlocks only on an official scheduled exam date.
-                                </p>
-                              </div>
-                            )}
+                        publishedTests.map((t) => {
+                          const existingResp = submittedTestMap[t.id];
+                          const existingDq = disqualifiedTestMap[t.id];
+                          const canTake =
+                            isExamDateToday && !existingResp && !existingDq;
+                          return (
                             <div
-                              className={`flex flex-col justify-between gap-4 h-full ${
-                                !isExamDateToday
-                                  ? "opacity-40 grayscale pointer-events-none select-none"
-                                  : ""
+                              key={t.id}
+                              className={`relative overflow-hidden rounded-xl border p-5 transition-colors ${
+                                isExamDateToday
+                                  ? "border-[#132337]/15 hover:border-[#132337]/35"
+                                  : "border-[#132337]/10 bg-[#f4f6f9]"
                               }`}
                             >
-                              <div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                                    Published
-                                  </span>
-                                  <span className="text-xs text-[#132337]/60">
-                                    {t.timeLimitMinutes > 0
-                                      ? `${t.timeLimitMinutes} mins`
-                                      : "Untimed"}{" "}
-                                    &bull; {t.questions.length} items
-                                  </span>
+                              {!isExamDateToday && (
+                                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#f4f6f9]/70 backdrop-blur-[1px] px-4 text-center">
+                                  <div className="h-12 w-12 rounded-full bg-[#132337]/85 text-white flex items-center justify-center shadow-md">
+                                    <svg
+                                      className="h-5 w-5"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                      strokeWidth={2}
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                                      />
+                                    </svg>
+                                  </div>
+                                  <p className="mt-2.5 text-xs font-bold uppercase tracking-[0.14em] text-[#132337]">
+                                    Wait for Examination Date
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] text-[#132337]/70">
+                                    Unlocks only on an official scheduled exam date.
+                                  </p>
                                 </div>
-                                <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
-                                  {t.title}
-                                </h4>
-                                <p className="mt-1 text-xs text-[#132337]/70 line-clamp-2">
-                                  {t.description}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={!isExamDateToday}
-                                onClick={() => {
-                                  if (!isExamDateToday) return;
-                                  stopCameraPreview();
-                                  setSelectedOnlineTest(t);
-                                }}
-                                className="w-full rounded-lg bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white text-xs font-semibold py-2.5 transition-colors cursor-pointer"
+                              )}
+                              <div
+                                className={`flex flex-col justify-between gap-4 h-full ${
+                                  !isExamDateToday
+                                    ? "opacity-40 grayscale pointer-events-none select-none"
+                                    : ""
+                                }`}
                               >
-                                Take Online Test &rsaquo;
-                              </button>
+                                <div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    {existingDq ? (
+                                      <span className="rounded-full bg-red-100 text-red-700 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                        Disqualified
+                                      </span>
+                                    ) : existingResp ? (
+                                      <span className="rounded-full bg-emerald-100 text-emerald-700 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                        Submitted
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                        Published
+                                      </span>
+                                    )}
+                                    <span className="text-xs text-[#132337]/60">
+                                      {t.timeLimitMinutes > 0
+                                        ? `${t.timeLimitMinutes} mins`
+                                        : "Untimed"}{" "}
+                                      &bull; {t.questions.length} items
+                                    </span>
+                                  </div>
+                                  <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
+                                    {t.title}
+                                  </h4>
+                                  <p className="mt-1 text-xs text-[#132337]/70 line-clamp-2">
+                                    {existingDq
+                                      ? `Disqualified: ${existingDq.reason}`
+                                      : t.description}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={!canTake}
+                                  onClick={() => {
+                                    if (!canTake) return;
+                                    stopCameraPreview();
+                                    setSelectedOnlineTest(t);
+                                  }}
+                                  className={`w-full rounded-lg text-xs font-semibold py-2.5 transition-colors ${
+                                    existingDq
+                                      ? "bg-red-600/80 text-white cursor-not-allowed"
+                                      : existingResp
+                                        ? "bg-emerald-700/80 text-white cursor-not-allowed"
+                                        : "bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white cursor-pointer"
+                                  }`}
+                                >
+                                  {existingDq
+                                    ? "Disqualified • Attempt Locked"
+                                    : existingResp
+                                      ? "Examination Submitted"
+                                      : "Take Online Test ›"}
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ))
+                          );
+                        })
                       ) : (
                         <p className="text-xs text-[#132337]/60">
                           No online entrance tests are currently published.

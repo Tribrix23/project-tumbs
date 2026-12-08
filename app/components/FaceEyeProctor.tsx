@@ -12,16 +12,23 @@ export interface ProctorTelemetry {
   status: "loading" | "ok" | "warning" | "error";
   label: string;
   yawDeg: number;
+  pitchDeg: number;
   rollDeg: number;
-  gazeLabel: "Center" | "Left" | "Right" | "Unknown";
+  gazeLabel: "Center" | "Left" | "Right" | "Up" | "Down" | "Unknown";
   faceCount: number;
 }
 
 const LEFT_EYE_OUTER = 33;
 const LEFT_EYE_INNER = 133;
+const LEFT_EYE_TOP = 159;
+const LEFT_EYE_BOTTOM = 145;
 const RIGHT_EYE_INNER = 362;
 const RIGHT_EYE_OUTER = 263;
+const RIGHT_EYE_TOP = 386;
+const RIGHT_EYE_BOTTOM = 374;
 const NOSE_TIP = 1;
+const FOREHEAD = 10;
+const CHIN = 152;
 const LEFT_CHEEK = 234;
 const RIGHT_CHEEK = 454;
 const LEFT_IRIS_CENTER = 468;
@@ -81,6 +88,7 @@ export function FaceEyeProctor({
     status: "loading",
     label: "Initializing AI face & eye sensor...",
     yawDeg: 0,
+    pitchDeg: 0,
     rollDeg: 0,
     gazeLabel: "Unknown",
     faceCount: 0,
@@ -109,6 +117,10 @@ export function FaceEyeProctor({
 
     let abnormalSince: number | null = null;
     let lastAlertSentAt = 0;
+    let lastTickMs = performance.now();
+    let anomalyScore = 0;
+    let wasAbnormal = false;
+    const rapidGlanceTimestamps: number[] = [];
     let readyFired = false;
     let smoothScale = 1;
     let smoothTx = 0;
@@ -238,6 +250,7 @@ export function FaceEyeProctor({
           let nextStatus: ProctorTelemetry["status"] = "ok";
           let nextLabel = "Face & Gaze Aligned";
           let yawDeg = 0;
+          let pitchDeg = 0;
           let rollDeg = 0;
           let gazeLabel: ProctorTelemetry["gazeLabel"] = "Center";
           let violationReason = "";
@@ -258,9 +271,15 @@ export function FaceEyeProctor({
             const lm = faces[0];
             const leftEyeOuter = lm[LEFT_EYE_OUTER];
             const leftEyeInner = lm[LEFT_EYE_INNER];
+            const leftEyeTop = lm[LEFT_EYE_TOP];
+            const leftEyeBottom = lm[LEFT_EYE_BOTTOM];
             const rightEyeInner = lm[RIGHT_EYE_INNER];
             const rightEyeOuter = lm[RIGHT_EYE_OUTER];
+            const rightEyeTop = lm[RIGHT_EYE_TOP];
+            const rightEyeBottom = lm[RIGHT_EYE_BOTTOM];
             const nose = lm[NOSE_TIP];
+            const forehead = lm[FOREHEAD];
+            const chin = lm[CHIN];
             const leftCheek = lm[LEFT_CHEEK];
             const rightCheek = lm[RIGHT_CHEEK];
             const leftIris = lm[LEFT_IRIS_CENTER];
@@ -313,8 +332,16 @@ export function FaceEyeProctor({
             );
             yawDeg = Math.round(Math.asin(yawRatio) * (180 / Math.PI));
 
-            // 3. Eye-Gaze Ratio via iris vector projection
+            // 2.5. Head Pitch (Looking Up / Down away from screen, accounting for top-bezel webcam angle)
+            const cheekMidY = (leftCheek.y + rightCheek.y) / 2;
+            const faceSpanY = Math.max(0.05, chin.y - forehead.y);
+            const pitchRatio = (nose.y - cheekMidY) / faceSpanY;
+            pitchDeg = Math.round((pitchRatio - 0.07) * 120);
+
+            // 3. Eye-Gaze Ratio (Horizontal + Vertical iris projection)
             let gazeRatio = 0.5;
+            let vGazeRatio = 0.5;
+            let eyesOpenEnough = false;
             if (leftIris && rightIris) {
               const tLeft = projectPointOnSegment(
                 leftIris,
@@ -327,12 +354,50 @@ export function FaceEyeProctor({
                 rightEyeOuter
               );
               gazeRatio = (tLeft + tRight) / 2;
+
+              if (
+                leftEyeTop &&
+                leftEyeBottom &&
+                rightEyeTop &&
+                rightEyeBottom
+              ) {
+                const leftEyeW = Math.hypot(
+                  leftEyeInner.x - leftEyeOuter.x,
+                  leftEyeInner.y - leftEyeOuter.y
+                );
+                const rightEyeW = Math.hypot(
+                  rightEyeOuter.x - rightEyeInner.x,
+                  rightEyeOuter.y - rightEyeInner.y
+                );
+                const leftEyeOpen = Math.max(0, leftEyeBottom.y - leftEyeTop.y);
+                const rightEyeOpen = Math.max(
+                  0,
+                  rightEyeBottom.y - rightEyeTop.y
+                );
+                const eyeOpenRatio =
+                  (leftEyeOpen / Math.max(0.01, leftEyeW) +
+                    rightEyeOpen / Math.max(0.01, rightEyeW)) /
+                  2;
+                if (eyeOpenRatio > 0.16) {
+                  eyesOpenEnough = true;
+                  const vLeft =
+                    (leftIris.y - leftEyeTop.y) / Math.max(0.004, leftEyeOpen);
+                  const vRight =
+                    (rightIris.y - rightEyeTop.y) /
+                    Math.max(0.004, rightEyeOpen);
+                  vGazeRatio = (vLeft + vRight) / 2;
+                }
+              }
             }
 
             if (gazeRatio < 0.35) {
               gazeLabel = "Right";
             } else if (gazeRatio > 0.65) {
               gazeLabel = "Left";
+            } else if (eyesOpenEnough && vGazeRatio < 0.16) {
+              gazeLabel = "Up";
+            } else if (eyesOpenEnough && vGazeRatio > 0.86) {
+              gazeLabel = "Down";
             } else {
               gazeLabel = "Center";
             }
@@ -345,10 +410,18 @@ export function FaceEyeProctor({
               nextStatus = "warning";
               nextLabel = `Head Turned Away (${yawDeg}°)`;
               violationReason = `Head turned away from screen (${yawDeg}°).`;
+            } else if (pitchDeg > 28) {
+              nextStatus = "warning";
+              nextLabel = `Head Looking Down (${pitchDeg}°)`;
+              violationReason = `Head looking down away from screen (${pitchDeg}°).`;
+            } else if (pitchDeg < -26) {
+              nextStatus = "warning";
+              nextLabel = `Head Looking Up (${pitchDeg}°)`;
+              violationReason = `Head looking up away from screen (${pitchDeg}°).`;
             } else if (gazeLabel !== "Center") {
               nextStatus = "warning";
               nextLabel = `Eyes Looking ${gazeLabel}`;
-              violationReason = `Eyes looking ${gazeLabel.toLowerCase()} toward another screen.`;
+              violationReason = `Eyes looking ${gazeLabel.toLowerCase()} away from the screen.`;
             }
 
             // Lightweight clean geometric wireframe (only key needed contours)
@@ -401,20 +474,56 @@ export function FaceEyeProctor({
             }
           }
 
+          const dtSec = Math.max(0.05, Math.min(0.5, (nowMs - lastTickMs) / 1000));
+          lastTickMs = nowMs;
+
+          // Logarithmic anomaly scoring + rapid-glance sliding window (catches repeated <1s peeks)
           if (violationReason) {
+            if (!wasAbnormal) {
+              rapidGlanceTimestamps.push(nowMs);
+              // Keep only glances within the last 12 seconds
+              while (
+                rapidGlanceTimestamps.length > 0 &&
+                nowMs - rapidGlanceTimestamps[0] > 12000
+              ) {
+                rapidGlanceTimestamps.shift();
+              }
+            }
+            wasAbnormal = true;
+
+            const severity = Math.max(
+              1,
+              Math.abs(yawDeg) - 22,
+              Math.abs(rollDeg) - 18,
+              Math.max(0, pitchDeg - 28, -26 - pitchDeg)
+            );
+            anomalyScore += dtSec * (1 + 0.55 * Math.log1p(severity));
+
             if (abnormalSince === null) {
               abnormalSince = nowMs;
-            } else if (
-              nowMs - abnormalSince >= 1800 &&
-              nowMs - lastAlertSentAt >= 4500
-            ) {
+            }
+            const heldMs = nowMs - abnormalSince;
+            const isRepeatedRapidGlance = rapidGlanceTimestamps.length >= 3;
+            const isAnomalyTriggered =
+              heldMs >= 1000 || anomalyScore >= 1.5 || isRepeatedRapidGlance;
+
+            if (isAnomalyTriggered && nowMs - lastAlertSentAt >= 4500) {
+              const alertMsg = isRepeatedRapidGlance
+                ? `Suspicious repeated rapid glances detected (${rapidGlanceTimestamps.length}x in 12s).`
+                : violationReason;
               lastAlertSentAt = nowMs;
               abnormalSince = nowMs;
-              setRecentAlert(violationReason);
-              onWarningRef.current?.(violationReason);
+              anomalyScore = 0;
+              rapidGlanceTimestamps.length = 0;
+              setRecentAlert(alertMsg);
+              onWarningRef.current?.(alertMsg);
             }
           } else {
+            wasAbnormal = false;
             abnormalSince = null;
+            // Exponential decay when centered so repeated fast peeks still accumulate
+            anomalyScore *= Math.exp(-0.22 * dtSec);
+            if (anomalyScore < 0.02) anomalyScore = 0;
           }
 
           setFrameStyle({
@@ -426,6 +535,7 @@ export function FaceEyeProctor({
             status: nextStatus,
             label: nextLabel,
             yawDeg,
+            pitchDeg,
             rollDeg,
             gazeLabel,
             faceCount: faces.length,
@@ -513,11 +623,17 @@ export function FaceEyeProctor({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center text-[10px]">
         <div className="rounded-lg bg-white border border-[#132337]/10 px-2 py-1">
           <span className="block text-[#132337]/55 uppercase">Head Yaw</span>
           <span className="font-mono font-bold text-[#132337]">
             {telemetry.yawDeg}°
+          </span>
+        </div>
+        <div className="rounded-lg bg-white border border-[#132337]/10 px-2 py-1">
+          <span className="block text-[#132337]/55 uppercase">Head Pitch</span>
+          <span className="font-mono font-bold text-[#132337]">
+            {telemetry.pitchDeg}°
           </span>
         </div>
         <div className="rounded-lg bg-white border border-[#132337]/10 px-2 py-1">

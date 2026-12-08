@@ -9,6 +9,7 @@ import {
   DEFAULT_ADMISSION_TESTS,
   type AdmissionTest,
   type AdmissionTestResponse,
+  type ExamDisqualification,
   type QuestionType,
   type TestQuestion,
 } from "@/lib/admission-test";
@@ -78,6 +79,9 @@ export function AdmissionTestBuilder() {
   const [responses, setResponses] = useState<AdmissionTestResponse[]>(
     DEFAULT_ADMISSION_RESPONSES
   );
+  const [disqualifications, setDisqualifications] = useState<
+    ExamDisqualification[]
+  >([]);
   const [subTab, setSubTab] = useState<BuilderTab>("questions");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [selectedResponseId, setSelectedResponseId] = useState<string | null>(
@@ -99,9 +103,10 @@ export function AdmissionTestBuilder() {
     let cancelled = false;
     (async () => {
       try {
-        const [testsRes, respsRes] = await Promise.all([
+        const [testsRes, respsRes, dqsRes] = await Promise.all([
           fetch("/api/admission-tests", { cache: "no-store" }),
           fetch("/api/admission-test-responses", { cache: "no-store" }),
+          fetch("/api/exam-disqualifications", { cache: "no-store" }),
         ]);
 
         if (!cancelled && testsRes.ok) {
@@ -142,6 +147,15 @@ export function AdmissionTestBuilder() {
           };
           if (Array.isArray(respData.responses)) {
             setResponses(respData.responses);
+          }
+        }
+
+        if (!cancelled && dqsRes.ok) {
+          const dqData = (await dqsRes.json()) as {
+            disqualifications?: ExamDisqualification[];
+          };
+          if (Array.isArray(dqData.disqualifications)) {
+            setDisqualifications(dqData.disqualifications);
           }
         }
       } catch {
@@ -315,6 +329,11 @@ export function AdmissionTestBuilder() {
   const testResponses = useMemo(
     () => responses.filter((r) => r.testId === activeTest.id),
     [responses, activeTest.id]
+  );
+
+  const testDisqualifications = useMemo(
+    () => disqualifications.filter((d) => d.testId === activeTest.id),
+    [disqualifications, activeTest.id]
   );
 
   const totalQuestions = useMemo(
@@ -997,7 +1016,7 @@ export function AdmissionTestBuilder() {
       {/* TAB 2: RESPONSES & GRADING */}
       {subTab === "responses" && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs">
               <p className="text-xs uppercase tracking-wider text-[#132337]/60 font-semibold">
                 Total Submissions
@@ -1022,7 +1041,45 @@ export function AdmissionTestBuilder() {
                 {passCount} / {testResponses.length}
               </p>
             </div>
+            <div className="rounded-2xl bg-white p-5 border border-red-200 shadow-xs">
+              <p className="text-xs uppercase tracking-wider text-red-600/80 font-semibold">
+                Disqualified
+              </p>
+              <p className="mt-1 font-serif text-3xl font-bold text-red-700">
+                {testDisqualifications.length}
+              </p>
+            </div>
           </div>
+
+          {testDisqualifications.length > 0 && (
+            <div className="rounded-2xl bg-white border border-red-200 p-5 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-red-700">
+                Disqualified Examinees ({testDisqualifications.length})
+              </p>
+              <div className="divide-y divide-red-100">
+                {testDisqualifications.map((d) => (
+                  <div
+                    key={d.id}
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-[#132337]">
+                        {d.applicantName}{" "}
+                        <span className="font-normal text-[#132337]/60">
+                          ({d.applicantEmail})
+                        </span>
+                      </p>
+                      <p className="text-red-700 mt-0.5">{d.reason}</p>
+                    </div>
+                    <div className="text-left sm:text-right text-[11px] text-[#132337]/60">
+                      <p>Warnings: {d.warningsCount}</p>
+                      <p>{new Date(d.disqualifiedAt).toLocaleString()}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {testResponses.length === 0 ? (
             <div className="rounded-2xl bg-white p-10 text-center border border-[#132337]/10">
