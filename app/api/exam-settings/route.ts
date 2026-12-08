@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { computeAutoReleaseDateFromMonths } from "@/lib/admission-test";
 
 const SETTINGS_ID = "default";
 
@@ -67,7 +68,38 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true });
+    // Recalculate autoReleaseResultsAt (last exam date + 30 days) on all active admission_tests
+    const nextAutoReleaseAt = computeAutoReleaseDateFromMonths(
+      payload.exam_months as Array<{
+        label?: string;
+        year?: number;
+        availableDays?: number[];
+      }> | null
+    );
+    if (nextAutoReleaseAt) {
+      const { data: activeTests } = await supabase
+        .from("admission_tests")
+        .select("id, config")
+        .eq("is_active", true);
+      if (activeTests && activeTests.length > 0) {
+        const nowIso = new Date().toISOString();
+        for (const t of activeTests) {
+          const cfg = (t.config ?? {}) as Record<string, unknown>;
+          await supabase
+            .from("admission_tests")
+            .update({
+              config: {
+                ...cfg,
+                autoReleaseResultsAt: nextAutoReleaseAt,
+              },
+              updated_at: nowIso,
+            })
+            .eq("id", t.id);
+        }
+      }
+    }
+
+    return NextResponse.json({ ok: true, autoReleaseResultsAt: nextAutoReleaseAt ?? null });
   } catch (err) {
     return NextResponse.json(
       {

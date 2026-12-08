@@ -14,6 +14,22 @@ export default function FacultyLoginPage() {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    try {
+      const rawFac = sessionStorage.getItem("jdjs_faculty");
+      if (rawFac) {
+        const parsed = JSON.parse(rawFac) as { email?: string };
+        if (parsed?.email) {
+          navigateTo("/faculty/dashboard");
+          return;
+        }
+      }
+    } catch {
+      // ignore invalid session
+    }
+    setIsLoading(false);
+    setEmail("");
+    setPassword("");
+    setError("");
     const resetOnReturn = () => {
       setIsLoading(false);
       setEmail("");
@@ -124,6 +140,8 @@ export default function FacultyLoginPage() {
               <input
                 required
                 type="email"
+                name="faculty_login_email"
+                autoComplete="off"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="admin@jdjs.edu"

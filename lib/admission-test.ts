@@ -223,6 +223,31 @@ export function computeExamGpa(earnedPoints: number, totalPossiblePoints: number
   return Number((ratio * 4.0).toFixed(2));
 }
 
+export function computeAutoReleaseDateFromMonths(
+  examMonths?: Array<{
+    label?: string;
+    year?: number;
+    availableDays?: number[];
+  }> | null
+): string | undefined {
+  if (!Array.isArray(examMonths) || examMonths.length === 0) return undefined;
+  let latestMs = -Infinity;
+  for (const m of examMonths) {
+    const monthName = (m.label ?? "").split(" ")[0];
+    const year = m.year;
+    if (!monthName || !year || !Array.isArray(m.availableDays)) continue;
+    for (const day of m.availableDays) {
+      const parsed = new Date(`${monthName} ${day}, ${year} 09:00:00`);
+      const ms = parsed.getTime();
+      if (Number.isFinite(ms) && ms > latestMs) {
+        latestMs = ms;
+      }
+    }
+  }
+  if (!Number.isFinite(latestMs)) return undefined;
+  return new Date(latestMs + 30 * 24 * 60 * 60 * 1000).toISOString();
+}
+
 export const DEFAULT_ADMISSION_TESTS: AdmissionTest[] = [
   {
     id: "jcat_2027_general",

@@ -28,11 +28,11 @@ function buildEmailHeader(eyebrow: string, title: string): string {
                 <tr>
                   <td width="60" valign="middle" style="padding-right:16px;">
                     <img
-                      src="https://jdjs.devctr.com/icon.png"
+                      src="https://jdjs.devctr.com/logo.png"
                       alt="JDJS University Crest"
                       width="52"
                       height="52"
-                      style="display:block;width:52px;height:52px;object-fit:contain;border-radius:10px;background-color:#ffffff;padding:4px;"
+                      style="display:block;width:52px;height:52px;object-fit:contain;"
                     />
                   </td>
                   <td valign="middle">
@@ -79,11 +79,11 @@ export function buildConfirmationEmailHtml(
                 <tr>
                   <td width="60" valign="middle" style="padding-right:16px;">
                     <img
-                      src="https://jdjs.devctr.com/icon.png"
+                      src="https://jdjs.devctr.com/logo.png"
                       alt="JDJS University Crest"
                       width="52"
                       height="52"
-                      style="display:block;width:52px;height:52px;object-fit:contain;border-radius:10px;background-color:#ffffff;padding:4px;"
+                      style="display:block;width:52px;height:52px;object-fit:contain;"
                     />
                   </td>
                   <td valign="middle">
@@ -403,7 +403,10 @@ export async function sendExamResultEmail(params: {
               } <span style="color:#64748b;">• Min GPA: ${c.minGpa.toFixed(2)}</span></li>`
           )
           .join("")
-      : `<li style="margin:6px 0;font-size:13px;color:#64748b;">Your current GPA (${gpaStr}) did not meet the minimum GPA cut-off for the listed degree programs. Please contact the Office of Admissions for advising.</li>`;
+      : `<li style="margin:6px 0;font-size:13px;color:#334155;line-height:1.6;">
+          Your current GPA (<strong>${gpaStr}</strong>) is below the minimum cut-off for the listed degree programs.
+          You may consider applying for entry-level programs such as <strong>AB Communication (Min GPA: 2.00)</strong>, <strong>BS Information Technology (Min GPA: 2.20)</strong>, or <strong>BS Business Administration (Min GPA: 2.20)</strong>, or <strong>retake the entrance examination</strong> by signing in to your Student Portal account or taking the <strong>physical examination</strong> on the scheduled exam date.
+        </li>`;
 
   const statusBadge = params.qualified
     ? `<span style="display:inline-block;padding:4px 12px;border-radius:999px;background-color:#dcfce7;color:#166534;font-size:12px;font-weight:700;">Qualified</span>`

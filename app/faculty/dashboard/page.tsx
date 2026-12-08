@@ -17,7 +17,12 @@ import {
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
-import { type ExamDisqualification } from "@/lib/admission-test";
+import {
+  computeAutoReleaseDateFromMonths,
+  COURSE_GPA_REQUIREMENTS,
+  type AdmissionTest,
+  type ExamDisqualification,
+} from "@/lib/admission-test";
 import { evaluatePassword } from "@/lib/password-rules";
 import { PasswordInput } from "@/app/components/PasswordInput";
 
@@ -119,7 +124,7 @@ export default function FacultyDashboardPage() {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "exam-dates" | "applicants" | "admission-test"
+    "exam-dates" | "applicants" | "admission-test" | "course-exams"
   >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchingApplicants, setIsSearchingApplicants] = useState(false);
@@ -182,6 +187,13 @@ export default function FacultyDashboardPage() {
   const [disqualificationsByEmail, setDisqualificationsByEmail] = useState<
     Record<string, ExamDisqualification>
   >({});
+  const [admissionTestsList, setAdmissionTestsList] = useState<AdmissionTest[]>(
+    []
+  );
+  const [courseSubmissionDeadline, setCourseSubmissionDeadline] = useState("");
+  const [defaultCourseDeadline, setDefaultCourseDeadline] = useState("");
+  const [isSavingCourseDeadline, setIsSavingCourseDeadline] = useState(false);
+  const [courseDeadlineSaved, setCourseDeadlineSaved] = useState(false);
   const [facultyNotifications, setFacultyNotifications] = useState<
     NotificationItem[]
   >([]);
@@ -322,6 +334,16 @@ export default function FacultyDashboardPage() {
         })
         .catch(() => {});
 
+      fetch("/api/admission-tests", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as { tests?: AdmissionTest[] };
+          if (Array.isArray(json.tests)) {
+            setAdmissionTestsList(json.tests);
+          }
+        })
+        .catch(() => {});
+
       // Hydrate from Supabase exam_settings
       fetch("/api/exam-settings", { cache: "no-store" })
         .then(async (res) => {
@@ -331,6 +353,13 @@ export default function FacultyDashboardPage() {
             sessions?: ExamSessionConfig | null;
             appDates?: Record<string, string> | null;
           };
+          const loadedMonths =
+            Array.isArray(json.examMonths) && json.examMonths.length > 0
+              ? json.examMonths
+              : DEFAULT_EXAM_MONTHS;
+          const computedDefault =
+            computeAutoReleaseDateFromMonths(loadedMonths) ?? "";
+          setDefaultCourseDeadline(computedDefault);
           if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
             setExamMonths(json.examMonths);
             localStorage.setItem(
@@ -354,10 +383,15 @@ export default function FacultyDashboardPage() {
             if (json.appDates.docsCutoff) {
               setDocsCutoff(json.appDates.docsCutoff);
             }
+            setCourseSubmissionDeadline(
+              json.appDates.courseFacultyDeadline || computedDefault
+            );
             localStorage.setItem(
               "jdjs_app_dates",
               JSON.stringify(json.appDates)
             );
+          } else if (computedDefault) {
+            setCourseSubmissionDeadline(computedDefault);
           }
         })
         .catch(() => {
@@ -660,8 +694,33 @@ export default function FacultyDashboardPage() {
   };
 
   const confirmLogout = () => {
+    setShowLogoutConfirm(false);
     sessionStorage.removeItem("jdjs_faculty");
     router.push("/");
+  };
+
+  const saveCourseFacultyDeadline = async (nextIso: string) => {
+    setIsSavingCourseDeadline(true);
+    setCourseDeadlineSaved(false);
+    try {
+      await fetch("/api/exam-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          appDates: {
+            start: appStart,
+            end: appEnd,
+            scholarshipDeadline,
+            docsCutoff,
+            courseFacultyDeadline: nextIso,
+          },
+        }),
+      });
+      setCourseDeadlineSaved(true);
+      setTimeout(() => setCourseDeadlineSaved(false), 2500);
+    } finally {
+      setIsSavingCourseDeadline(false);
+    }
   };
 
   const isApplicantDisqualified = (app: SharedApplicant) =>
@@ -1770,6 +1829,17 @@ export default function FacultyDashboardPage() {
             >
               Admission Forms
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("course-exams")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "course-exams"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Course Faculty Exams
+            </button>
           </nav>
         </div>
 
@@ -2368,6 +2438,130 @@ export default function FacultyDashboardPage() {
           )}
 
           {activeTab === "admission-test" && <AdmissionTestBuilder />}
+
+          {activeTab === "course-exams" && (
+            <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-[#132337]/10">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                    Departmental Programs &amp; Cut-offs
+                  </p>
+                  <h1 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+                    Course Faculty Exams
+                  </h1>
+                  <p className="mt-1 text-xs sm:text-sm text-[#132337]/70">
+                    Set the test submission deadline for Course Faculty and
+                    monitor whether each program has published its test.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[#132337]/15 bg-[#f9fafb] p-3.5 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#132337]/70">
+                    Test Submission Deadline (Default = Auto-Submit Result Date)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="datetime-local"
+                      value={(() => {
+                        if (!courseSubmissionDeadline) return "";
+                        const d = new Date(courseSubmissionDeadline);
+                        if (Number.isNaN(d.getTime())) return "";
+                        const pad = (n: number) => String(n).padStart(2, "0");
+                        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                      })()}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCourseSubmissionDeadline(
+                          val ? new Date(val).toISOString() : ""
+                        );
+                      }}
+                      className="rounded-lg border border-[#132337]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingCourseDeadline}
+                      onClick={() =>
+                        void saveCourseFacultyDeadline(courseSubmissionDeadline)
+                      }
+                      className="rounded-lg bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      {isSavingCourseDeadline ? "Saving..." : "Save Deadline"}
+                    </button>
+                    {defaultCourseDeadline && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCourseSubmissionDeadline(defaultCourseDeadline);
+                          void saveCourseFacultyDeadline(defaultCourseDeadline);
+                        }}
+                        className="rounded-lg border border-[#132337]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#132337]/80 hover:bg-[#f4f6f9] cursor-pointer"
+                      >
+                        Return to Default
+                      </button>
+                    )}
+                    {courseDeadlineSaved && (
+                      <span className="text-xs font-semibold text-emerald-700">
+                        Saved
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {COURSE_GPA_REQUIREMENTS.map((course) => {
+                  const code = course.id.replace("CRS-", "").toLowerCase();
+                  const publishedForCourse = admissionTestsList.some(
+                    (t) =>
+                      t.status === "published" &&
+                      t.subject.toLowerCase() === course.name.toLowerCase()
+                  );
+                  return (
+                    <div
+                      key={course.id}
+                      className="rounded-xl border border-[#132337]/15 bg-[#f9fafb] p-4 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-serif text-base font-semibold text-[#132337]">
+                          {course.name}
+                        </h3>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {course.isBoardCourse && (
+                            <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                              Board
+                            </span>
+                          )}
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                              publishedForCourse
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {publishedForCourse ? "Published" : "Pending"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-xs text-[#132337]/75 space-y-1">
+                        <p>
+                          Minimum GPA:{" "}
+                          <strong className="text-[#132337]">
+                            {course.minGpa.toFixed(2)} / 4.00
+                          </strong>
+                        </p>
+                        <p>
+                          Course Faculty:{" "}
+                          <span className="font-mono text-[11px] text-[#132337]">
+                            {code}.faculty@jdjs.edu
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </main>
       </div>
     </div>

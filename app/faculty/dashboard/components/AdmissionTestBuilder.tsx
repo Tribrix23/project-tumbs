@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ADMISSION_RESPONSES_STORAGE_KEY,
   ADMISSION_TESTS_STORAGE_KEY,
+  computeAutoReleaseDateFromMonths,
   computeExamGpa,
   createId,
   DEFAULT_ADMISSION_RESPONSES,
@@ -106,6 +107,9 @@ export function AdmissionTestBuilder() {
   const [submittingResultId, setSubmittingResultId] = useState<string | null>(
     null
   );
+  const [defaultAutoReleaseAt, setDefaultAutoReleaseAt] = useState<
+    string | undefined
+  >(undefined);
   const [subTab, setSubTab] = useState<BuilderTab>("questions");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [selectedResponseId, setSelectedResponseId] = useState<string | null>(
@@ -127,7 +131,7 @@ export function AdmissionTestBuilder() {
     let cancelled = false;
     (async () => {
       try {
-        const [testsRes, respsRes, dqsRes, appsRes, resultsRes, coursesRes] =
+        const [testsRes, respsRes, dqsRes, appsRes, resultsRes, coursesRes, settingsRes] =
           await Promise.all([
             fetch("/api/admission-tests", { cache: "no-store" }),
             fetch("/api/admission-test-responses", { cache: "no-store" }),
@@ -135,13 +139,38 @@ export function AdmissionTestBuilder() {
             fetch("/api/faculty/applicants", { cache: "no-store" }),
             fetch("/api/exam-results", { cache: "no-store" }),
             fetch("/api/courses", { cache: "no-store" }),
+            fetch("/api/exam-settings", { cache: "no-store" }),
           ]);
+
+        let defaultAutoReleaseAt: string | undefined;
+        if (settingsRes.ok) {
+          const settingsData = (await settingsRes.json()) as {
+            examMonths?: Array<{
+              label?: string;
+              year?: number;
+              availableDays?: number[];
+            }>;
+          };
+          defaultAutoReleaseAt = computeAutoReleaseDateFromMonths(
+            settingsData.examMonths
+          );
+          if (!cancelled) setDefaultAutoReleaseAt(defaultAutoReleaseAt);
+        }
 
         if (!cancelled && testsRes.ok) {
           const data = (await testsRes.json()) as { tests?: AdmissionTest[] };
           if (Array.isArray(data.tests) && data.tests.length > 0) {
             skipNextDbSaveRef.current = true;
-            const normalized = data.tests.map(enforceExamMinimumDuration);
+            const normalized = data.tests.map((t) => {
+              const enforced = enforceExamMinimumDuration(t);
+              if (!enforced.autoReleaseResultsAt && defaultAutoReleaseAt) {
+                return {
+                  ...enforced,
+                  autoReleaseResultsAt: defaultAutoReleaseAt,
+                };
+              }
+              return enforced;
+            });
             setTests(normalized);
             setActiveTestId(normalized[0].id);
             setActiveQuestionId(null);
@@ -1418,18 +1447,18 @@ export function AdmissionTestBuilder() {
                 }}
                 className="rounded-lg border border-[#132337]/20 bg-[#f4f6f9] px-3 py-2 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:bg-white focus:outline-none"
               />
-              {activeTest.autoReleaseResultsAt && (
+              {defaultAutoReleaseAt && (
                 <button
                   type="button"
                   onClick={() =>
                     updateActiveTest((t) => ({
                       ...t,
-                      autoReleaseResultsAt: undefined,
+                      autoReleaseResultsAt: defaultAutoReleaseAt,
                     }))
                   }
-                  className="rounded-lg border border-[#132337]/20 px-3 py-2 text-xs font-semibold text-[#132337]/70 hover:bg-[#f4f6f9] cursor-pointer"
+                  className="rounded-lg border border-[#132337]/20 px-3 py-2 text-xs font-semibold text-[#132337]/80 hover:bg-[#f4f6f9] cursor-pointer"
                 >
-                  Clear
+                  Return to Default
                 </button>
               )}
             </div>
