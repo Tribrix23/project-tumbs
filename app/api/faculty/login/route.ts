@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     const { data: row, error } = await supabase
       .from("faculty_users")
       .select(
-        "id, email, full_name, role, password_hash, must_change_password, is_active"
+        "id, email, full_name, role, password_hash, must_change_password, is_active, course_faculty, course_id"
       )
       .eq("email", email)
       .maybeSingle();
@@ -57,6 +57,8 @@ export async function POST(req: Request) {
         lastName,
         role: row.role,
         mustChangePassword: Boolean(row.must_change_password),
+        courseFaculty: Boolean(row.course_faculty),
+        courseId: row.course_id ?? null,
       },
     });
   } catch (err) {

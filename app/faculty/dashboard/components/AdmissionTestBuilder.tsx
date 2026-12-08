@@ -125,6 +125,16 @@ export function AdmissionTestBuilder() {
   const [publishModalMode, setPublishModalMode] =
     useState<PublishModalMode | null>(null);
   const skipNextDbSaveRef = useRef(true);
+  const getCurrentFacultyEmail = () => {
+    try {
+      const raw = sessionStorage.getItem("jdjs_faculty");
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw) as { email?: string; fullName?: string };
+      return parsed.email || parsed.fullName || undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   // Hydrate from database (/api/admission-tests & /api/admission-test-responses), with localStorage fallback
   useEffect(() => {
@@ -485,7 +495,10 @@ export function AdmissionTestBuilder() {
     void fetch("/api/admission-tests", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ test: newTest }),
+      body: JSON.stringify({
+        test: newTest,
+        createdBy: getCurrentFacultyEmail(),
+      }),
     });
   };
 
@@ -507,7 +520,10 @@ export function AdmissionTestBuilder() {
     void fetch("/api/admission-tests", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ test: copy }),
+      body: JSON.stringify({
+        test: copy,
+        createdBy: getCurrentFacultyEmail(),
+      }),
     });
   };
 

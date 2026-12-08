@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
@@ -11,6 +11,7 @@ import {
   type ExamMonth,
   type ExamSessionConfig,
 } from "@/lib/db";
+import { COURSE_GPA_REQUIREMENTS } from "@/lib/admission-test";
 
 
 
@@ -107,6 +108,17 @@ export default function Home() {
   const [examMonths, setExamMonths] =
     useState<ExamMonth[]>(DEFAULT_EXAM_MONTHS);
   const [calMonthIdx, setCalMonthIdx] = useState(0);
+  const [courseSchedules, setCourseSchedules] = useState<
+    Array<{
+      facultyEmail: string | null;
+      examMonths: ExamMonth[];
+      sessions: ExamSessionConfig | null;
+    }>
+  >([]);
+  const [isSwitchingCalMonth, setIsSwitchingCalMonth] = useState(false);
+  const calMonthSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const [selectedCalDay, setSelectedCalDay] = useState<number>(
     DEFAULT_EXAM_MONTHS[0].availableDays[0] ?? 10
   );
@@ -172,7 +184,15 @@ export default function Home() {
             examMonths?: ExamMonth[] | null;
             sessions?: ExamSessionConfig | null;
             appDates?: Record<string, string> | null;
+            courseSchedules?: Array<{
+              facultyEmail: string | null;
+              examMonths: ExamMonth[];
+              sessions: ExamSessionConfig | null;
+            }>;
           };
+          if (Array.isArray(json.courseSchedules)) {
+            setCourseSchedules(json.courseSchedules);
+          }
           if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
             setExamMonths(json.examMonths);
             if (json.examMonths[0]?.availableDays[0]) {
@@ -433,10 +453,17 @@ export default function Home() {
                           key={m.label}
                           type="button"
                           onClick={() => {
+                            if (calMonthSwitchTimerRef.current) {
+                              clearTimeout(calMonthSwitchTimerRef.current);
+                            }
+                            setIsSwitchingCalMonth(true);
                             setCalMonthIdx(idx);
                             if (m.availableDays[0]) {
                               setSelectedCalDay(m.availableDays[0]);
                             }
+                            calMonthSwitchTimerRef.current = setTimeout(() => {
+                              setIsSwitchingCalMonth(false);
+                            }, 180);
                           }}
                           className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                             calMonthIdx === idx
@@ -464,33 +491,55 @@ export default function Home() {
                         <div key={`b-${i}`} className="h-10" />
                       )
                     )}
-                    {Array.from(
-                      { length: currentCalMonth.daysInMonth },
-                      (_, i) => i + 1
-                    ).map((day) => {
+                    {isSwitchingCalMonth
+                      ? Array.from(
+                          { length: currentCalMonth.daysInMonth },
+                          (_, i) => i + 1
+                        ).map((day) => (
+                          <div
+                            key={`skel-${day}`}
+                            className="h-10 rounded-lg bg-[#132337]/10 animate-pulse"
+                          />
+                        ))
+                      : Array.from(
+                          { length: currentCalMonth.daysInMonth },
+                          (_, i) => i + 1
+                        ).map((day) => {
                       const isExamDay =
                         currentCalMonth.availableDays.includes(day);
-                      const isSelected = selectedCalDay === day && isExamDay;
+                      const courseEntriesForDay = courseSchedules.filter((cs) =>
+                        cs.examMonths.some(
+                          (m) =>
+                            m.year === currentCalMonth.year &&
+                            m.monthIndex === currentCalMonth.monthIndex &&
+                            Array.isArray(m.availableDays) &&
+                            m.availableDays.includes(day)
+                        )
+                      );
+                      const isCourseExamDay = courseEntriesForDay.length > 0;
+                      const isInteractiveDay = isExamDay || isCourseExamDay;
+                      const isSelected =
+                        selectedCalDay === day && isInteractiveDay;
                       return (
                         <button
                           key={day}
                           type="button"
                           onMouseEnter={() => {
-                            if (isExamDay) setSelectedCalDay(day);
+                            if (isInteractiveDay) setSelectedCalDay(day);
                           }}
                           onClick={() => {
-                            if (isExamDay) setSelectedCalDay(day);
+                            if (isInteractiveDay) setSelectedCalDay(day);
                           }}
                           className={`h-10 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
                             isSelected
                               ? "bg-[#132337] text-white ring-2 ring-[#d4a037] cursor-pointer"
-                              : isExamDay
+                              : isInteractiveDay
                               ? "bg-[#d4a037]/25 text-[#132337] border border-[#d4a037] hover:bg-[#d4a037] cursor-pointer"
                               : "bg-white text-[#132337]/40 cursor-default"
                           }`}
                         >
                           <span>{day}</span>
-                          {isExamDay && (
+                          {isInteractiveDay && (
                             <span
                               className={`h-1 w-1 rounded-full mt-0.5 ${
                                 isSelected ? "bg-[#d4a037]" : "bg-[#132337]"
@@ -532,21 +581,84 @@ export default function Home() {
                         </p>
                       </div>
                     </div>
-                  ) : (
-                    <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                        {currentCalMonth.label}
-                      </p>
-                      <h3 className="mt-1 font-serif text-2xl font-semibold">
-                        No Exam Scheduled
-                      </h3>
-                      <p className="mt-2 text-sm text-white/80 leading-relaxed">
-                        There are currently no official entrance examination
-                        dates scheduled for {currentCalMonth.label}. Please
-                        check another highlighted month or check back soon.
-                      </p>
-                    </div>
-                  )}
+                  ) : (() => {
+                    const monthCourseItems = courseSchedules.flatMap((cs) => {
+                      const matched = cs.examMonths.find(
+                        (m) =>
+                          m.year === currentCalMonth.year &&
+                          m.monthIndex === currentCalMonth.monthIndex &&
+                          Array.isArray(m.availableDays) &&
+                          m.availableDays.length > 0
+                      );
+                      if (!matched) return [];
+                      const prefix = (cs.facultyEmail ?? "")
+                        .split(".")[0]
+                        .toLowerCase();
+                      const courseMatch = COURSE_GPA_REQUIREMENTS.find(
+                        (c) =>
+                          c.id.replace("CRS-", "").toLowerCase() === prefix
+                      );
+                      return [
+                        {
+                          label: courseMatch
+                            ? `${courseMatch.name} Exam`
+                            : "Departmental Course Exam",
+                          days: matched.availableDays,
+                          sessions: cs.sessions,
+                        },
+                      ];
+                    });
+                    if (monthCourseItems.length > 0) {
+                      return (
+                        <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037] space-y-3">
+                          <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                            {currentCalMonth.label} • Course Exam Dates
+                          </p>
+                          <h3 className="font-serif text-2xl font-semibold">
+                            Scheduled Departmental Course Exams
+                          </h3>
+                          <div className="space-y-2.5 pt-1">
+                            {monthCourseItems.map((item, i) => (
+                              <div
+                                key={`${item.label}-${i}`}
+                                className="rounded-lg bg-white/10 p-3 text-xs space-y-1"
+                              >
+                                <p className="font-semibold text-[#d4a037]">
+                                  {item.label}
+                                </p>
+                                <p className="text-white/90">
+                                  Dates:{" "}
+                                  <strong>
+                                    {item.days
+                                      .map(
+                                        (d) =>
+                                          `${currentCalMonth.label.split(" ")[0]} ${d}, ${currentCalMonth.year}`
+                                      )
+                                      .join(", ")}
+                                  </strong>
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
+                        <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                          {currentCalMonth.label}
+                        </p>
+                        <h3 className="mt-1 font-serif text-2xl font-semibold">
+                          No Exam Scheduled
+                        </h3>
+                        <p className="mt-2 text-sm text-white/80 leading-relaxed">
+                          There are currently no official entrance examination
+                          dates scheduled for {currentCalMonth.label}. Please
+                          check another highlighted month or check back soon.
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
                     <div className="rounded-lg border border-[#132337]/15 p-3 bg-[#f9fafb]">

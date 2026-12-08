@@ -65,6 +65,7 @@ export interface AdmissionTest {
   customStatusBadge?: string;
   customConfirmationMessage?: string;
   autoReleaseResultsAt?: string;
+  createdBy?: string;
   updatedAt: string;
   questions: TestQuestion[];
 }

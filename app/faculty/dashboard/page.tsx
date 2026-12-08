@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
@@ -29,7 +29,10 @@ import { PasswordInput } from "@/app/components/PasswordInput";
 interface FacultySession extends HardcodedFaculty {
   id?: string;
   fullName?: string;
+  role?: string;
   mustChangePassword?: boolean;
+  courseFaculty?: boolean;
+  courseId?: string | null;
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -118,6 +121,8 @@ export default function FacultyDashboardPage() {
   const [faculty, setFaculty] = useState<FacultySession>(
     HARDCODED_FACULTY[0]
   );
+  const isCourseFaculty =
+    faculty.courseFaculty === true || faculty.role === "Course Faculty";
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [pwChangeError, setPwChangeError] = useState("");
@@ -139,6 +144,11 @@ export default function FacultyDashboardPage() {
     DEFAULT_EXAM_SESSIONS
   );
   const [datesSaved, setDatesSaved] = useState(false);
+  const [isPublishingDates, setIsPublishingDates] = useState(false);
+  const [isLoadingExamSettings, setIsLoadingExamSettings] = useState(true);
+  const [isSwitchingMonth, setIsSwitchingMonth] = useState(false);
+  const monthSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [appDateError, setAppDateError] = useState("");
 
   // Add Month Picker Modal state
   const [showAddMonthModal, setShowAddMonthModal] = useState(false);
@@ -150,6 +160,7 @@ export default function FacultyDashboardPage() {
   const [scholarshipDeadline, setScholarshipDeadline] = useState("2027-04-30");
   const [docsCutoff, setDocsCutoff] = useState("2027-06-15");
   const [appSaved, setAppSaved] = useState(false);
+  const [isSavingAppDates, setIsSavingAppDates] = useState(false);
 
   // Shared applicants & centered file inspector modal state
   const [applicants, setApplicants] = useState<SharedApplicant[]>(
@@ -207,14 +218,32 @@ export default function FacultyDashboardPage() {
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {
       const rawFac = sessionStorage.getItem("jdjs_faculty");
+      let facIsCourse = false;
+      let facEmail = "";
       if (rawFac) {
         try {
-          setFaculty(JSON.parse(rawFac) as FacultySession);
+          const parsedFac = JSON.parse(rawFac) as FacultySession;
+          setFaculty(parsedFac);
+          facIsCourse =
+            parsedFac.courseFaculty === true ||
+            parsedFac.role === "Course Faculty";
+          facEmail = (parsedFac.email ?? "").trim().toLowerCase();
         } catch {
           // fallback
         }
       }
-      const rawMonths = localStorage.getItem("jdjs_exam_months");
+      const courseStorageSuffix = facEmail ? `_${facEmail}` : "";
+      const monthsStorageKey = facIsCourse
+        ? `jdjs_course_faculty_exam_months${courseStorageSuffix}`
+        : "jdjs_exam_months";
+      const sessionsStorageKey = facIsCourse
+        ? `jdjs_course_faculty_exam_sessions${courseStorageSuffix}`
+        : "jdjs_exam_sessions";
+      const appDatesStorageKey = facIsCourse
+        ? `jdjs_course_faculty_app_dates${courseStorageSuffix}`
+        : "jdjs_app_dates";
+
+      const rawMonths = localStorage.getItem(monthsStorageKey);
       if (rawMonths) {
         try {
           setExamMonths(JSON.parse(rawMonths) as ExamMonth[]);
@@ -222,7 +251,7 @@ export default function FacultyDashboardPage() {
           // fallback
         }
       }
-      const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+      const rawSessions = localStorage.getItem(sessionsStorageKey);
       if (rawSessions) {
         try {
           setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
@@ -230,7 +259,7 @@ export default function FacultyDashboardPage() {
           // fallback
         }
       }
-      const rawAppDates = localStorage.getItem("jdjs_app_dates");
+      const rawAppDates = localStorage.getItem(appDatesStorageKey);
       if (rawAppDates) {
         try {
           const parsed = JSON.parse(rawAppDates) as Record<string, string>;
@@ -345,7 +374,15 @@ export default function FacultyDashboardPage() {
         .catch(() => {});
 
       // Hydrate from Supabase exam_settings
-      fetch("/api/exam-settings", { cache: "no-store" })
+      const settingsParams = new URLSearchParams();
+      if (facIsCourse) {
+        settingsParams.set("forCourseFaculty", "true");
+        if (facEmail) settingsParams.set("facultyEmail", facEmail);
+      }
+      const settingsQuery = settingsParams.toString();
+      fetch(`/api/exam-settings${settingsQuery ? `?${settingsQuery}` : ""}`, {
+        cache: "no-store",
+      })
         .then(async (res) => {
           if (!res.ok) return;
           const json = (await res.json()) as {
@@ -356,46 +393,145 @@ export default function FacultyDashboardPage() {
           const loadedMonths =
             Array.isArray(json.examMonths) && json.examMonths.length > 0
               ? json.examMonths
+              : facIsCourse
+              ? DEFAULT_EXAM_MONTHS.map((m) => ({
+                  ...m,
+                  availableDays: [],
+                  dateSessions: {},
+                }))
               : DEFAULT_EXAM_MONTHS;
           const computedDefault =
             computeAutoReleaseDateFromMonths(loadedMonths) ?? "";
           setDefaultCourseDeadline(computedDefault);
-          if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
+          const resolvedDeadline =
+            json.appDates?.courseFacultyDeadline || computedDefault;
+
+          if (facIsCourse) {
+            const dl = resolvedDeadline ? new Date(resolvedDeadline) : null;
+            const validDl = dl && !Number.isNaN(dl.getTime()) ? dl : null;
+            let normalized = loadedMonths;
+            if (validDl) {
+              const dlYm = validDl.getFullYear() * 12 + validDl.getMonth();
+              const dlDay = validDl.getDate();
+              normalized = normalized
+                .filter((m) => m.year * 12 + m.monthIndex >= dlYm)
+                .map((m) =>
+                  m.year * 12 + m.monthIndex === dlYm
+                    ? {
+                        ...m,
+                        availableDays: m.availableDays.filter((d) => d > dlDay),
+                      }
+                    : m
+                );
+              const hasDlMonth = normalized.some(
+                (m) => m.year * 12 + m.monthIndex === dlYm
+              );
+              if (!hasDlMonth) {
+                normalized = [
+                  ...normalized,
+                  buildExamMonth(validDl.getFullYear(), validDl.getMonth()),
+                ].sort(
+                  (a, b) =>
+                    a.year * 12 + a.monthIndex - (b.year * 12 + b.monthIndex)
+                );
+              }
+            }
+            setExamMonths(normalized);
+            if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
+              localStorage.setItem(
+                monthsStorageKey,
+                JSON.stringify(normalized)
+              );
+            }
+          } else if (
+            Array.isArray(json.examMonths) &&
+            json.examMonths.length > 0
+          ) {
             setExamMonths(json.examMonths);
             localStorage.setItem(
-              "jdjs_exam_months",
+              monthsStorageKey,
               JSON.stringify(json.examMonths)
             );
           }
           if (json.sessions) {
             setSessions(json.sessions);
             localStorage.setItem(
-              "jdjs_exam_sessions",
+              sessionsStorageKey,
               JSON.stringify(json.sessions)
             );
           }
           if (json.appDates) {
-            if (json.appDates.start) setAppStart(json.appDates.start);
-            if (json.appDates.end) setAppEnd(json.appDates.end);
+            const minCourseDateStr = (() => {
+              if (!facIsCourse || !resolvedDeadline) return "";
+              const dl = new Date(resolvedDeadline);
+              if (Number.isNaN(dl.getTime())) return "";
+              const nextDay = new Date(
+                dl.getFullYear(),
+                dl.getMonth(),
+                dl.getDate() + 1
+              );
+              const pad = (n: number) => String(n).padStart(2, "0");
+              return `${nextDay.getFullYear()}-${pad(nextDay.getMonth() + 1)}-${pad(nextDay.getDate())}`;
+            })();
+            const clampForCourse = (val: string) =>
+              minCourseDateStr && val < minCourseDateStr
+                ? minCourseDateStr
+                : val;
+
+            if (json.appDates.start) {
+              setAppStart(clampForCourse(json.appDates.start));
+            } else if (minCourseDateStr) {
+              setAppStart((prev) => clampForCourse(prev));
+            }
+            if (json.appDates.end) {
+              setAppEnd(clampForCourse(json.appDates.end));
+            } else if (minCourseDateStr) {
+              setAppEnd((prev) => clampForCourse(prev));
+            }
             if (json.appDates.scholarshipDeadline) {
-              setScholarshipDeadline(json.appDates.scholarshipDeadline);
+              setScholarshipDeadline(
+                clampForCourse(json.appDates.scholarshipDeadline)
+              );
+            } else if (minCourseDateStr) {
+              setScholarshipDeadline((prev) => clampForCourse(prev));
             }
             if (json.appDates.docsCutoff) {
-              setDocsCutoff(json.appDates.docsCutoff);
+              setDocsCutoff(clampForCourse(json.appDates.docsCutoff));
+            } else if (minCourseDateStr) {
+              setDocsCutoff((prev) => clampForCourse(prev));
             }
-            setCourseSubmissionDeadline(
-              json.appDates.courseFacultyDeadline || computedDefault
-            );
+            setCourseSubmissionDeadline(resolvedDeadline);
             localStorage.setItem(
-              "jdjs_app_dates",
+              appDatesStorageKey,
               JSON.stringify(json.appDates)
             );
-          } else if (computedDefault) {
-            setCourseSubmissionDeadline(computedDefault);
+          } else if (resolvedDeadline) {
+            setCourseSubmissionDeadline(resolvedDeadline);
+            if (facIsCourse) {
+              const dl = new Date(resolvedDeadline);
+              if (!Number.isNaN(dl.getTime())) {
+                const nextDay = new Date(
+                  dl.getFullYear(),
+                  dl.getMonth(),
+                  dl.getDate() + 1
+                );
+                const pad = (n: number) => String(n).padStart(2, "0");
+                const minStr = `${nextDay.getFullYear()}-${pad(nextDay.getMonth() + 1)}-${pad(nextDay.getDate())}`;
+                setAppStart((prev) => (prev < minStr ? minStr : prev));
+                setAppEnd((prev) => (prev < minStr ? minStr : prev));
+                setScholarshipDeadline((prev) =>
+                  prev < minStr ? minStr : prev
+                );
+                setDocsCutoff((prev) => (prev < minStr ? minStr : prev));
+              }
+            }
           }
         })
         .catch(() => {
           // keep localStorage fallback if offline
+        })
+        .finally(() => {
+          setIsLoadingExamSettings(false);
         });
     });
     return () => cancelAnimationFrame(rafId);
@@ -437,7 +573,52 @@ export default function FacultyDashboardPage() {
     };
   }, [searchQuery, activeTab]);
 
-  const currentMonth = examMonths[monthIdx];
+  const safeMonthIdx = Math.min(monthIdx, Math.max(0, examMonths.length - 1));
+  const currentMonth = examMonths[safeMonthIdx] ?? examMonths[0];
+
+  const validCourseDeadline = (() => {
+    if (!isCourseFaculty || !courseSubmissionDeadline) return null;
+    const d = new Date(courseSubmissionDeadline);
+    return Number.isNaN(d.getTime()) ? null : d;
+  })();
+
+  const minCourseAppDate = (() => {
+    if (!validCourseDeadline) return "";
+    const nextDay = new Date(
+      validCourseDeadline.getFullYear(),
+      validCourseDeadline.getMonth(),
+      validCourseDeadline.getDate() + 1
+    );
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${nextDay.getFullYear()}-${pad(nextDay.getMonth() + 1)}-${pad(nextDay.getDate())}`;
+  })();
+
+  const handleSwitchMonth = (idx: number) => {
+    if (monthSwitchTimerRef.current) {
+      clearTimeout(monthSwitchTimerRef.current);
+    }
+    setIsSwitchingMonth(true);
+    setMonthIdx(idx);
+    setFocusedDay(null);
+    monthSwitchTimerRef.current = setTimeout(() => {
+      setIsSwitchingMonth(false);
+    }, 180);
+  };
+
+  const isOnOrBeforeCourseDeadline = (
+    year: number,
+    monthIndex: number,
+    day: number
+  ) => {
+    if (!validCourseDeadline) return false;
+    const dlYear = validCourseDeadline.getFullYear();
+    const dlMonth = validCourseDeadline.getMonth();
+    const dlDay = validCourseDeadline.getDate();
+    if (year < dlYear) return true;
+    if (year === dlYear && monthIndex < dlMonth) return true;
+    if (year === dlYear && monthIndex === dlMonth && day <= dlDay) return true;
+    return false;
+  };
 
   const isDayWithinAppWindow = (year: number, monthIndex: number, day: number) => {
     const d = new Date(year, monthIndex, day);
@@ -447,6 +628,12 @@ export default function FacultyDashboardPage() {
   };
 
   const isMonthWithinAppWindow = (year: number, monthIndex: number) => {
+    if (validCourseDeadline) {
+      const dlYm =
+        validCourseDeadline.getFullYear() * 12 +
+        validCourseDeadline.getMonth();
+      if (year * 12 + monthIndex < dlYm) return false;
+    }
     const monthStart = new Date(year, monthIndex, 1);
     const monthEnd = new Date(year, monthIndex + 1, 0);
     const start = new Date(`${appStart}T00:00:00`);
@@ -456,6 +643,15 @@ export default function FacultyDashboardPage() {
 
   const toggleExamDay = (day: number) => {
     if (!isDayWithinAppWindow(currentMonth.year, currentMonth.monthIndex, day)) {
+      return;
+    }
+    if (
+      isOnOrBeforeCourseDeadline(
+        currentMonth.year,
+        currentMonth.monthIndex,
+        day
+      )
+    ) {
       return;
     }
     const alreadyExists = currentMonth.availableDays.includes(day);
@@ -542,38 +738,86 @@ export default function FacultyDashboardPage() {
   };
 
   const handlePublishExamDates = async () => {
-    localStorage.setItem("jdjs_exam_months", JSON.stringify(examMonths));
-    localStorage.setItem("jdjs_exam_sessions", JSON.stringify(sessions));
+    setIsPublishingDates(true);
+    const facEmail = (faculty.email ?? "").trim().toLowerCase();
+    const courseStorageSuffix = facEmail ? `_${facEmail}` : "";
+    localStorage.setItem(
+      isCourseFaculty
+        ? `jdjs_course_faculty_exam_months${courseStorageSuffix}`
+        : "jdjs_exam_months",
+      JSON.stringify(examMonths)
+    );
+    localStorage.setItem(
+      isCourseFaculty
+        ? `jdjs_course_faculty_exam_sessions${courseStorageSuffix}`
+        : "jdjs_exam_sessions",
+      JSON.stringify(sessions)
+    );
     try {
       const res = await fetch("/api/exam-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ examMonths, sessions }),
+        body: JSON.stringify({
+          examMonths,
+          sessions,
+          forCourseFaculty: isCourseFaculty,
+          facultyEmail: facEmail || undefined,
+        }),
       });
       if (res.ok) setDatesSaved(true);
     } catch {
       setDatesSaved(true);
+    } finally {
+      setIsPublishingDates(false);
     }
   };
 
   const handleSaveAppDates = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setAppDateError("");
+    if (
+      isCourseFaculty &&
+      minCourseAppDate &&
+      (appStart < minCourseAppDate ||
+        appEnd < minCourseAppDate ||
+        scholarshipDeadline < minCourseAppDate ||
+        docsCutoff < minCourseAppDate)
+    ) {
+      setAppDateError(
+        `Course Faculty application dates must start after the Test Submission Deadline (earliest allowed: ${minCourseAppDate}).`
+      );
+      return;
+    }
+    setIsSavingAppDates(true);
+    const facEmail = (faculty.email ?? "").trim().toLowerCase();
+    const courseStorageSuffix = facEmail ? `_${facEmail}` : "";
     const appDates = {
       start: appStart,
       end: appEnd,
       scholarshipDeadline,
       docsCutoff,
     };
-    localStorage.setItem("jdjs_app_dates", JSON.stringify(appDates));
+    localStorage.setItem(
+      isCourseFaculty
+        ? `jdjs_course_faculty_app_dates${courseStorageSuffix}`
+        : "jdjs_app_dates",
+      JSON.stringify(appDates)
+    );
     try {
       const res = await fetch("/api/exam-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ appDates }),
+        body: JSON.stringify({
+          appDates,
+          forCourseFaculty: isCourseFaculty,
+          facultyEmail: facEmail || undefined,
+        }),
       });
       if (res.ok) setAppSaved(true);
     } catch {
       setAppSaved(true);
+    } finally {
+      setIsSavingAppDates(false);
     }
   };
 
@@ -1829,17 +2073,19 @@ export default function FacultyDashboardPage() {
             >
               Admission Forms
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("course-exams")}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
-                activeTab === "course-exams"
-                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
-                  : "text-white/80 hover:bg-white/10"
-              }`}
-            >
-              Course Faculty Exams
-            </button>
+            {!isCourseFaculty && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("course-exams")}
+                className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                  activeTab === "course-exams"
+                    ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                    : "text-white/80 hover:bg-white/10"
+                }`}
+              >
+                Course Faculty Exams
+              </button>
+            )}
           </nav>
         </div>
 
@@ -1933,34 +2179,86 @@ export default function FacultyDashboardPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
                   <div>
                     <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                      Faculty Schedule Control
+                      {isCourseFaculty
+                        ? "Course Schedule Control"
+                        : "Faculty Schedule Control"}
                     </p>
                     <h1 className="mt-1 font-serif text-2xl sm:text-3xl font-semibold text-[#132337]">
-                      Configure Official Exam Dates &amp; Sessions
+                      {isCourseFaculty
+                        ? "Configure Course Exam Dates & Sessions"
+                        : "Configure Official Exam Dates & Sessions"}
                     </h1>
                     <p className="mt-1 text-xs text-[#132337]/65">
-                      Exam dates are synced to your Application Period ({appStart}{" "}
-                      to {appEnd}). Publishing updates the Student Exam
-                      Calendar.
+                      {isCourseFaculty
+                        ? `Course exam dates are synced to your Course Application Period (${appStart} to ${appEnd}). Publishing updates your Course Exam Schedule.`
+                        : `Exam dates are synced to your Application Period (${appStart} to ${appEnd}). Publishing updates the Student Exam Calendar.`}
                     </p>
                   </div>
                   <button
                     type="button"
+                    disabled={datesSaved || isPublishingDates}
                     onClick={handlePublishExamDates}
-                    className="shrink-0 rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2.5 text-xs font-semibold transition-colors cursor-pointer"
+                    className="shrink-0 rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 disabled:cursor-not-allowed text-white px-5 py-2.5 text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    Publish Exam Dates
+                    {isPublishingDates
+                      ? "Publishing..."
+                      : datesSaved
+                      ? isCourseFaculty
+                        ? "Course Exam Dates Published"
+                        : "Exam Dates Published"
+                      : isCourseFaculty
+                      ? "Publish Course Exam Dates"
+                      : "Publish Exam Dates"}
                   </button>
                 </div>
 
                 {datesSaved && (
                   <div className="mt-5 rounded-xl bg-[#132337] text-white px-5 py-3 text-xs font-medium border-l-4 border-[#d4a037]">
-                    Exam dates and session times published! Students can now
-                    select them on their Exam Calendar.
+                    {isCourseFaculty
+                      ? "Course exam dates and session times published for your program!"
+                      : "Exam dates and session times published! Students can now select them on their Exam Calendar."}
                   </div>
                 )}
 
                 <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {isLoadingExamSettings ? (
+                    <>
+                      <div className="lg:col-span-8 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb] animate-pulse">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                          <div className="h-7 w-40 rounded-md bg-[#132337]/10" />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {Array.from({ length: 5 }).map((_, idx) => (
+                              <div
+                                key={idx}
+                                className="h-7 w-16 rounded-md bg-[#132337]/10"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-7 gap-1.5 mb-2">
+                          {WEEKDAYS.map((day) => (
+                            <div
+                              key={day}
+                              className="h-6 rounded bg-[#132337]/5"
+                            />
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-7 gap-1.5">
+                          {Array.from({ length: 35 }).map((_, idx) => (
+                            <div
+                              key={idx}
+                              className="h-11 rounded-lg bg-[#132337]/10"
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <div className="lg:col-span-4 space-y-4 animate-pulse">
+                        <div className="rounded-xl bg-[#132337]/15 p-5 h-32" />
+                        <div className="rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb] h-48" />
+                      </div>
+                    </>
+                  ) : (
+                    <>
                   <div className="lg:col-span-8 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                       <h2 className="font-serif text-xl font-semibold text-[#132337]">
@@ -1978,10 +2276,7 @@ export default function FacultyDashboardPage() {
                           >
                             <button
                               type="button"
-                              onClick={() => {
-                                setMonthIdx(idx);
-                                setFocusedDay(null);
-                              }}
+                              onClick={() => handleSwitchMonth(idx)}
                               className="px-3 py-1.5 cursor-pointer"
                             >
                               {m.label.split(" ")[0]}
@@ -2021,7 +2316,14 @@ export default function FacultyDashboardPage() {
                       {leadingBlanks.map((_, i) => (
                         <div key={`blank-${i}`} className="h-11 rounded-lg" />
                       ))}
-                      {monthDays.map((day) => {
+                      {isSwitchingMonth
+                        ? monthDays.map((day) => (
+                            <div
+                              key={`skel-${day}`}
+                              className="h-11 rounded-lg bg-[#132337]/10 animate-pulse"
+                            />
+                          ))
+                        : monthDays.map((day) => {
                         const inWindow = isDayWithinAppWindow(
                           currentMonth.year,
                           currentMonth.monthIndex,
@@ -2029,14 +2331,37 @@ export default function FacultyDashboardPage() {
                         );
                         const isEnabled =
                           currentMonth.availableDays.includes(day);
+                        const isCourseDeadlineDay = Boolean(
+                          validCourseDeadline &&
+                            validCourseDeadline.getFullYear() ===
+                              currentMonth.year &&
+                            validCourseDeadline.getMonth() ===
+                              currentMonth.monthIndex &&
+                            validCourseDeadline.getDate() === day
+                        );
+                        const isBlockedByDeadline = isOnOrBeforeCourseDeadline(
+                          currentMonth.year,
+                          currentMonth.monthIndex,
+                          day
+                        );
+                        const isDisabled = !inWindow || isBlockedByDeadline;
                         return (
                           <button
                             key={day}
                             type="button"
-                            disabled={!inWindow}
+                            disabled={isDisabled}
                             onClick={() => toggleExamDay(day)}
+                            title={
+                              isCourseDeadlineDay
+                                ? "Test Submission Deadline"
+                                : isBlockedByDeadline
+                                ? "Cannot schedule before Test Submission Deadline"
+                                : undefined
+                            }
                             className={`h-11 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
-                              !inWindow
+                              isCourseDeadlineDay
+                                ? "bg-red-600 text-white ring-2 ring-red-300 cursor-not-allowed opacity-90"
+                                : isDisabled
                                 ? "bg-gray-100 text-gray-300 border border-transparent cursor-not-allowed"
                                 : isEnabled
                                 ? "bg-[#132337] text-white ring-2 ring-[#d4a037] cursor-pointer"
@@ -2044,13 +2369,37 @@ export default function FacultyDashboardPage() {
                             }`}
                           >
                             <span>{day}</span>
-                            {isEnabled && inWindow && (
-                              <span className="h-1 w-1 rounded-full bg-[#d4a037] mt-0.5" />
+                            {isCourseDeadlineDay ? (
+                              <span className="h-1 w-1 rounded-full bg-white mt-0.5" />
+                            ) : (
+                              isEnabled &&
+                              !isDisabled && (
+                                <span className="h-1 w-1 rounded-full bg-[#d4a037] mt-0.5" />
+                              )
                             )}
                           </button>
                         );
                       })}
                     </div>
+                    {isCourseFaculty && courseSubmissionDeadline && (() => {
+                      const d = new Date(courseSubmissionDeadline);
+                      if (Number.isNaN(d.getTime())) return null;
+                      return (
+                        <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                          <span className="h-2.5 w-2.5 rounded-full bg-red-600 shrink-0" />
+                          <span>
+                            <strong>Test Submission Deadline:</strong>{" "}
+                            {d.toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                              hour: "numeric",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Right Side: Active Dates + Morning / Afternoon Sessions */}
@@ -2174,21 +2523,27 @@ export default function FacultyDashboardPage() {
                       </div>
                     </div>
                   </div>
+                    </>
+                  )}
                 </div>
               </section>
 
               {/* Application Dates Section Under Exam Calendar */}
               <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
                 <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                  Admissions Window &amp; Deadlines
+                  {isCourseFaculty
+                    ? "Course Window & Deadlines"
+                    : "Admissions Window & Deadlines"}
                 </p>
                 <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
-                  AY 2027–2028 Application Dates
+                  {isCourseFaculty
+                    ? "Course Exam Application Dates"
+                    : "AY 2027–2028 Application Dates"}
                 </h2>
                 <p className="mt-1 text-xs text-[#132337]/65">
-                  Configure the application period, merit scholarship deadline,
-                  and document submission cutoff. Exam calendar months and dates
-                  sync automatically with this window.
+                  {isCourseFaculty
+                    ? "Configure your course exam application period, scholarship deadline, and document submission cutoff. Course exam calendar months and dates sync automatically with this window."
+                    : "Configure the application period, merit scholarship deadline, and document submission cutoff. Exam calendar months and dates sync automatically with this window."}
                 </p>
 
                 <form onSubmit={handleSaveAppDates} className="mt-6 space-y-5">
@@ -2200,10 +2555,12 @@ export default function FacultyDashboardPage() {
                       <input
                         required
                         type="date"
+                        min={minCourseAppDate || undefined}
                         value={appStart}
                         onChange={(e) => {
                           setAppStart(e.target.value);
                           setAppSaved(false);
+                          setAppDateError("");
                         }}
                         className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
                       />
@@ -2215,10 +2572,12 @@ export default function FacultyDashboardPage() {
                       <input
                         required
                         type="date"
+                        min={minCourseAppDate || undefined}
                         value={appEnd}
                         onChange={(e) => {
                           setAppEnd(e.target.value);
                           setAppSaved(false);
+                          setAppDateError("");
                         }}
                         className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
                       />
@@ -2230,10 +2589,12 @@ export default function FacultyDashboardPage() {
                       <input
                         required
                         type="date"
+                        min={minCourseAppDate || undefined}
                         value={scholarshipDeadline}
                         onChange={(e) => {
                           setScholarshipDeadline(e.target.value);
                           setAppSaved(false);
+                          setAppDateError("");
                         }}
                         className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
                       />
@@ -2245,15 +2606,23 @@ export default function FacultyDashboardPage() {
                       <input
                         required
                         type="date"
+                        min={minCourseAppDate || undefined}
                         value={docsCutoff}
                         onChange={(e) => {
                           setDocsCutoff(e.target.value);
                           setAppSaved(false);
+                          setAppDateError("");
                         }}
                         className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
                       />
                     </div>
                   </div>
+
+                  {appDateError && (
+                    <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-xs font-medium">
+                      {appDateError}
+                    </div>
+                  )}
 
                   {appSaved && (
                     <div className="rounded-xl bg-[#132337] text-white px-4 py-3 text-xs font-medium border-l-4 border-[#d4a037]">
@@ -2263,9 +2632,14 @@ export default function FacultyDashboardPage() {
 
                   <button
                     type="submit"
-                    className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                    disabled={appSaved || isSavingAppDates}
+                    className="rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 disabled:cursor-not-allowed text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
                   >
-                    Save Application Dates
+                    {isSavingAppDates
+                      ? "Saving..."
+                      : appSaved
+                      ? "Application Dates Saved"
+                      : "Save Application Dates"}
                   </button>
                 </form>
               </section>
@@ -2439,7 +2813,7 @@ export default function FacultyDashboardPage() {
 
           {activeTab === "admission-test" && <AdmissionTestBuilder />}
 
-          {activeTab === "course-exams" && (
+          {activeTab === "course-exams" && !isCourseFaculty && (
             <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6">
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-[#132337]/10">
                 <div>

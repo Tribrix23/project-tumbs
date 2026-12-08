@@ -10,7 +10,7 @@ export async function GET(req: Request) {
     const supabase = getSupabaseAdmin();
     let query = supabase
       .from("admission_tests")
-      .select("id, title, subject, status, is_active, config, updated_at")
+      .select("id, title, subject, status, is_active, created_by, config, updated_at")
       .eq("is_active", true)
       .order("updated_at", { ascending: false });
 
@@ -38,6 +38,7 @@ export async function GET(req: Request) {
         shuffleQuestions: cfg.shuffleQuestions ?? false,
         showScoreImmediately: cfg.showScoreImmediately ?? false,
         questions: Array.isArray(cfg.questions) ? cfg.questions : [],
+        createdBy: row.created_by ?? cfg.createdBy ?? undefined,
         updatedAt: row.updated_at ?? cfg.updatedAt ?? new Date().toISOString(),
       };
     });
@@ -64,6 +65,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       test?: AdmissionTest;
       tests?: AdmissionTest[];
+      createdBy?: string;
     };
 
     const list = body.tests ?? (body.test ? [body.test] : []);
@@ -76,15 +78,23 @@ export async function POST(req: Request) {
 
     const supabase = getSupabaseAdmin();
     const now = new Date().toISOString();
-    const rows = list.map((t) => ({
-      id: t.id,
-      title: t.title || "Untitled Test",
-      subject: t.subject || "General Admissions",
-      status: t.status === "published" ? "published" : "draft",
-      is_active: true,
-      config: { ...t, updatedAt: now },
-      updated_at: now,
-    }));
+    const rows = list.map((t) => {
+      const createdBy = t.createdBy ?? body.createdBy ?? null;
+      return {
+        id: t.id,
+        title: t.title || "Untitled Test",
+        subject: t.subject || "General Admissions",
+        status: t.status === "published" ? "published" : "draft",
+        is_active: true,
+        created_by: createdBy,
+        config: {
+          ...t,
+          ...(createdBy ? { createdBy } : {}),
+          updatedAt: now,
+        },
+        updated_at: now,
+      };
+    });
 
     const { error } = await supabase
       .from("admission_tests")

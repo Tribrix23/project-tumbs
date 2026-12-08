@@ -405,7 +405,8 @@ export async function sendExamResultEmail(params: {
           .join("")
       : `<li style="margin:6px 0;font-size:13px;color:#334155;line-height:1.6;">
           Your current GPA (<strong>${gpaStr}</strong>) is below the minimum cut-off for the listed degree programs.
-          You may consider applying for entry-level programs such as <strong>AB Communication (Min GPA: 2.00)</strong>, <strong>BS Information Technology (Min GPA: 2.20)</strong>, or <strong>BS Business Administration (Min GPA: 2.20)</strong>, or <strong>retake the entrance examination</strong> by signing in to your Student Portal account or taking the <strong>physical examination</strong> on the scheduled exam date.
+          Please note that you <strong>cannot retake the entrance examination until next academic year</strong>.
+          However, having a low GPA does not automatically stop you from entering JDJS University—please <strong>stay tuned as the Office of Admissions may still call you</strong> for further evaluation, though admission will be competitive and difficult so please keep realistic expectations.
         </li>`;
 
   const statusBadge = params.qualified

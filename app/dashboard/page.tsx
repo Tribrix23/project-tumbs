@@ -184,6 +184,8 @@ export default function DashboardPage() {
     DEFAULT_EXAM_SESSIONS
   );
   const [monthIdx, setMonthIdx] = useState(0);
+  const [isSwitchingMonth, setIsSwitchingMonth] = useState(false);
+  const monthSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(17);
   const [, setSelectedTime] = useState<string>(
     `${DEFAULT_EXAM_SESSIONS.morningTime} (Morning Session)`
@@ -681,8 +683,15 @@ export default function DashboardPage() {
   );
 
   const handleMonthChange = (nextIdx: number) => {
+    if (monthSwitchTimerRef.current) {
+      clearTimeout(monthSwitchTimerRef.current);
+    }
+    setIsSwitchingMonth(true);
     setMonthIdx(nextIdx);
     setSelectedDay(examMonths[nextIdx].availableDays[0] ?? 1);
+    monthSwitchTimerRef.current = setTimeout(() => {
+      setIsSwitchingMonth(false);
+    }, 180);
   };
 
   const confirmLogout = () => {
@@ -895,7 +904,14 @@ export default function DashboardPage() {
             {leadingBlanks.map((_, i) => (
               <div key={`blank-${i}`} className="h-11 rounded-lg" />
             ))}
-            {monthDays.map((day) => {
+            {isSwitchingMonth
+              ? monthDays.map((day) => (
+                  <div
+                    key={`skel-${day}`}
+                    className="h-11 rounded-lg bg-[#132337]/10 animate-pulse"
+                  />
+                ))
+              : monthDays.map((day) => {
               const isAvailable = currentMonth.availableDays.includes(day);
               const isSelected = selectedDay === day && isAvailable;
               return (
