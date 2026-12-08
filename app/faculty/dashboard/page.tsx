@@ -18,6 +18,7 @@ import {
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
 import { evaluatePassword } from "@/lib/password-rules";
+import { PasswordInput } from "@/app/components/PasswordInput";
 
 interface FacultySession extends HardcodedFaculty {
   id?: string;
@@ -55,47 +56,6 @@ function buildExamMonth(year: number, monthIndex: number): ExamMonth {
   };
 }
 
-const FACULTY_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: "f1",
-    title: "New Document Submission",
-    message:
-      "John David L. Perez uploaded 6 required Philippine college admission documents.",
-    timeAgo: "2m ago",
-    unread: true,
-  },
-  {
-    id: "f2",
-    title: "Exam Slot Selected",
-    message:
-      "John David L. Perez selected an entrance exam schedule for AY 2027–2028.",
-    timeAgo: "15m ago",
-    unread: true,
-  },
-  {
-    id: "f3",
-    title: "Scholarship Quota Reminder",
-    message: "Merit Scholarship screening batch closes on May 31, 2027.",
-    timeAgo: "1h ago",
-    unread: true,
-  },
-  {
-    id: "f4",
-    title: "Registrar Sync Complete",
-    message: "AY 2027–2028 Term 1 degree program capacities updated.",
-    timeAgo: "3h ago",
-    unread: false,
-  },
-  {
-    id: "f5",
-    title: "Testing Hall A Reserved",
-    message:
-      "Main Campus Testing Hall A confirmed for April–July Saturday exams.",
-    timeAgo: "1d ago",
-    unread: false,
-  },
-];
-
 const DOC_LABELS: Record<string, string> = {
   form138: "Form 138 (SHS Report Card)",
   form137: "Form 137 / SF10 (Permanent Record)",
@@ -105,6 +65,12 @@ const DOC_LABELS: Record<string, string> = {
   shsDiploma: "SHS Diploma / Certificate of Graduation",
 };
 
+interface SharedApplicantDoc {
+  fileName?: string;
+  url?: string;
+  contentType?: string;
+}
+
 interface SharedApplicant {
   id: string;
   firstName: string;
@@ -112,9 +78,33 @@ interface SharedApplicant {
   lastName: string;
   email: string;
   mobile: string;
+  dob?: string;
+  sex?: string;
   intake: string;
   program: string;
   status: string;
+  addressInfo?: {
+    currentAddress?: Record<string, string>;
+    permanentAddress?: Record<string, string>;
+    birthAddress?: Record<string, string>;
+  } | null;
+  familyInfo?: Record<string, string | boolean> | null;
+  elementaryBackground?: Record<string, string> | null;
+  shsBackground?: Record<string, string> | null;
+  documents?: Record<string, SharedApplicantDoc>;
+}
+
+function formatFacAddress(addr?: Record<string, string> | null): string {
+  if (!addr || typeof addr !== "object") return "—";
+  const parts = [
+    addr.street?.trim(),
+    addr.barangay?.trim() ? `Brgy. ${addr.barangay.trim()}` : "",
+    addr.city?.trim(),
+    addr.province?.trim(),
+    addr.zipCode?.trim(),
+    addr.country?.trim(),
+  ].filter(Boolean);
+  return parts.join(", ") || "—";
 }
 
 export default function FacultyDashboardPage() {
@@ -131,12 +121,14 @@ export default function FacultyDashboardPage() {
     "exam-dates" | "applicants" | "admission-test"
   >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
+  const [isSearchingApplicants, setIsSearchingApplicants] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Exam schedule & sessions state
   const [examMonths, setExamMonths] =
     useState<ExamMonth[]>(DEFAULT_EXAM_MONTHS);
   const [monthIdx, setMonthIdx] = useState(0);
+  const [focusedDay, setFocusedDay] = useState<number | null>(null);
   const [sessions, setSessions] = useState<ExamSessionConfig>(
     DEFAULT_EXAM_SESSIONS
   );
@@ -170,6 +162,27 @@ export default function FacultyDashboardPage() {
   >({});
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
   const [inspectedDocKey, setInspectedDocKey] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<"documents" | "info">(
+    "documents"
+  );
+  const [problemMode, setProblemMode] = useState(false);
+  const [selectedProblemDocs, setSelectedProblemDocs] = useState<string[]>([]);
+  const [problemMessage, setProblemMessage] = useState("");
+  const [isSendingProblem, setIsSendingProblem] = useState(false);
+  const [problemFeedback, setProblemFeedback] = useState("");
+  const [problemSuccess, setProblemSuccess] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<
+    "All" | "For Verification" | "Waiting to be Updated" | "Verified & Approved"
+  >("All");
+  const [facultyNotifications, setFacultyNotifications] = useState<
+    NotificationItem[]
+  >([]);
+  const [isLoadingFacultyNotifs, setIsLoadingFacultyNotifs] = useState(true);
+  const [zoomedDocPreview, setZoomedDocPreview] = useState<{
+    title: string;
+    fileName: string;
+    url: string;
+  } | null>(null);
 
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {
@@ -257,6 +270,35 @@ export default function FacultyDashboardPage() {
         }
       }
 
+      // Hydrate notifications from Supabase
+      fetch("/api/notifications", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            notifications?: NotificationItem[];
+          };
+          if (Array.isArray(json.notifications)) {
+            setFacultyNotifications(json.notifications);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setIsLoadingFacultyNotifs(false));
+
+      // Hydrate real applicants + uploaded documents from Supabase
+      fetch("/api/faculty/applicants", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            applicants?: SharedApplicant[];
+          };
+          if (Array.isArray(json.applicants) && json.applicants.length > 0) {
+            setApplicants(json.applicants);
+          }
+        })
+        .catch(() => {
+          // keep fallback if offline
+        });
+
       // Hydrate from Supabase exam_settings
       fetch("/api/exam-settings", { cache: "no-store" })
         .then(async (res) => {
@@ -302,6 +344,42 @@ export default function FacultyDashboardPage() {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  // Debounced server-side indexed search when typing in Applicant Review Queue
+  useEffect(() => {
+    if (activeTab !== "applicants") return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setIsSearchingApplicants(true);
+      const q = searchQuery.trim();
+      const url = q
+        ? `/api/faculty/applicants?q=${encodeURIComponent(q)}`
+        : "/api/faculty/applicants";
+      fetch(url, { cache: "no-store", signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            applicants?: SharedApplicant[];
+          };
+          if (Array.isArray(json.applicants)) {
+            setApplicants(json.applicants);
+          }
+        })
+        .catch(() => {
+          // ignore abort or transient network error
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsSearchingApplicants(false);
+          }
+        });
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, activeTab]);
+
   const currentMonth = examMonths[monthIdx];
 
   const isDayWithinAppWindow = (year: number, monthIndex: number, day: number) => {
@@ -323,6 +401,7 @@ export default function FacultyDashboardPage() {
     if (!isDayWithinAppWindow(currentMonth.year, currentMonth.monthIndex, day)) {
       return;
     }
+    const alreadyExists = currentMonth.availableDays.includes(day);
     setDatesSaved(false);
     setExamMonths((prev) =>
       prev.map((m, idx) => {
@@ -331,9 +410,56 @@ export default function FacultyDashboardPage() {
         const updated = exists
           ? m.availableDays.filter((d) => d !== day)
           : [...m.availableDays, day].sort((a, b) => a - b);
-        return { ...m, availableDays: updated };
+        const nextDateSessions = { ...(m.dateSessions ?? {}) };
+        if (exists) {
+          delete nextDateSessions[day];
+        }
+        return { ...m, availableDays: updated, dateSessions: nextDateSessions };
       })
     );
+    if (alreadyExists && focusedDay === day) {
+      setFocusedDay(null);
+    } else if (!alreadyExists) {
+      setFocusedDay(day);
+    }
+  };
+
+  const handleRemoveMonth = (removeIdx: number) => {
+    if (examMonths.length <= 1) return;
+    setDatesSaved(false);
+    setFocusedDay(null);
+    setExamMonths((prev) => prev.filter((_, idx) => idx !== removeIdx));
+    if (monthIdx >= removeIdx) {
+      setMonthIdx((prev) => Math.max(0, prev - 1));
+    }
+  };
+
+  const activeSessionConfig: ExamSessionConfig =
+    focusedDay !== null && currentMonth.availableDays.includes(focusedDay)
+      ? currentMonth.dateSessions?.[focusedDay] ?? sessions
+      : sessions;
+
+  const updateActiveSessionConfig = (
+    updater: (prev: ExamSessionConfig) => ExamSessionConfig
+  ) => {
+    setDatesSaved(false);
+    if (focusedDay !== null && currentMonth.availableDays.includes(focusedDay)) {
+      setExamMonths((prev) =>
+        prev.map((m, idx) => {
+          if (idx !== monthIdx) return m;
+          const prevCfg = m.dateSessions?.[focusedDay] ?? sessions;
+          return {
+            ...m,
+            dateSessions: {
+              ...(m.dateSessions ?? {}),
+              [focusedDay]: updater(prevCfg),
+            },
+          };
+        })
+      );
+    } else {
+      setSessions(updater);
+    }
   };
 
   const handleSelectMonthFromPicker = (year: number, mIdx: number) => {
@@ -394,24 +520,120 @@ export default function FacultyDashboardPage() {
     }
   };
 
-  const toggleVerifyApplicant = (email: string) => {
-    setApplicants((prev) =>
-      prev.map((app) => {
-        if (app.email !== email) return app;
-        const nextStatus =
-          app.status === "Verified & Approved"
-            ? "For Verification"
-            : "Verified & Approved";
-        localStorage.setItem(
-          `jdjs_verified_${email}`,
-          nextStatus === "Verified & Approved" ? "true" : "false"
+  const openApplicantInspector = (app: SharedApplicant) => {
+    setSelectedApplicant(app);
+    setInspectorTab("documents");
+    setProblemMode(false);
+    setProblemSuccess(false);
+    setSelectedProblemDocs([]);
+    setProblemMessage("");
+    setProblemFeedback("");
+    const docs = app.documents ?? {};
+    const names: Record<string, string> = {};
+    const previews: Record<string, string> = {};
+    for (const [k, v] of Object.entries(docs)) {
+      if (v?.fileName) names[k] = v.fileName;
+      if (v?.url) previews[k] = v.url;
+    }
+    setUploadedFiles(names);
+    setUploadedPreviews(previews);
+    const firstKey = Object.keys(DOC_LABELS).find((k) => names[k] || previews[k]);
+    setInspectedDocKey(firstKey ?? "form138");
+  };
+
+  const handleSendProblem = async () => {
+    if (!selectedApplicant) return;
+    if (selectedProblemDocs.length === 0 || !problemMessage.trim()) {
+      setProblemFeedback(
+        "Please select at least one submitted paper and write a message."
+      );
+      return;
+    }
+    setIsSendingProblem(true);
+    setProblemFeedback("");
+    try {
+      const res = await fetch("/api/faculty/applicants/problem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          applicantId: selectedApplicant.id,
+          email: selectedApplicant.email,
+          firstName: selectedApplicant.firstName,
+          lastName: selectedApplicant.lastName,
+          program: selectedApplicant.program,
+          documents: selectedProblemDocs,
+          message: problemMessage.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        emailSent?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        setProblemFeedback(data.error || "Failed to send problem notice.");
+      } else {
+        const targetEmail = selectedApplicant.email;
+        setApplicants((prev) =>
+          prev.map((app) =>
+            app.email === targetEmail
+              ? { ...app, status: "Waiting to be Updated" }
+              : app
+          )
         );
-        if (selectedApplicant?.email === email) {
-          setSelectedApplicant({ ...app, status: nextStatus });
-        }
-        return { ...app, status: nextStatus };
-      })
+        setSelectedApplicant((prev) =>
+          prev ? { ...prev, status: "Waiting to be Updated" } : prev
+        );
+        setSelectedProblemDocs([]);
+        setProblemMessage("");
+        setProblemSuccess(true);
+        setTimeout(() => {
+          setSelectedApplicant(null);
+          setProblemMode(false);
+          setProblemSuccess(false);
+        }, 1800);
+      }
+    } catch {
+      setProblemFeedback("Network error while sending problem notice.");
+    } finally {
+      setIsSendingProblem(false);
+    }
+  };
+
+  const toggleVerifyApplicant = async (email: string) => {
+    const targetApp = applicants.find((a) => a.email === email);
+    if (!targetApp) return;
+    const nextStatus =
+      targetApp.status === "Verified & Approved"
+        ? "For Verification"
+        : "Verified & Approved";
+
+    localStorage.setItem(
+      `jdjs_verified_${email}`,
+      nextStatus === "Verified & Approved" ? "true" : "false"
     );
+    setApplicants((prev) =>
+      prev.map((app) =>
+        app.email === email ? { ...app, status: nextStatus } : app
+      )
+    );
+    if (selectedApplicant?.email === email) {
+      setSelectedApplicant({ ...targetApp, status: nextStatus });
+    }
+
+    try {
+      await fetch("/api/faculty/applicants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: targetApp.id,
+          email,
+          status: nextStatus,
+        }),
+      });
+    } catch {
+      // ignore network error
+    }
   };
 
   const confirmLogout = () => {
@@ -420,6 +642,9 @@ export default function FacultyDashboardPage() {
   };
 
   const filteredApplicants = applicants.filter((app) => {
+    if (statusFilter !== "All" && app.status !== statusFilter) {
+      return false;
+    }
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -496,7 +721,7 @@ export default function FacultyDashboardPage() {
             </h2>
             <p className="mt-1.5 text-xs text-[#132337]/75 leading-relaxed">
               For security, please set a new personal password before accessing
-              the Faculty Admin Portal.
+              the Admission Faculty Portal.
             </p>
 
             {pwChangeError && (
@@ -513,10 +738,9 @@ export default function FacultyDashboardPage() {
                 <label className="block text-xs font-semibold text-[#132337] mb-1">
                   * New Password
                 </label>
-                <input
+                <PasswordInput
                   required
                   minLength={8}
-                  type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="8+ chars, A-z, 0-9, symbol"
@@ -640,10 +864,9 @@ export default function FacultyDashboardPage() {
                 <label className="block text-xs font-semibold text-[#132337] mb-1">
                   * Confirm Password
                 </label>
-                <input
+                <PasswordInput
                   required
                   minLength={8}
-                  type="password"
                   value={confirmNewPassword}
                   onChange={(e) => setConfirmNewPassword(e.target.value)}
                   placeholder="Re-enter your new password"
@@ -689,7 +912,7 @@ export default function FacultyDashboardPage() {
               Confirm Logout
             </h2>
             <p className="mt-2 text-xs sm:text-sm text-[#132337]/75 leading-relaxed">
-              Are you sure you want to log out of the Faculty Admin Portal?
+              Are you sure you want to log out of the Admission Faculty Portal?
             </p>
             <div className="mt-6 flex items-center justify-end gap-2.5">
               <button
@@ -706,6 +929,54 @@ export default function FacultyDashboardPage() {
               >
                 Confirm Logout
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Enlarged Document Image / PDF Pop-up Modal */}
+      {zoomedDocPreview && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setZoomedDocPreview(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-[#132337]/20 overflow-hidden flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-[#132337] text-white flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold truncate">
+                  {zoomedDocPreview.title}
+                </p>
+                <p className="text-xs text-white/70 truncate">
+                  {zoomedDocPreview.fileName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedDocPreview(null)}
+                aria-label="Close document popup"
+                className="h-8 w-8 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center text-sm font-bold shrink-0 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 bg-[#f4f6f9] flex-1 overflow-auto flex items-center justify-center">
+              {zoomedDocPreview.url.toLowerCase().includes(".pdf") ? (
+                <iframe
+                  src={zoomedDocPreview.url}
+                  title={zoomedDocPreview.title}
+                  className="w-full h-[72vh] rounded-lg border border-[#132337]/15 bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={zoomedDocPreview.url}
+                  alt={zoomedDocPreview.title}
+                  className="max-h-[72vh] w-auto max-w-full object-contain rounded-lg shadow-sm"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -785,23 +1056,115 @@ export default function FacultyDashboardPage() {
         </div>
       )}
 
+      {/* Enlarged Document Image / PDF Pop-up Modal */}
+      {zoomedDocPreview && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setZoomedDocPreview(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-[#132337]/20 overflow-hidden flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-[#132337] text-white flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold truncate">
+                  {zoomedDocPreview.title}
+                </p>
+                <p className="text-xs text-white/70 truncate">
+                  {zoomedDocPreview.fileName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedDocPreview(null)}
+                aria-label="Close document popup"
+                className="h-8 w-8 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center text-sm font-bold shrink-0 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 bg-[#f4f6f9] flex-1 overflow-auto flex items-center justify-center">
+              {zoomedDocPreview.url.toLowerCase().includes(".pdf") ? (
+                <iframe
+                  src={zoomedDocPreview.url}
+                  title={zoomedDocPreview.title}
+                  className="w-full h-[72vh] rounded-lg border border-[#132337]/15 bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={zoomedDocPreview.url}
+                  alt={zoomedDocPreview.title}
+                  className="max-h-[72vh] w-auto max-w-full object-contain rounded-lg shadow-sm"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Centered Applicant File Inspector Pop-Up Modal */}
       {selectedApplicant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/75 backdrop-blur-xs p-4">
           <div className="w-full max-w-4xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#132337]/15">
+            {problemSuccess ? (
+              <div className="py-16 flex flex-col items-center justify-center text-center bg-white rounded-2xl">
+                <style>{`
+                  @keyframes drawCircle {
+                    to { stroke-dashoffset: 0; }
+                  }
+                  @keyframes drawCheck {
+                    to { stroke-dashoffset: 0; }
+                  }
+                  .anim-circle {
+                    stroke-dasharray: 166;
+                    stroke-dashoffset: 166;
+                    animation: drawCircle 0.55s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+                  }
+                  .anim-check {
+                    stroke-dasharray: 48;
+                    stroke-dashoffset: 48;
+                    animation: drawCheck 0.35s cubic-bezier(0.65, 0, 0.45, 1) 0.48s forwards;
+                  }
+                `}</style>
+                <svg
+                  className="h-20 w-20"
+                  viewBox="0 0 52 52"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <circle
+                    className="anim-circle"
+                    cx="26"
+                    cy="26"
+                    r="24"
+                    stroke="#16a34a"
+                    strokeWidth="3"
+                  />
+                  <path
+                    className="anim-check"
+                    d="M15 27L22.5 34.5L37 19"
+                    stroke="#16a34a"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <p className="mt-4 font-serif text-2xl font-semibold text-emerald-700">
+                  Sent Successfully
+                </p>
+                <p className="mt-1 text-xs text-[#132337]/65">
+                  Email and portal notification delivered. Closing...
+                </p>
+              </div>
+            ) : (
+              <>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#132337]/10">
               <div className="flex items-center gap-4">
-                {uploadedPreviews.idPhoto ? (
-                  <img
-                    src={uploadedPreviews.idPhoto}
-                    alt="Applicant 2x2 ID"
-                    className="h-16 w-16 rounded-xl object-cover ring-2 ring-[#d4a037]"
-                  />
-                ) : (
-                  <div className="h-16 w-16 rounded-xl bg-[#132337] text-[#d4a037] font-serif text-2xl font-bold flex items-center justify-center">
-                    {selectedApplicant.firstName.charAt(0)}
-                  </div>
-                )}
+                <div className="h-16 w-16 rounded-xl bg-[#132337] text-[#d4a037] font-serif text-2xl font-bold flex items-center justify-center shrink-0">
+                  {selectedApplicant.firstName.charAt(0).toUpperCase()}
+                </div>
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
                     Applicant File Inspector
@@ -817,7 +1180,21 @@ export default function FacultyDashboardPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 self-start">
+              <div className="flex flex-wrap items-center gap-2 self-start">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProblemMode((v) => !v);
+                    setProblemFeedback("");
+                  }}
+                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                    problemMode
+                      ? "bg-amber-600 text-white"
+                      : "bg-amber-400 hover:bg-amber-500 text-[#0c1826]"
+                  }`}
+                >
+                  {problemMode ? "Back to Files" : "Send Problem"}
+                </button>
                 <button
                   type="button"
                   onClick={() => toggleVerifyApplicant(selectedApplicant.email)}
@@ -829,7 +1206,10 @@ export default function FacultyDashboardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedApplicant(null)}
+                  onClick={() => {
+                    setSelectedApplicant(null);
+                    setProblemMode(false);
+                  }}
                   className="rounded-md border border-[#132337]/20 px-3 py-1.5 text-xs font-semibold hover:bg-[#f4f6f9] cursor-pointer"
                 >
                   Close
@@ -837,7 +1217,277 @@ export default function FacultyDashboardPage() {
               </div>
             </div>
 
-            <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {problemMode ? (
+              <div className="mt-6 space-y-5">
+                <div className="rounded-xl bg-[#f9fafb] border border-[#132337]/10 p-5 space-y-4">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                      Flag Submitted Paper(s)
+                    </p>
+                    <p className="mt-1 text-xs text-[#132337]/70">
+                      Select the document(s) with an issue, then write a note
+                      below. Clicking Send will email{" "}
+                      <strong>{selectedApplicant.email}</strong> via Brevo and
+                      post to their portal notifications.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(DOC_LABELS).map(([key, label]) => {
+                      const hasFile = Boolean(
+                        uploadedFiles[key] || uploadedPreviews[key]
+                      );
+                      const isSelected = selectedProblemDocs.includes(label);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() =>
+                            setSelectedProblemDocs((prev) =>
+                              prev.includes(label)
+                                ? prev.filter((item) => item !== label)
+                                : [...prev, label]
+                            )
+                          }
+                          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                            isSelected
+                              ? "bg-[#132337] text-white border-[#132337]"
+                              : hasFile
+                                ? "bg-white text-[#132337] border-[#132337]/20 hover:border-[#d4a037]"
+                                : "bg-white/60 text-[#132337]/50 border-[#132337]/10 hover:border-[#132337]/30"
+                          }`}
+                        >
+                          {isSelected ? "✓ " : ""}
+                          {label}
+                          {!hasFile ? " (Missing)" : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#132337] mb-1.5">
+                      Problem Details / Instructions for Applicant
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={problemMessage}
+                      onChange={(e) => setProblemMessage(e.target.value)}
+                      placeholder="e.g., Your Form 138 image is blurry and unreadable. Please re-upload a clear scan."
+                      className="w-full rounded-xl border border-[#132337]/20 bg-white p-3 text-xs sm:text-sm text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                    />
+                  </div>
+
+                  {problemFeedback && (
+                    <div className="rounded-lg bg-amber-50 border border-amber-300 px-3.5 py-2 text-xs font-semibold text-amber-900">
+                      {problemFeedback}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProblemMode(false)}
+                      className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSendingProblem}
+                      onClick={handleSendProblem}
+                      className="rounded-lg bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white px-5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      {isSendingProblem ? "Sending..." : "Send"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+
+            <div className="mt-4 flex items-center gap-2 border-b border-[#132337]/10 pb-3">
+              <button
+                type="button"
+                onClick={() => setInspectorTab("documents")}
+                className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  inspectorTab === "documents"
+                    ? "bg-[#132337] text-white"
+                    : "bg-[#f4f6f9] text-[#132337] hover:bg-[#132337]/10"
+                }`}
+              >
+                Documents &amp; Files
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab("info")}
+                className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  inspectorTab === "info"
+                    ? "bg-[#132337] text-white"
+                    : "bg-[#f4f6f9] text-[#132337] hover:bg-[#132337]/10"
+                }`}
+              >
+                Student Information
+              </button>
+            </div>
+
+            {inspectorTab === "info" ? (
+              <div className="mt-5 space-y-5 text-xs">
+                <div className="rounded-xl bg-[#f9fafb] border border-[#132337]/10 p-4 space-y-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                    Personal &amp; Address Details
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <span className="text-[#132337]/60">Date of Birth / Sex:</span>
+                      <p className="font-semibold text-[#132337]">
+                        {selectedApplicant.dob || "—"} •{" "}
+                        {selectedApplicant.sex || "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#132337]/60">Place of Birth:</span>
+                      <p className="font-semibold text-[#132337]">
+                        {formatFacAddress(
+                          selectedApplicant.addressInfo?.birthAddress
+                        )}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#132337]/60">Current Address:</span>
+                      <p className="font-semibold text-[#132337]">
+                        {formatFacAddress(
+                          selectedApplicant.addressInfo?.currentAddress
+                        )}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#132337]/60">Permanent Address:</span>
+                      <p className="font-semibold text-[#132337]">
+                        {formatFacAddress(
+                          selectedApplicant.addressInfo?.permanentAddress
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#f9fafb] border border-[#132337]/10 p-4 space-y-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                    Family &amp; Guardian Information
+                  </p>
+                  {selectedApplicant.familyInfo ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <span className="text-[#132337]/60">Father:</span>
+                        <p className="font-semibold text-[#132337]">
+                          {[
+                            selectedApplicant.familyInfo.fatherFirstName,
+                            selectedApplicant.familyInfo.fatherMiddleName,
+                            selectedApplicant.familyInfo.fatherLastName,
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || "—"}{" "}
+                          ({String(selectedApplicant.familyInfo.fatherOccupation || "—")})
+                        </p>
+                        <p className="text-[#132337]/75">
+                          {String(selectedApplicant.familyInfo.fatherContact || "—")} •{" "}
+                          {String(selectedApplicant.familyInfo.fatherAddress || "—")}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#132337]/60">Mother (Maiden Name):</span>
+                        <p className="font-semibold text-[#132337]">
+                          {[
+                            selectedApplicant.familyInfo.motherFirstName,
+                            selectedApplicant.familyInfo.motherMiddleName,
+                            selectedApplicant.familyInfo.motherLastName,
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || "—"}{" "}
+                          ({String(selectedApplicant.familyInfo.motherOccupation || "—")})
+                        </p>
+                        <p className="text-[#132337]/75">
+                          {String(selectedApplicant.familyInfo.motherContact || "—")} •{" "}
+                          {String(selectedApplicant.familyInfo.motherAddress || "—")}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#132337]/60">Legal Guardian:</span>
+                        <p className="font-semibold text-[#132337]">
+                          {String(selectedApplicant.familyInfo.guardianFullName || "—")}{" "}
+                          ({String(selectedApplicant.familyInfo.guardianRelationship || "—")})
+                        </p>
+                        <p className="text-[#132337]/75">
+                          {String(selectedApplicant.familyInfo.guardianContact || "—")} •{" "}
+                          {String(selectedApplicant.familyInfo.guardianAddress || "—")}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#132337]/60">Household Info:</span>
+                        <p className="font-semibold text-[#132337]">
+                          Siblings: {String(selectedApplicant.familyInfo.numberOfSiblings ?? "—")} •
+                          Birth Order: {String(selectedApplicant.familyInfo.birthOrder || "—")}
+                        </p>
+                        <p className="text-[#132337]/75">
+                          Income: {String(selectedApplicant.familyInfo.monthlyHouseholdIncome || "—")}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[#132337]/60">
+                      No family information submitted yet.
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-[#f9fafb] border border-[#132337]/10 p-4 space-y-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                    Academic Background
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <span className="text-[#132337]/60">Elementary School:</span>
+                      <p className="font-semibold text-[#132337]">
+                        {selectedApplicant.elementaryBackground?.schoolName || "—"}{" "}
+                        {selectedApplicant.elementaryBackground?.yearGraduated
+                          ? `(${selectedApplicant.elementaryBackground.yearGraduated})`
+                          : ""}
+                      </p>
+                      <p className="text-[#132337]/75">
+                        {[
+                          selectedApplicant.elementaryBackground?.location,
+                          selectedApplicant.elementaryBackground?.barangay,
+                          selectedApplicant.elementaryBackground?.city,
+                          selectedApplicant.elementaryBackground?.province,
+                          selectedApplicant.elementaryBackground?.country,
+                        ]
+                          .filter(Boolean)
+                          .join(", ") || "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#132337]/60">Senior High School:</span>
+                      <p className="font-semibold text-[#132337]">
+                        {selectedApplicant.shsBackground?.shsName || "—"}{" "}
+                        {selectedApplicant.shsBackground?.strand
+                          ? `• ${selectedApplicant.shsBackground.strand}`
+                          : ""}
+                      </p>
+                      <p className="text-[#132337]/75">
+                        LRN: {selectedApplicant.shsBackground?.lrn || "—"} • GWA:{" "}
+                        {selectedApplicant.shsBackground?.gwa || "—"} •{" "}
+                        {selectedApplicant.shsBackground?.yearGraduated || "—"}
+                      </p>
+                      <p className="text-[#132337]/75">
+                        {selectedApplicant.shsBackground?.shsAddress || "—"}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-[#132337]/65">
                   Click a Document to Inspect &amp; Check
@@ -899,11 +1549,51 @@ export default function FacultyDashboardPage() {
                       {uploadedFiles[inspectedDocKey] || "Not uploaded yet"}
                     </p>
                     {uploadedPreviews[inspectedDocKey] ? (
-                      <img
-                        src={uploadedPreviews[inspectedDocKey]}
-                        alt={DOC_LABELS[inspectedDocKey]}
-                        className="mt-2 w-full max-h-64 object-contain rounded-lg border border-[#132337]/15 bg-white"
-                      />
+                      uploadedPreviews[inspectedDocKey]
+                        .toLowerCase()
+                        .includes(".pdf") ? (
+                        <div className="space-y-2">
+                          <iframe
+                            src={uploadedPreviews[inspectedDocKey]}
+                            title={DOC_LABELS[inspectedDocKey]}
+                            className="mt-2 w-full h-64 rounded-lg border border-[#132337]/15 bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomedDocPreview({
+                                title: DOC_LABELS[inspectedDocKey],
+                                fileName: uploadedFiles[inspectedDocKey] || "",
+                                url: uploadedPreviews[inspectedDocKey],
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#132337]/20 bg-white hover:bg-[#f4f6f9] py-1.5 text-xs font-semibold text-[#132337] cursor-pointer"
+                          >
+                            Enlarge Document Preview &rsaquo;
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setZoomedDocPreview({
+                              title: DOC_LABELS[inspectedDocKey],
+                              fileName: uploadedFiles[inspectedDocKey] || "",
+                              url: uploadedPreviews[inspectedDocKey],
+                            })
+                          }
+                          className="mt-2 block w-full group relative cursor-zoom-in text-left"
+                        >
+                          <img
+                            src={uploadedPreviews[inspectedDocKey]}
+                            alt={DOC_LABELS[inspectedDocKey]}
+                            className="w-full max-h-64 object-contain rounded-lg border border-[#132337]/15 bg-white group-hover:opacity-90 transition-opacity"
+                          />
+                          <span className="mt-1.5 block text-center text-[11px] font-semibold text-[#132337]/65 group-hover:text-[#132337]">
+                            Click image to enlarge
+                          </span>
+                        </button>
+                      )
                     ) : (
                       <div className="mt-2 rounded-lg border border-dashed border-[#132337]/25 bg-white p-8 text-center text-xs text-[#132337]/60">
                         {uploadedFiles[inspectedDocKey]
@@ -919,6 +1609,59 @@ export default function FacultyDashboardPage() {
                   </p>
                 )}
               </div>
+            </div>
+            )}
+            </>
+            )}
+            </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Enlarged Document Image / PDF Pop-up Modal */}
+      {zoomedDocPreview && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setZoomedDocPreview(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-[#132337]/20 overflow-hidden flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-[#132337] text-white flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold truncate">
+                  {zoomedDocPreview.title}
+                </p>
+                <p className="text-xs text-white/70 truncate">
+                  {zoomedDocPreview.fileName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedDocPreview(null)}
+                aria-label="Close document popup"
+                className="h-8 w-8 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center text-sm font-bold shrink-0 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 bg-[#f4f6f9] flex-1 overflow-auto flex items-center justify-center">
+              {zoomedDocPreview.url.toLowerCase().includes(".pdf") ? (
+                <iframe
+                  src={zoomedDocPreview.url}
+                  title={zoomedDocPreview.title}
+                  className="w-full h-[72vh] rounded-lg border border-[#132337]/15 bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={zoomedDocPreview.url}
+                  alt={zoomedDocPreview.title}
+                  className="max-h-[72vh] w-auto max-w-full object-contain rounded-lg shadow-sm"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -948,7 +1691,7 @@ export default function FacultyDashboardPage() {
                 JDJS University
               </p>
               <p className="text-[10px] uppercase tracking-[0.18em] text-[#d4a037] mt-1">
-                Faculty Admin
+                Admission Faculty
               </p>
             </div>
           </div>
@@ -995,7 +1738,7 @@ export default function FacultyDashboardPage() {
                   : "text-white/80 hover:bg-white/10"
               }`}
             >
-              Admission Test Builder
+              Admission Forms
             </button>
           </nav>
         </div>
@@ -1043,7 +1786,30 @@ export default function FacultyDashboardPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <NotificationBell items={FACULTY_NOTIFICATIONS} />
+            <NotificationBell
+              items={facultyNotifications}
+              loading={isLoadingFacultyNotifs}
+              onMarkRead={(id) => {
+                setFacultyNotifications((prev) =>
+                  prev.map((n) => (n.id === id ? { ...n, unread: false } : n))
+                );
+                fetch("/api/notifications", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id }),
+                }).catch(() => {});
+              }}
+              onMarkAllRead={() => {
+                setFacultyNotifications((prev) =>
+                  prev.map((n) => ({ ...n, unread: false }))
+                );
+                fetch("/api/notifications", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ markAll: true }),
+                }).catch(() => {});
+              }}
+            />
             <span className="hidden sm:inline text-xs sm:text-sm font-medium text-[#132337]">
               Welcome,{" "}
               <span className="font-semibold">
@@ -1102,18 +1868,36 @@ export default function FacultyDashboardPage() {
                       </h2>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {examMonths.map((m, idx) => (
-                          <button
+                          <div
                             key={m.label}
-                            type="button"
-                            onClick={() => setMonthIdx(idx)}
-                            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                            className={`inline-flex items-center rounded-md text-xs font-semibold transition-colors ${
                               monthIdx === idx
                                 ? "bg-[#132337] text-white"
                                 : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
                             }`}
                           >
-                            {m.label.split(" ")[0]}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMonthIdx(idx);
+                                setFocusedDay(null);
+                              }}
+                              className="px-3 py-1.5 cursor-pointer"
+                            >
+                              {m.label.split(" ")[0]}
+                            </button>
+                            {examMonths.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMonth(idx)}
+                                aria-label={`Remove ${m.label}`}
+                                title={`Remove ${m.label}`}
+                                className="pr-2 pl-0.5 py-1.5 text-[11px] opacity-65 hover:opacity-100 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
                         ))}
                         <button
                           type="button"
@@ -1180,51 +1964,83 @@ export default function FacultyDashboardPage() {
                           No exam dates selected for this month yet.
                         </p>
                       ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {currentMonth.availableDays.map((d) => (
-                            <span
-                              key={d}
-                              className="rounded-md bg-white/10 px-3 py-1 text-xs font-medium text-[#d4a037]"
-                            >
-                              {currentMonth.label.split(" ")[0]} {d},{" "}
-                              {currentMonth.year}
-                            </span>
-                          ))}
-                        </div>
+                        <>
+                          <div className="flex flex-wrap gap-2">
+                            {currentMonth.availableDays.map((d) => {
+                              const isFocused = focusedDay === d;
+                              return (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  onClick={() =>
+                                    setFocusedDay((prev) =>
+                                      prev === d ? null : d
+                                    )
+                                  }
+                                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                    isFocused
+                                      ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                                      : "bg-white/10 text-[#d4a037] hover:bg-white/20"
+                                  }`}
+                                >
+                                  {currentMonth.label.split(" ")[0]} {d},{" "}
+                                  {currentMonth.year}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[11px] text-white/60">
+                            Click a date pill above to customize its specific
+                            exam time slots.
+                          </p>
+                        </>
                       )}
                     </div>
 
                     <div className="rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb] space-y-4">
-                      <p className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
-                        Morning &amp; Afternoon Sessions
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs uppercase tracking-[0.16em] font-bold text-[#132337]/70">
+                          {focusedDay !== null &&
+                          currentMonth.availableDays.includes(focusedDay)
+                            ? `Sessions for ${currentMonth.label.split(" ")[0]} ${focusedDay}`
+                            : "Default Exam Sessions"}
+                        </p>
+                        {focusedDay !== null &&
+                          currentMonth.availableDays.includes(focusedDay) && (
+                            <button
+                              type="button"
+                              onClick={() => setFocusedDay(null)}
+                              className="text-[11px] font-semibold text-[#132337]/65 hover:text-[#132337] underline cursor-pointer"
+                            >
+                              Edit Default
+                            </button>
+                          )}
+                      </div>
 
                       <div className="space-y-2">
                         <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                           <input
                             type="checkbox"
-                            checked={sessions.morningEnabled}
-                            onChange={(e) => {
-                              setSessions((prev) => ({
+                            checked={activeSessionConfig.morningEnabled}
+                            onChange={(e) =>
+                              updateActiveSessionConfig((prev) => ({
                                 ...prev,
                                 morningEnabled: e.target.checked,
-                              }));
-                              setDatesSaved(false);
-                            }}
+                              }))
+                            }
                           />
                           <span>Enable Morning Session</span>
                         </label>
                         <input
                           type="text"
-                          disabled={!sessions.morningEnabled}
-                          value={sessions.morningTime}
-                          onChange={(e) => {
-                            setSessions((prev) => ({
+                          disabled={!activeSessionConfig.morningEnabled}
+                          value={activeSessionConfig.morningTime}
+                          onChange={(e) =>
+                            updateActiveSessionConfig((prev) => ({
                               ...prev,
                               morningTime: e.target.value,
-                            }));
-                            setDatesSaved(false);
-                          }}
+                            }))
+                          }
                           className="w-full rounded-md border border-[#132337]/20 bg-white px-3 py-1.5 text-xs disabled:opacity-50"
                         />
                       </div>
@@ -1233,28 +2049,26 @@ export default function FacultyDashboardPage() {
                         <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                           <input
                             type="checkbox"
-                            checked={sessions.afternoonEnabled}
-                            onChange={(e) => {
-                              setSessions((prev) => ({
+                            checked={activeSessionConfig.afternoonEnabled}
+                            onChange={(e) =>
+                              updateActiveSessionConfig((prev) => ({
                                 ...prev,
                                 afternoonEnabled: e.target.checked,
-                              }));
-                              setDatesSaved(false);
-                            }}
+                              }))
+                            }
                           />
                           <span>Enable Afternoon Session</span>
                         </label>
                         <input
                           type="text"
-                          disabled={!sessions.afternoonEnabled}
-                          value={sessions.afternoonTime}
-                          onChange={(e) => {
-                            setSessions((prev) => ({
+                          disabled={!activeSessionConfig.afternoonEnabled}
+                          value={activeSessionConfig.afternoonTime}
+                          onChange={(e) =>
+                            updateActiveSessionConfig((prev) => ({
                               ...prev,
                               afternoonTime: e.target.value,
-                            }));
-                            setDatesSaved(false);
-                          }}
+                            }))
+                          }
                           className="w-full rounded-md border border-[#132337]/20 bg-white px-3 py-1.5 text-xs disabled:opacity-50"
                         />
                       </div>
@@ -1370,16 +2184,54 @@ export default function FacultyDashboardPage() {
                   </h1>
                 </div>
 
-                {/* Search Bar at the top of Applicant Review Queue */}
-                <div className="w-full md:w-80">
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search applicant name, program, or email..."
-                    className="w-full rounded-full border border-[#132337]/20 bg-[#f4f6f9] px-4 py-2 text-xs sm:text-sm focus:bg-white focus:border-[#132337] focus:outline-none"
-                  />
+                {/* Search & Status Filter Bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full md:w-auto">
+                  <div className="w-full sm:w-72 relative">
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search applicant name, program, or email..."
+                      className="w-full rounded-full border border-[#132337]/20 bg-[#f4f6f9] px-4 py-2 text-xs sm:text-sm focus:bg-white focus:border-[#132337] focus:outline-none"
+                    />
+                    {isSearchingApplicants && (
+                      <span className="mt-1 block text-[11px] text-[#132337]/55 text-right pr-2">
+                        Searching...
+                      </span>
+                    )}
+                  </div>
                 </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    "All",
+                    "For Verification",
+                    "Waiting to be Updated",
+                    "Verified & Approved",
+                  ] as const
+                ).map((statusOpt) => {
+                  const active = statusFilter === statusOpt;
+                  const count =
+                    statusOpt === "All"
+                      ? applicants.length
+                      : applicants.filter((a) => a.status === statusOpt).length;
+                  return (
+                    <button
+                      key={statusOpt}
+                      type="button"
+                      onClick={() => setStatusFilter(statusOpt)}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                        active
+                          ? "bg-[#132337] text-white border-[#132337]"
+                          : "bg-[#f4f6f9] text-[#132337]/80 border-[#132337]/15 hover:border-[#d4a037]"
+                      }`}
+                    >
+                      {statusOpt} ({count})
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="mt-6 overflow-x-auto">
@@ -1390,7 +2242,7 @@ export default function FacultyDashboardPage() {
                       <th className="py-3 pr-4">Program</th>
                       <th className="py-3 pr-4">Intake</th>
                       <th className="py-3 pr-4">Status</th>
-                      <th className="py-3 text-right">Actions</th>
+                      <th className="py-3 pr-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1414,29 +2266,39 @@ export default function FacultyDashboardPage() {
                             className={`rounded-full px-3 py-1 text-xs font-semibold ${
                               app.status === "Verified & Approved"
                                 ? "bg-emerald-100 text-emerald-800"
-                                : "bg-amber-100 text-amber-800"
+                                : app.status === "Waiting to be Updated"
+                                  ? "bg-orange-100 text-orange-800"
+                                  : "bg-amber-100 text-amber-800"
                             }`}
                           >
                             {app.status}
                           </span>
                         </td>
-                        <td className="py-4 text-right space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedApplicant(app)}
-                            className="rounded-md border border-[#132337]/25 px-3 py-1.5 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
-                          >
-                            Inspect Files
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleVerifyApplicant(app.email)}
-                            className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
-                          >
-                            {app.status === "Verified & Approved"
-                              ? "Unverify"
-                              : "Verify"}
-                          </button>
+                        <td className="py-4 pr-3 text-right space-x-2 whitespace-nowrap">
+                          {app.status === "Waiting to be Updated" ? (
+                            <span className="text-xs italic font-medium text-[#132337]/55 pr-1">
+                              Waiting to be updated
+                            </span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openApplicantInspector(app)}
+                                className="rounded-md border border-[#132337]/25 px-3 py-1.5 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
+                              >
+                                Inspect Files
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleVerifyApplicant(app.email)}
+                                className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                              >
+                                {app.status === "Verified & Approved"
+                                  ? "Unverify"
+                                  : "Verify"}
+                              </button>
+                            </>
+                          )}
                         </td>
                       </tr>
                     ))}

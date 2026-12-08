@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ADMISSION_RESPONSES_STORAGE_KEY,
   ADMISSION_TESTS_STORAGE_KEY,
@@ -92,43 +92,84 @@ export function AdmissionTestBuilder() {
   >(buildDefaultSnapshots);
   const [publishModalMode, setPublishModalMode] =
     useState<PublishModalMode | null>(null);
+  const skipNextDbSaveRef = useRef(true);
 
-  // Hydrate from localStorage asynchronously after mount
+  // Hydrate from database (/api/admission-tests & /api/admission-test-responses), with localStorage fallback
   useEffect(() => {
-    const id = requestAnimationFrame(() => {
+    let cancelled = false;
+    (async () => {
       try {
-        const rawTests = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
-        if (rawTests) {
-          const parsed = JSON.parse(rawTests) as AdmissionTest[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setTests(parsed);
-            setActiveTestId(parsed[0].id);
+        const [testsRes, respsRes] = await Promise.all([
+          fetch("/api/admission-tests", { cache: "no-store" }),
+          fetch("/api/admission-test-responses", { cache: "no-store" }),
+        ]);
+
+        if (!cancelled && testsRes.ok) {
+          const data = (await testsRes.json()) as { tests?: AdmissionTest[] };
+          if (Array.isArray(data.tests) && data.tests.length > 0) {
+            skipNextDbSaveRef.current = true;
+            setTests(data.tests);
+            setActiveTestId(data.tests[0].id);
             setActiveQuestionId(null);
+            const snaps: Record<string, AdmissionTest> = {};
+            for (const t of data.tests) {
+              if (t.status === "published") {
+                snaps[t.id] = JSON.parse(JSON.stringify(t)) as AdmissionTest;
+              }
+            }
+            setPublishedSnapshots(snaps);
+          } else {
+            // Fresh DB: check localStorage or seed default template to DB
+            const rawTests = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
+            const seedList = rawTests
+              ? (JSON.parse(rawTests) as AdmissionTest[])
+              : DEFAULT_ADMISSION_TESTS;
+            if (Array.isArray(seedList) && seedList.length > 0) {
+              setTests(seedList);
+              setActiveTestId(seedList[0].id);
+              void fetch("/api/admission-tests", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ tests: seedList }),
+              });
+            }
           }
         }
-        const rawResps = localStorage.getItem(ADMISSION_RESPONSES_STORAGE_KEY);
-        if (rawResps) {
-          const parsedResps = JSON.parse(rawResps) as AdmissionTestResponse[];
-          if (Array.isArray(parsedResps)) {
-            setResponses(parsedResps);
-          }
-        }
-        const rawSnaps = localStorage.getItem(ADMISSION_PUBLISHED_STORAGE_KEY);
-        if (rawSnaps) {
-          const parsedSnaps = JSON.parse(
-            rawSnaps
-          ) as Record<string, AdmissionTest>;
-          if (parsedSnaps && typeof parsedSnaps === "object") {
-            setPublishedSnapshots(parsedSnaps);
+
+        if (!cancelled && respsRes.ok) {
+          const respData = (await respsRes.json()) as {
+            responses?: AdmissionTestResponse[];
+          };
+          if (Array.isArray(respData.responses)) {
+            setResponses(respData.responses);
           }
         }
       } catch {
-        // Fallback to defaults
+        // Fallback to localStorage if offline
+        try {
+          const rawTests = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
+          if (rawTests) {
+            const parsed = JSON.parse(rawTests) as AdmissionTest[];
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setTests(parsed);
+              setActiveTestId(parsed[0].id);
+            }
+          }
+          const rawResps = localStorage.getItem(ADMISSION_RESPONSES_STORAGE_KEY);
+          if (rawResps) {
+            const parsedResps = JSON.parse(rawResps) as AdmissionTestResponse[];
+            if (Array.isArray(parsedResps)) setResponses(parsedResps);
+          }
+        } catch {
+          // ignore
+        }
       } finally {
-        setHydrated(true);
+        if (!cancelled) setHydrated(true);
       }
-    });
-    return () => cancelAnimationFrame(id);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Google Colab-style click-outside to collapse active question into preview mode
@@ -148,7 +189,7 @@ export function AdmissionTestBuilder() {
     return () => document.removeEventListener("mousedown", handlePointerDown);
   }, []);
 
-  // Auto-persist to localStorage after hydration
+  // Auto-persist to localStorage & debounced sync to database after hydration
   useEffect(() => {
     if (!hydrated) return;
     try {
@@ -156,6 +197,23 @@ export function AdmissionTestBuilder() {
     } catch {
       // Ignore quota errors
     }
+    if (skipNextDbSaveRef.current) {
+      skipNextDbSaveRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      void fetch("/api/admission-tests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tests }),
+      }).then((res) => {
+        if (res.ok) {
+          setSaveNotice("Changes saved to database.");
+          setTimeout(() => setSaveNotice(""), 2000);
+        }
+      });
+    }, 800);
+    return () => clearTimeout(timer);
   }, [tests, hydrated]);
 
   useEffect(() => {
@@ -221,12 +279,24 @@ export function AdmissionTestBuilder() {
       ) as AdmissionTest,
     }));
     setPublishModalMode(null);
-    setSaveNotice("Admission test published.");
+    setSaveNotice("Admission test published to database.");
     setTimeout(() => setSaveNotice(""), 2500);
+    void fetch("/api/admission-tests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ test: publishedVersion }),
+    });
   };
 
   const handleConfirmUnpublish = () => {
-    updateActiveTest((t) => ({ ...t, status: "draft" }));
+    const draftVersion: AdmissionTest = {
+      ...activeTest,
+      status: "draft",
+      updatedAt: new Date().toISOString(),
+    };
+    setTests((prev) =>
+      prev.map((t) => (t.id === activeTest.id ? draftVersion : t))
+    );
     setPublishedSnapshots((prev) => {
       const next = { ...prev };
       delete next[activeTest.id];
@@ -235,6 +305,11 @@ export function AdmissionTestBuilder() {
     setPublishModalMode(null);
     setSaveNotice("Admission test unpublished (moved to Draft).");
     setTimeout(() => setSaveNotice(""), 2500);
+    void fetch("/api/admission-tests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ test: draftVersion }),
+    });
   };
 
   const testResponses = useMemo(
@@ -287,6 +362,11 @@ export function AdmissionTestBuilder() {
     setActiveTestId(newTest.id);
     setActiveQuestionId(newQ.id);
     setSubTab("questions");
+    void fetch("/api/admission-tests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ test: newTest }),
+    });
   };
 
   const handleDuplicateTest = () => {
@@ -304,14 +384,23 @@ export function AdmissionTestBuilder() {
     setTests((prev) => [...prev, copy]);
     setActiveTestId(copy.id);
     setSubTab("questions");
+    void fetch("/api/admission-tests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ test: copy }),
+    });
   };
 
   const handleDeleteTest = () => {
     if (tests.length <= 1) return;
-    const remaining = tests.filter((t) => t.id !== activeTest.id);
+    const deletedId = activeTest.id;
+    const remaining = tests.filter((t) => t.id !== deletedId);
     setTests(remaining);
     setActiveTestId(remaining[0].id);
     setActiveQuestionId(remaining[0].questions[0]?.id ?? null);
+    void fetch(`/api/admission-tests?id=${encodeURIComponent(deletedId)}`, {
+      method: "DELETE",
+    });
   };
 
   const addQuestion = (type: QuestionType = "multiple_choice") => {
@@ -400,10 +489,11 @@ export function AdmissionTestBuilder() {
     qId: string,
     points: number
   ) => {
+    let updatedResp: AdmissionTestResponse | null = null;
     setResponses((prev) =>
       prev.map((r) => {
         if (r.id !== respId) return r;
-        return {
+        updatedResp = {
           ...r,
           answers: {
             ...r.answers,
@@ -413,8 +503,16 @@ export function AdmissionTestBuilder() {
             },
           },
         };
+        return updatedResp;
       })
     );
+    if (updatedResp) {
+      void fetch("/api/admission-test-responses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ response: updatedResp }),
+      });
+    }
   };
 
   const avgPct = useMemo(() => {
@@ -1333,6 +1431,11 @@ export function AdmissionTestBuilder() {
           test={activeTest}
           onSubmitResponse={(resp) => {
             setResponses((prev) => [resp, ...prev]);
+            void fetch("/api/admission-test-responses", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ response: resp }),
+            });
           }}
           onExitPreview={() => setSubTab("questions")}
         />

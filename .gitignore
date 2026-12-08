@@ -42,3 +42,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .phide/
+
+# large mediapipe wasm binaries
+public/mediapipe/wasm/vision_wasm_internal.wasm
+public/mediapipe/wasm/vision_wasm_module_internal.wasm
+

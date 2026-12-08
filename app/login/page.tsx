@@ -40,7 +40,23 @@ export default function LoginPage() {
     } catch {
       // ignore invalid stored session
     }
-  }, [navigateTo]);
+  }, []);
+
+  // Reset loading state & fields if returned via browser history/bfcache or logout
+  useEffect(() => {
+    const resetOnReturn = () => {
+      setIsLoggingIn(false);
+      setEmail("");
+      setPassword("");
+      setError("");
+    };
+    window.addEventListener("pageshow", resetOnReturn);
+    window.addEventListener("popstate", resetOnReturn);
+    return () => {
+      window.removeEventListener("pageshow", resetOnReturn);
+      window.removeEventListener("popstate", resetOnReturn);
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -69,6 +85,9 @@ export default function LoginPage() {
       } else {
         localStorage.removeItem(`jdjs_form_completed_${json.user.email}`);
       }
+      setEmail("");
+      setPassword("");
+      setTimeout(() => setIsLoggingIn(false), 1200);
       navigateTo(
         alreadySubmitted ? "/dashboard" : "/portal",
         alreadySubmitted
@@ -127,13 +146,18 @@ export default function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <form
+            onSubmit={handleSubmit}
+            autoComplete="off"
+            className="mt-6 space-y-4"
+          >
             <div>
               <label className="block text-xs font-semibold text-[#132337] mb-1">
                 Email Address
               </label>
               <input
                 required
+                autoComplete="off"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -148,6 +172,7 @@ export default function LoginPage() {
               <div className="relative">
                 <input
                   required
+                  autoComplete="new-password"
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

@@ -27,6 +27,7 @@ export interface ExamMonth {
   daysInMonth: number;
   startDayOfWeek: number;
   availableDays: number[];
+  dateSessions?: Record<number, ExamSessionConfig>;
 }
 
 export interface ExamSessionConfig {

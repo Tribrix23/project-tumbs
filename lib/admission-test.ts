@@ -43,6 +43,7 @@ export interface TestQuestion {
   links: AttachedLink[];
   explanation?: string; // Supports Markdown & LaTeX
   shuffleOptions?: boolean;
+  sectionTimeLimitMinutes?: number; // Optional per-section timer for section_break
 }
 
 export interface AdmissionTest {

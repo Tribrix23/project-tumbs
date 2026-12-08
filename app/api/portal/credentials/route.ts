@@ -185,6 +185,7 @@ export async function POST(req: Request) {
     await supabase
       .from("applicants")
       .update({
+        status: "For Verification",
         credentials_submitted: true,
         credentials_submitted_at: nowIso,
         current_address: addressInfo.currentAddress ?? null,

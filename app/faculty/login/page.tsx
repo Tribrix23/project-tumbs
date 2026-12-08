@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
+import { PasswordInput } from "@/app/components/PasswordInput";
 
 export default function FacultyLoginPage() {
   const { navigateTo } = useNavigationLoader();
@@ -11,6 +12,21 @@ export default function FacultyLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    const resetOnReturn = () => {
+      setIsLoading(false);
+      setEmail("");
+      setPassword("");
+      setError("");
+    };
+    window.addEventListener("pageshow", resetOnReturn);
+    window.addEventListener("popstate", resetOnReturn);
+    return () => {
+      window.removeEventListener("pageshow", resetOnReturn);
+      window.removeEventListener("popstate", resetOnReturn);
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -82,7 +98,7 @@ export default function FacultyLoginPage() {
             Admissions &amp; Testing Administration
           </p>
           <h1 className="mt-1 font-serif text-3xl font-semibold text-[#132337]">
-            Faculty Admin Login
+            Admission Faculty Login
           </h1>
           <p className="mt-2 text-xs text-[#132337]/70">
             Sign in with your university faculty account to configure official
@@ -96,7 +112,11 @@ export default function FacultyLoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <form
+            onSubmit={handleSubmit}
+            autoComplete="off"
+            className="mt-6 space-y-4"
+          >
             <div>
               <label className="block text-xs font-semibold text-[#132337] mb-1">
                 Faculty Email
@@ -114,9 +134,9 @@ export default function FacultyLoginPage() {
               <label className="block text-xs font-semibold text-[#132337] mb-1">
                 Password
               </label>
-              <input
+              <PasswordInput
                 required
-                type="password"
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"

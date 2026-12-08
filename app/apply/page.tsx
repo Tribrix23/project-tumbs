@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { COLLEGE_COURSES } from "@/lib/db";
 import { evaluatePassword } from "@/lib/password-rules";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
+import { PasswordInput } from "@/app/components/PasswordInput";
 
 const ANNOUNCEMENT_SLIDES = [
   [
@@ -102,6 +102,7 @@ export default function ApplyPage() {
   const [passwordValue, setPasswordValue] = useState("");
   const [confirmPasswordValue, setConfirmPasswordValue] = useState("");
   const [programInput, setProgramInput] = useState("");
+  const [courses, setCourses] = useState<string[]>([]);
   const [programDropdownOpen, setProgramDropdownOpen] = useState(false);
   const programBoxRef = useRef<HTMLDivElement>(null);
   const submitLockRef = useRef(false);
@@ -129,9 +130,30 @@ export default function ApplyPage() {
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [programDropdownOpen]);
 
-  const filteredCourses = COLLEGE_COURSES.filter((course) =>
+  const filteredCourses = courses.filter((course) =>
     course.toLowerCase().includes(programInput.trim().toLowerCase())
   );
+
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      const params = new URLSearchParams(window.location.search);
+      const preselected = params.get("program");
+      if (preselected) setProgramInput(preselected);
+
+      fetch("/api/courses", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            courses?: Array<{ id: string; name: string }>;
+          };
+          if (Array.isArray(json.courses)) {
+            setCourses(json.courses.map((c) => c.name));
+          }
+        })
+        .catch(() => {});
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, []);
 
   const pwChecks = evaluatePassword(passwordValue);
   const passwordsEntered = confirmPasswordValue.length > 0;
@@ -754,11 +776,10 @@ export default function ApplyPage() {
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
                           * Password
                         </label>
-                        <input
+                        <PasswordInput
                           required
                           minLength={8}
                           name="password"
-                          type="password"
                           value={passwordValue}
                           onChange={(e) => setPasswordValue(e.target.value)}
                           placeholder="8+ chars, A-z, 0-9, symbol"
@@ -882,11 +903,10 @@ export default function ApplyPage() {
                         <label className="block text-xs font-semibold text-[#132337] mb-1">
                           * Confirm Password
                         </label>
-                        <input
+                        <PasswordInput
                           required
                           minLength={8}
                           name="confirmPassword"
-                          type="password"
                           value={confirmPasswordValue}
                           onChange={(e) =>
                             setConfirmPasswordValue(e.target.value)

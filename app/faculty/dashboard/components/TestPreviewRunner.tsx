@@ -10,6 +10,7 @@ import {
   type TestQuestion,
 } from "@/lib/admission-test";
 import { MarkdownMath } from "./MarkdownMath";
+import { FaceEyeProctor } from "@/app/components/FaceEyeProctor";
 
 interface TestSection {
   header: TestQuestion | null;
@@ -31,12 +32,14 @@ export function TestPreviewRunner({
   test,
   onSubmitResponse,
   onExitPreview,
+  onExamActiveChange,
   sessionKey,
   enableAntiCheat = false,
 }: {
   test: AdmissionTest;
   onSubmitResponse: (resp: AdmissionTestResponse) => void;
   onExitPreview?: () => void;
+  onExamActiveChange?: (inProgress: boolean) => void;
   sessionKey?: string;
   enableAntiCheat?: boolean;
 }) {
@@ -51,17 +54,61 @@ export function TestPreviewRunner({
   const [autoSubmittedByTimer, setAutoSubmittedByTimer] = useState(false);
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [sectionElapsedSeconds, setSectionElapsedSeconds] = useState(0);
   const [attemptSeed, setAttemptSeed] = useState(1);
+  const sectionStartPerfRef = useRef<number | null>(null);
   const [hasStarted, setHasStarted] = useState(test.timeLimitMinutes <= 0);
   const autoSubmittedRef = useRef(false);
   const startPerfRef = useRef<number | null>(null);
   const clockDisplayRef = useRef<HTMLSpanElement | null>(null);
   const latestRemainingRef = useRef<number | null>(null);
   const startedAtEpochRef = useRef<number | null>(null);
+  const sectionStartedAtEpochRef = useRef<number | null>(null);
+  const [isRestoredSession, setIsRestoredSession] = useState(false);
+  const skipNextSectionResetRef = useRef(false);
+  const lastAutoAdvancedSectionRef = useRef<number>(-1);
   const lastViolationAtRef = useRef<number>(0);
   const [warningsCount, setWarningsCount] = useState(0);
   const [showTabWarningModal, setShowTabWarningModal] = useState(false);
+  const [violationLevel, setViolationLevel] = useState<"reminder" | "warning">(
+    "reminder"
+  );
   const [disqualified, setDisqualified] = useState(false);
+  const [lastViolationReason, setLastViolationReason] = useState("");
+  const [cameraReady, setCameraReady] = useState(false);
+  const [startCountdown, setStartCountdown] = useState<number | null>(null);
+
+  const examActive =
+    hasStarted &&
+    cameraReady &&
+    startCountdown === null &&
+    !submittedResp &&
+    !disqualified;
+
+  const handleCameraReady = useCallback(() => {
+    setCameraReady((prev) => {
+      if (!prev && !isRestoredSession) {
+        setStartCountdown(3);
+      }
+      return true;
+    });
+  }, [isRestoredSession]);
+
+  useEffect(() => {
+    onExamActiveChange?.(hasStarted && !submittedResp && !disqualified);
+  }, [hasStarted, submittedResp, disqualified, onExamActiveChange]);
+
+  useEffect(() => {
+    if (startCountdown === null) return;
+    if (startCountdown <= 0) {
+      const id = requestAnimationFrame(() => setStartCountdown(null));
+      return () => cancelAnimationFrame(id);
+    }
+    const timer = setTimeout(() => {
+      setStartCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [startCountdown]);
 
   const storageKey = sessionKey ? `jdjs_exam_session_${sessionKey}` : null;
 
@@ -74,6 +121,8 @@ export function TestPreviewRunner({
         if (!raw) return;
         const saved = JSON.parse(raw) as {
           startedAt?: number;
+          sectionIdx?: number;
+          sectionStartedAt?: number;
           answers?: Record<string, QuestionResponseValue>;
           warningsCount?: number;
           disqualified?: boolean;
@@ -85,8 +134,24 @@ export function TestPreviewRunner({
         }
         if (saved.disqualified) setDisqualified(true);
         if (saved.submittedResp) setSubmittedResp(saved.submittedResp);
+        if (typeof saved.sectionIdx === "number" && saved.sectionIdx > 0) {
+          skipNextSectionResetRef.current = true;
+          setSectionIdx(saved.sectionIdx);
+        }
+        if (
+          typeof saved.sectionStartedAt === "number" &&
+          saved.sectionStartedAt > 0
+        ) {
+          sectionStartedAtEpochRef.current = saved.sectionStartedAt;
+          setSectionElapsedSeconds(
+            Math.max(0, Math.floor((Date.now() - saved.sectionStartedAt) / 1000))
+          );
+        }
         if (typeof saved.startedAt === "number" && saved.startedAt > 0) {
           startedAtEpochRef.current = saved.startedAt;
+          if (!saved.submittedResp && !saved.disqualified) {
+            setIsRestoredSession(true);
+          }
           const elapsed = Math.max(
             0,
             Math.floor((Date.now() - saved.startedAt) / 1000)
@@ -103,15 +168,23 @@ export function TestPreviewRunner({
 
   // Persist exam session whenever state changes
   useEffect(() => {
-    if (!storageKey || !hasStarted) return;
-    if (startedAtEpochRef.current === null) {
+    const shouldPersist =
+      examActive || Boolean(submittedResp) || disqualified || isRestoredSession;
+    if (!storageKey || !shouldPersist) return;
+    if (startedAtEpochRef.current === null && examActive) {
       startedAtEpochRef.current = Date.now() - elapsedSeconds * 1000;
     }
+    if (sectionStartedAtEpochRef.current === null && examActive) {
+      sectionStartedAtEpochRef.current = Date.now() - sectionElapsedSeconds * 1000;
+    }
+    if (startedAtEpochRef.current === null) return;
     try {
       localStorage.setItem(
         storageKey,
         JSON.stringify({
           startedAt: startedAtEpochRef.current,
+          sectionIdx,
+          sectionStartedAt: sectionStartedAtEpochRef.current,
           answers,
           warningsCount,
           disqualified,
@@ -123,40 +196,59 @@ export function TestPreviewRunner({
     }
   }, [
     storageKey,
-    hasStarted,
+    examActive,
+    sectionIdx,
     answers,
     warningsCount,
     disqualified,
     submittedResp,
     elapsedSeconds,
+    sectionElapsedSeconds,
   ]);
 
-  // Detect tab switching / window blur: 1st = warning, 2nd = disqualified
-  useEffect(() => {
-    if (!enableAntiCheat || !hasStarted || submittedResp || disqualified) return;
-
-    const triggerViolation = () => {
+  const triggerViolation = useCallback(
+    (reason: string) => {
+      if (
+        !enableAntiCheat ||
+        !examActive ||
+        showTabWarningModal
+      ) {
+        return;
+      }
       const now = Date.now();
-      if (now - lastViolationAtRef.current < 800) return;
+      if (now - lastViolationAtRef.current < 2000) return;
       lastViolationAtRef.current = now;
+      setLastViolationReason(reason);
 
       setWarningsCount((prev) => {
         const next = prev + 1;
         if (next === 1) {
+          setViolationLevel("reminder");
           setShowTabWarningModal(true);
-        } else if (next >= 2) {
+        } else if (next === 2) {
+          setViolationLevel("warning");
+          setShowTabWarningModal(true);
+        } else if (next >= 3) {
           setShowTabWarningModal(false);
           setDisqualified(true);
         }
         return next;
       });
-    };
+    },
+    [enableAntiCheat, examActive, showTabWarningModal]
+  );
+
+  // Detect tab switching / window blur: 1st = reminder, 2nd = warning, 3rd = disqualified
+  useEffect(() => {
+    if (!enableAntiCheat || !examActive) return;
 
     const handleVisibility = () => {
-      if (document.hidden) triggerViolation();
+      if (document.hidden) {
+        triggerViolation("Tab switch or minimized browser detected.");
+      }
     };
     const handleBlur = () => {
-      triggerViolation();
+      triggerViolation("Left the examination window.");
     };
 
     document.addEventListener("visibilitychange", handleVisibility);
@@ -165,7 +257,7 @@ export function TestPreviewRunner({
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [enableAntiCheat, hasStarted, submittedResp, disqualified]);
+  }, [enableAntiCheat, examActive, triggerViolation]);
 
   const isAutoGradeEnabled = test.autoGrade !== false;
   const allowBackNav = test.allowBackNavigation !== false;
@@ -214,28 +306,65 @@ export function TestPreviewRunner({
     return result;
   }, [test.questions, test.shuffleQuestions, test.shuffleOptions, attemptSeed]);
 
-  // Monotonic performance.now() timer so system clock changes cannot extend time
+  // Monotonic timer; keeps running across page refreshes for restored sessions
+  const timerRunning =
+    (examActive || (hasStarted && isRestoredSession)) &&
+    !submittedResp &&
+    !disqualified;
+
   useEffect(() => {
-    if (submittedResp || !hasStarted) {
+    if (!timerRunning) {
       startPerfRef.current = null;
+      sectionStartPerfRef.current = null;
       return;
+    }
+    if (startedAtEpochRef.current === null) {
+      startedAtEpochRef.current = Date.now() - elapsedSeconds * 1000;
+    }
+    if (sectionStartedAtEpochRef.current === null) {
+      sectionStartedAtEpochRef.current = Date.now() - sectionElapsedSeconds * 1000;
     }
     if (startPerfRef.current === null) {
       startPerfRef.current = performance.now() - elapsedSeconds * 1000;
     }
+    if (sectionStartPerfRef.current === null) {
+      sectionStartPerfRef.current = performance.now() - sectionElapsedSeconds * 1000;
+    }
     const timer = setInterval(() => {
-      if (startPerfRef.current === null) return;
-      const secs = Math.max(
-        0,
-        Math.floor((performance.now() - startPerfRef.current) / 1000)
-      );
-      setElapsedSeconds(secs);
+      if (startedAtEpochRef.current !== null) {
+        const secs = Math.max(
+          0,
+          Math.floor((Date.now() - startedAtEpochRef.current) / 1000)
+        );
+        setElapsedSeconds(secs);
+      }
+      if (sectionStartedAtEpochRef.current !== null) {
+        const secElapsed = Math.max(
+          0,
+          Math.floor((Date.now() - sectionStartedAtEpochRef.current) / 1000)
+        );
+        setSectionElapsedSeconds(secElapsed);
+      }
     }, 250);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [submittedResp, hasStarted]);
+  }, [timerRunning]);
+
+  // Reset per-section timer whenever advancing to a new section
+  useEffect(() => {
+    if (skipNextSectionResetRef.current) {
+      skipNextSectionResetRef.current = false;
+      return;
+    }
+    sectionStartPerfRef.current = performance.now();
+    sectionStartedAtEpochRef.current = Date.now();
+    const id = requestAnimationFrame(() => setSectionElapsedSeconds(0));
+    return () => cancelAnimationFrame(id);
+  }, [sectionIdx]);
 
   const currentSection = sections[sectionIdx] ?? sections[0];
+  const sectionTimeLimitMinutes =
+    currentSection?.header?.sectionTimeLimitMinutes ?? 0;
   const totalQuestions = test.questions.filter(
     (q) => q.type !== "section_break"
   ).length;
@@ -341,17 +470,49 @@ export function TestPreviewRunner({
     ]
   );
 
-  // Auto-submit when timer reaches 00:00
+  // Auto-advance section when per-section timer expires, or auto-submit when overall timer expires
   useEffect(() => {
-    if (submittedResp || test.timeLimitMinutes <= 0) return;
-    const limitSeconds = test.timeLimitMinutes * 60;
-    if (elapsedSeconds >= limitSeconds) {
+    if (submittedResp || !hasStarted) return;
+    if (
+      test.timeLimitMinutes > 0 &&
+      elapsedSeconds >= test.timeLimitMinutes * 60
+    ) {
       const id = requestAnimationFrame(() => {
         performSubmit(true);
       });
       return () => cancelAnimationFrame(id);
     }
-  }, [elapsedSeconds, performSubmit, submittedResp, test.timeLimitMinutes]);
+    if (sectionTimeLimitMinutes > 0) {
+      const secLimit = sectionTimeLimitMinutes * 60;
+      if (
+        sectionElapsedSeconds >= secLimit &&
+        lastAutoAdvancedSectionRef.current !== sectionIdx
+      ) {
+        lastAutoAdvancedSectionRef.current = sectionIdx;
+        const id = requestAnimationFrame(() => {
+          if (sectionIdx < sections.length - 1) {
+            sectionStartPerfRef.current = performance.now();
+            sectionStartedAtEpochRef.current = Date.now();
+            setSectionElapsedSeconds(0);
+            setSectionIdx((i) => i + 1);
+          } else {
+            performSubmit(true);
+          }
+        });
+        return () => cancelAnimationFrame(id);
+      }
+    }
+  }, [
+    elapsedSeconds,
+    sectionElapsedSeconds,
+    sectionTimeLimitMinutes,
+    sectionIdx,
+    sections.length,
+    performSubmit,
+    submittedResp,
+    hasStarted,
+    test.timeLimitMinutes,
+  ]);
 
   const resetPreview = () => {
     autoSubmittedRef.current = false;
@@ -360,6 +521,9 @@ export function TestPreviewRunner({
     setSectionIdx(0);
     setSubmittedResp(null);
     setElapsedSeconds(0);
+    setSectionElapsedSeconds(0);
+    setCameraReady(false);
+    setStartCountdown(null);
     setAttemptSeed((s) => s + 1);
     setHasStarted(test.timeLimitMinutes <= 0);
   };
@@ -374,6 +538,17 @@ export function TestPreviewRunner({
     test.timeLimitMinutes > 0
       ? Math.max(0, test.timeLimitMinutes * 60 - elapsedSeconds)
       : null;
+
+  const sectionRemainingSeconds =
+    sectionTimeLimitMinutes > 0
+      ? Math.max(0, sectionTimeLimitMinutes * 60 - sectionElapsedSeconds)
+      : null;
+
+  const prevSectionTimed =
+    sectionIdx > 0 &&
+    (sections[sectionIdx - 1]?.header?.sectionTimeLimitMinutes ?? 0) > 0;
+  const isSectionLocked =
+    sectionRemainingSeconds !== null && sectionRemainingSeconds > 0;
 
   useEffect(() => {
     latestRemainingRef.current = remainingSeconds;
@@ -451,9 +626,10 @@ export function TestPreviewRunner({
               </p>
               {enableAntiCheat && (
                 <p className="text-amber-800">
-                  • Anti-Cheat Rule: <strong>1st tab/window switch</strong>{" "}
-                  issues a final warning; a <strong>2nd switch</strong>{" "}
-                  disqualifies your attempt.
+                  • Anti-Cheat Rule: <strong>1st violation</strong> issues a
+                  reminder, <strong>2nd violation</strong> issues a final
+                  warning, and a <strong>3rd violation</strong> disqualifies
+                  your attempt.
                 </p>
               )}
             </div>
@@ -504,9 +680,10 @@ export function TestPreviewRunner({
           You Have Been Disqualified
         </h2>
         <p className="text-sm text-[#132337]/75 leading-relaxed">
-          You switched tabs or left the examination window after receiving your
-          final warning. Your examination attempt for{" "}
-          <strong>{test.title}</strong> has been disqualified.
+          {lastViolationReason ||
+            "A repeated proctoring or tab-switching violation was detected after your final warning."}{" "}
+          Your examination attempt for <strong>{test.title}</strong> has been
+          disqualified.
         </p>
         {onExitPreview && (
           <div className="pt-2">
@@ -674,37 +851,72 @@ export function TestPreviewRunner({
 
   return (
     <div className="max-w-6xl mx-auto">
-      {/* First Tab-Switch Warning Modal */}
+      {/* Strike 1 Reminder / Strike 2 Final Warning Modal */}
       {showTabWarningModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border-2 border-amber-400 space-y-4">
+          <div
+            className={`w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border-2 space-y-4 ${
+              violationLevel === "reminder"
+                ? "border-[#132337]/30"
+                : "border-amber-400"
+            }`}
+          >
             <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold shrink-0">
-                !
+              <div
+                className={`h-10 w-10 rounded-full flex items-center justify-center text-lg font-bold shrink-0 ${
+                  violationLevel === "reminder"
+                    ? "bg-[#132337]/10 text-[#132337]"
+                    : "bg-amber-100 text-amber-700"
+                }`}
+              >
+                {violationLevel === "reminder" ? "i" : "!"}
               </div>
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-700">
-                  Final Warning (1 of 1)
+                <p
+                  className={`text-[10px] font-bold uppercase tracking-[0.18em] ${
+                    violationLevel === "reminder"
+                      ? "text-[#132337]/70"
+                      : "text-amber-700"
+                  }`}
+                >
+                  {violationLevel === "reminder"
+                    ? "Reminder (Strike 1 of 3)"
+                    : "Final Warning (Strike 2 of 3)"}
                 </p>
                 <h3 className="font-serif text-lg font-semibold text-[#132337]">
-                  Tab or Window Switch Detected
+                  {violationLevel === "reminder"
+                    ? "Please Keep Centered on Screen"
+                    : "Proctoring Violation Detected"}
                 </h3>
               </div>
             </div>
             <p className="text-xs sm:text-sm text-[#132337]/80 leading-relaxed">
-              Switching tabs, minimizing the browser, or opening another
-              application is strictly prohibited during the examination.{" "}
-              <strong className="text-red-700">
-                One more violation will immediately disqualify your test.
-              </strong>
+              {lastViolationReason ||
+                "Suspicious activity (tab switch or looking away from screen) was detected."}{" "}
+              {violationLevel === "reminder" ? (
+                <strong className="text-[#132337]">
+                  Please face forward and keep your eyes on the exam. Your next
+                  violation will issue a final warning.
+                </strong>
+              ) : (
+                <strong className="text-red-700">
+                  One more violation (3rd strike) will immediately disqualify
+                  your test.
+                </strong>
+              )}
             </p>
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setShowTabWarningModal(false)}
+                onClick={() => {
+                  lastViolationAtRef.current = Date.now();
+                  setShowTabWarningModal(false);
+                }}
                 className="rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white px-5 py-2 text-xs font-semibold cursor-pointer"
               >
-                Return to Exam
+                {violationLevel === "reminder"
+                  ? "Got It, Return to Exam"
+                  : "Return to Exam"}
               </button>
             </div>
           </div>
@@ -726,13 +938,45 @@ export function TestPreviewRunner({
       )}
 
       <div
-        className={`grid grid-cols-1 gap-6 items-start ${
-          remainingSeconds !== null
-            ? "lg:grid-cols-[minmax(0,1fr)_240px]"
-            : "max-w-3xl mx-auto"
-        }`}
+        className="grid grid-cols-1 gap-6 items-start lg:grid-cols-[minmax(0,1fr)_240px]"
       >
-        <div className="min-w-0 space-y-5">
+        <div className="relative min-w-0">
+          {!examActive && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none px-4">
+              <div className="rounded-2xl bg-[#0c1826]/90 text-white border border-[#d4a037]/50 px-8 py-6 text-center shadow-2xl backdrop-blur-sm max-w-sm w-full">
+                {!cameraReady ? (
+                  <div className="space-y-2">
+                    <div className="mx-auto h-8 w-8 rounded-full border-2 border-[#d4a037] border-t-transparent animate-spin" />
+                    <p className="text-xs uppercase tracking-[0.18em] font-bold text-[#d4a037]">
+                      Camera &amp; Sensor Setup
+                    </p>
+                    <p className="text-xs text-white/80">
+                      Waiting for camera permission and face sensor scan. Your
+                      timer will start after a 3-second countdown.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <p className="text-[11px] uppercase tracking-[0.2em] font-bold text-[#d4a037]">
+                      Camera Ready • Get Set
+                    </p>
+                    <p className="font-mono text-6xl sm:text-7xl font-black text-white tabular-nums">
+                      {startCountdown}
+                    </p>
+                    <p className="text-xs text-white/75">
+                      Examination timer starts now...
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div
+            className={`min-w-0 space-y-5 transition-opacity duration-300 ${
+              !examActive ? "opacity-35 pointer-events-none select-none" : ""
+            }`}
+          >
 
       {/* Form Header */}
       <div className="rounded-2xl bg-white border-t-8 border-t-[#132337] border border-[#132337]/10 p-6 sm:p-8 shadow-sm">
@@ -1087,15 +1331,18 @@ export function TestPreviewRunner({
       {/* Navigation & Submit */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
         <div className="flex gap-2">
-          {sectionIdx > 0 && allowBackNav && (
-            <button
-              type="button"
-              onClick={() => setSectionIdx((i) => Math.max(0, i - 1))}
-              className="rounded-xl border border-[#132337]/20 bg-white px-5 py-2.5 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
-            >
-              ← Back
-            </button>
-          )}
+          {sectionIdx > 0 &&
+            allowBackNav &&
+            sectionTimeLimitMinutes <= 0 &&
+            !prevSectionTimed && (
+              <button
+                type="button"
+                onClick={() => setSectionIdx((i) => Math.max(0, i - 1))}
+                className="rounded-xl border border-[#132337]/20 bg-white px-5 py-2.5 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
+              >
+                ← Back
+              </button>
+            )}
           {onExitPreview && (
             <button
               type="button"
@@ -1111,10 +1358,19 @@ export function TestPreviewRunner({
           {sectionIdx < sections.length - 1 ? (
             <button
               type="button"
-              onClick={() => setSectionIdx((i) => i + 1)}
-              className="rounded-xl bg-[#132337] px-6 py-2.5 text-xs font-semibold text-white hover:bg-[#0c1826] cursor-pointer"
+              disabled={isSectionLocked}
+              onClick={() => {
+                if (!isSectionLocked) setSectionIdx((i) => i + 1);
+              }}
+              className={`rounded-xl px-6 py-2.5 text-xs font-semibold transition-colors ${
+                isSectionLocked
+                  ? "bg-[#132337]/40 text-white/80 cursor-not-allowed"
+                  : "bg-[#132337] text-white hover:bg-[#0c1826] cursor-pointer"
+              }`}
             >
-              Next Section →
+              {isSectionLocked && sectionRemainingSeconds !== null
+                ? `Next Section (${formatTime(sectionRemainingSeconds)})`
+                : "Next Section →"}
             </button>
           ) : (
             <button
@@ -1127,27 +1383,28 @@ export function TestPreviewRunner({
           )}
         </div>
       </div>
+          </div>
         </div>
 
-        {/* Upper-Right Chess-Clock Style Timer */}
-        {remainingSeconds !== null && (
-          <aside className="order-first lg:order-last lg:sticky lg:top-24">
-            <div className="rounded-2xl bg-[#0c1826] text-white border-2 border-[#d4a037]/50 shadow-xl overflow-hidden select-none">
-              <div className="bg-[#132337] px-4 py-2.5 flex items-center justify-between border-b border-white/10">
-                <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] font-bold text-[#d4a037]">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      remainingSeconds <= 60
-                        ? "bg-red-500 animate-ping"
-                        : "bg-emerald-400 animate-pulse"
-                    }`}
-                  />
-                  Exam Clock
-                </span>
-                <span className="text-[10px] font-medium text-white/60">
-                  {test.timeLimitMinutes}m limit
-                </span>
-              </div>
+        {/* Upper-Right Chess-Clock Style Timers & Live Proctoring Sensor */}
+        <aside className="order-first lg:order-last lg:sticky lg:top-24 space-y-4">
+            {remainingSeconds !== null && (
+              <div className="rounded-2xl bg-[#0c1826] text-white border-2 border-[#d4a037]/50 shadow-xl overflow-hidden select-none">
+                <div className="bg-[#132337] px-4 py-2.5 flex items-center justify-between border-b border-white/10">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] font-bold text-[#d4a037]">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        remainingSeconds <= 60
+                          ? "bg-red-500 animate-ping"
+                          : "bg-emerald-400 animate-pulse"
+                      }`}
+                    />
+                    Exam Clock
+                  </span>
+                  <span className="text-[10px] font-medium text-white/60">
+                    {test.timeLimitMinutes}m limit
+                  </span>
+                </div>
 
               <div className="p-4 space-y-3">
                 <div
@@ -1202,8 +1459,67 @@ export function TestPreviewRunner({
                 )}
               </div>
             </div>
+            )}
+
+            {sectionRemainingSeconds !== null && (
+              <div className="rounded-2xl bg-[#132337] text-white border-2 border-[#d4a037]/60 shadow-xl overflow-hidden select-none">
+                <div className="bg-[#0c1826] px-4 py-2.5 flex items-center justify-between border-b border-white/10">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] font-bold text-[#d4a037]">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        sectionRemainingSeconds <= 30
+                          ? "bg-red-500 animate-ping"
+                          : "bg-amber-400 animate-pulse"
+                      }`}
+                    />
+                    Section {sectionIdx + 1} Clock
+                  </span>
+                  <span className="text-[10px] font-medium text-white/60">
+                    {sectionTimeLimitMinutes}m limit
+                  </span>
+                </div>
+                <div className="p-4">
+                  <div
+                    className={`rounded-xl px-3 py-3 text-center border ${
+                      sectionRemainingSeconds === 0
+                        ? "bg-red-950/80 border-red-500/60"
+                        : sectionRemainingSeconds <= 30
+                          ? "bg-amber-950/60 border-amber-400/60"
+                          : "bg-[#08111c] border-white/10"
+                    }`}
+                  >
+                    <span
+                      className={`block font-mono text-3xl sm:text-4xl font-extrabold tracking-widest tabular-nums ${
+                        sectionRemainingSeconds === 0
+                          ? "text-red-400"
+                          : sectionRemainingSeconds <= 30
+                            ? "text-amber-300 animate-pulse"
+                            : "text-white"
+                      }`}
+                    >
+                      {formatTime(sectionRemainingSeconds)}
+                    </span>
+                    <span className="mt-1 block text-[10px] uppercase tracking-[0.16em] text-white/55 font-semibold">
+                      Section Time Remaining
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-2xl bg-white p-3.5 border border-[#132337]/15 shadow-sm space-y-2.5">
+              <p className="text-[10px] uppercase tracking-[0.18em] font-bold text-[#132337]/70">
+                Live Face &amp; Eye Sensor
+              </p>
+              <FaceEyeProctor
+                active={hasStarted && !submittedResp && !disqualified}
+                compact
+                showLandmarks={false}
+                onReady={handleCameraReady}
+                onWarning={(reason) => triggerViolation(reason)}
+              />
+            </div>
           </aside>
-        )}
       </div>
     </div>
   );

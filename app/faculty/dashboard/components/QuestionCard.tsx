@@ -251,9 +251,22 @@ export function QuestionCard({
             >
               {isSection ? "Section" : `Item ${index + 1}`}
             </span>
-            {!isSection && (
+            {!isSection ? (
               <span className="text-xs font-semibold text-[#b5831d]">
                 {question.points} {question.points === 1 ? "pt" : "pts"}
+              </span>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  (question.sectionTimeLimitMinutes ?? 0) > 0
+                    ? "bg-[#d4a037]/20 text-[#8a6510]"
+                    : "bg-[#f4f6f9] text-[#132337]/60"
+                }`}
+              >
+                ⏱{" "}
+                {(question.sectionTimeLimitMinutes ?? 0) > 0
+                  ? `${question.sectionTimeLimitMinutes} min section timer`
+                  : "Uses overall exam timer"}
               </span>
             )}
           </div>
@@ -490,6 +503,69 @@ export function QuestionCard({
                 {linkError && (
                   <p className="text-xs font-medium text-red-600">{linkError}</p>
                 )}
+              </div>
+            )}
+
+            {isSection && (
+              <div className="mt-3 rounded-xl border border-[#132337]/15 bg-[#f4f6f9] p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#132337]">
+                      ⏱ Section Time Limit (Optional)
+                    </p>
+                    <p className="text-[11px] text-[#132337]/65">
+                      Set a custom countdown for this section (auto-advances
+                      when time expires). Leave at 0 to use the overall exam
+                      timer.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={240}
+                      value={question.sectionTimeLimitMinutes ?? 0}
+                      onChange={(e) =>
+                        onChange({
+                          ...question,
+                          sectionTimeLimitMinutes: Math.max(
+                            0,
+                            Math.min(240, Number(e.target.value) || 0)
+                          ),
+                        })
+                      }
+                      className="w-20 rounded-md border border-[#132337]/20 bg-white px-2.5 py-1 text-xs font-semibold text-[#132337] focus:border-[#d4a037] focus:outline-none"
+                    />
+                    <span className="text-xs font-medium text-[#132337]/70">
+                      mins
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 5, 10, 15, 20, 30].map((mins) => {
+                    const active =
+                      (question.sectionTimeLimitMinutes ?? 0) === mins;
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...question,
+                            sectionTimeLimitMinutes: mins,
+                          })
+                        }
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[#132337] text-white"
+                            : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
+                        }`}
+                      >
+                        {mins === 0 ? "No Section Timer" : `${mins} min`}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

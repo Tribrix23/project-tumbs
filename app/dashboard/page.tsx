@@ -23,6 +23,7 @@ import {
   type AdmissionTestResponse,
 } from "@/lib/admission-test";
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
+import { FaceEyeProctor } from "@/app/components/FaceEyeProctor";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -183,11 +184,17 @@ export default function DashboardPage() {
     `${DEFAULT_EXAM_SESSIONS.morningTime} (Morning Session)`
   );
   const [isVerified, setIsVerified] = useState(false);
+  const [applicantStatus, setApplicantStatus] =
+    useState<string>("For Verification");
   const [confirmedSchedule, setConfirmedSchedule] = useState<{
     dateLabel: string;
     time: string;
   } | null>(null);
   const [showDatePanel, setShowDatePanel] = useState(true);
+  const [appDates, setAppDates] = useState<{
+    start?: string;
+    end?: string;
+  } | null>(null);
 
   // Credentials tab state
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>({});
@@ -208,6 +215,7 @@ export default function DashboardPage() {
     url: string;
   } | null>(null);
   const [promoQueue, setPromoQueue] = useState<PromoPopup[]>([]);
+  const [isExamInProgress, setIsExamInProgress] = useState(false);
   const [signalBars, setSignalBars] = useState<0 | 1 | 2 | 3 | 4>(4);
 
   const computeSignalBars = (): 0 | 1 | 2 | 3 | 4 => {
@@ -232,21 +240,71 @@ export default function DashboardPage() {
     const rafId = requestAnimationFrame(() => {
       setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
       setSignalBars(computeSignalBars());
-      // Queue 2-3 randomized MLBB-style announcement popups on portal load
-      const shuffled = [...PROMO_POPUPS].sort(() => Math.random() - 0.5);
-      const count = 2 + Math.floor(Math.random() * 2); // 2 or 3 popups
-      setPromoQueue(shuffled.slice(0, count));
+      // Queue 2-3 randomized announcement popups once per login session (not on refresh)
       try {
-        const raw = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
-        const list = raw
-          ? (JSON.parse(raw) as AdmissionTest[])
-          : DEFAULT_ADMISSION_TESTS;
-        setPublishedTests(list.filter((t) => t.status === "published"));
+        if (sessionStorage.getItem("jdjs_promo_shown") !== "1") {
+          sessionStorage.setItem("jdjs_promo_shown", "1");
+          const shuffled = [...PROMO_POPUPS].sort(() => Math.random() - 0.5);
+          const count = 2 + Math.floor(Math.random() * 2); // 2 or 3 popups
+          setPromoQueue(shuffled.slice(0, count));
+        }
       } catch {
-        setPublishedTests(
-          DEFAULT_ADMISSION_TESTS.filter((t) => t.status === "published")
-        );
+        // ignore sessionStorage errors
       }
+      void (async () => {
+        try {
+          let published: AdmissionTest[] = [];
+          const res = await fetch("/api/admission-tests?publishedOnly=1", {
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { tests?: AdmissionTest[] };
+            published = Array.isArray(data.tests) ? data.tests : [];
+          } else {
+            const raw = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
+            const list = raw
+              ? (JSON.parse(raw) as AdmissionTest[])
+              : DEFAULT_ADMISSION_TESTS;
+            published = list.filter((t) => t.status === "published");
+          }
+          setPublishedTests(published);
+
+          // If an online exam was already started and not yet submitted/disqualified, resume it on refresh
+          try {
+            const storedApplicant = localStorage.getItem("jdjs_applicant");
+            const parsedUser = storedApplicant
+              ? (JSON.parse(storedApplicant) as { id?: string })
+              : null;
+            const uid = parsedUser?.id || HARDCODED_APPLICANTS[0].id;
+            for (const t of published) {
+              const sessionRaw = localStorage.getItem(
+                `jdjs_exam_session_${t.id}_${uid}`
+              );
+              if (!sessionRaw) continue;
+              const parsedSession = JSON.parse(sessionRaw) as {
+                startedAt?: number;
+                submittedResp?: unknown;
+                disqualified?: boolean;
+              };
+              if (
+                typeof parsedSession.startedAt === "number" &&
+                parsedSession.startedAt > 0 &&
+                !parsedSession.submittedResp &&
+                !parsedSession.disqualified
+              ) {
+                setSelectedOnlineTest(t);
+                setActiveTab("online-test");
+                setIsExamInProgress(true);
+                break;
+              }
+            }
+          } catch {
+            // ignore session restore errors
+          }
+        } catch {
+          setPublishedTests([]);
+        }
+      })();
     });
     const onOnline = () => {
       setIsOnline(true);
@@ -341,11 +399,19 @@ export default function DashboardPage() {
             }
             if (!res.ok) return;
             const json = (await res.json()) as {
-              user?: HardcodedUser;
+              user?: HardcodedUser & { status?: string };
               credentials?: SavedCredentials | null;
             };
             if (json.user) {
               setUser(json.user);
+              const nextStatus = json.user.status || "For Verification";
+              setApplicantStatus(nextStatus);
+              const verifiedFromDb = nextStatus === "Verified & Approved";
+              setIsVerified(verifiedFromDb);
+              localStorage.setItem(
+                `jdjs_verified_${json.user.email}`,
+                verifiedFromDb ? "true" : "false"
+              );
               localStorage.setItem("jdjs_applicant", JSON.stringify(json.user));
               sessionStorage.setItem(
                 "jdjs_applicant",
@@ -461,6 +527,7 @@ export default function DashboardPage() {
           const json = (await res.json()) as {
             examMonths?: ExamMonth[] | null;
             sessions?: ExamSessionConfig | null;
+            appDates?: { start?: string; end?: string } | null;
           };
           if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
             setExamMonths(json.examMonths);
@@ -470,6 +537,9 @@ export default function DashboardPage() {
           }
           if (json.sessions) {
             setSessions(json.sessions);
+          }
+          if (json.appDates) {
+            setAppDates(json.appDates);
           }
         })
         .catch(() => {
@@ -488,6 +558,23 @@ export default function DashboardPage() {
   }
 
   const currentMonth = examMonths[monthIdx];
+
+  const nowDate = new Date();
+  const todayIso = `${nowDate.getFullYear()}-${String(
+    nowDate.getMonth() + 1
+  ).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
+  const isApplicationOpen = Boolean(
+    appDates?.start &&
+      appDates?.end &&
+      todayIso >= appDates.start &&
+      todayIso <= appDates.end
+  );
+  const isExamDateToday = examMonths.some(
+    (m) =>
+      m.year === nowDate.getFullYear() &&
+      m.monthIndex === nowDate.getMonth() &&
+      m.availableDays.includes(nowDate.getDate())
+  );
 
   const handleMonthChange = (nextIdx: number) => {
     setMonthIdx(nextIdx);
@@ -512,10 +599,11 @@ export default function DashboardPage() {
       localStorage.removeItem("jdjs_exam_schedule");
       sessionStorage.removeItem("jdjs_applicant");
       sessionStorage.removeItem("jdjs_exam_schedule");
+      sessionStorage.removeItem("jdjs_promo_shown");
     } catch {
       // ignore storage errors
     }
-    router.push("/login");
+    router.push("/");
   };
 
   const handleSaveCredentials = async (e: FormEvent<HTMLFormElement>) => {
@@ -620,6 +708,18 @@ export default function DashboardPage() {
   );
 
   const renderCalendarSection = () => {
+    const hasExamDates =
+      currentMonth.availableDays.length > 0 &&
+      currentMonth.availableDays.includes(selectedDay);
+    const daySession = currentMonth.dateSessions?.[selectedDay] ?? sessions;
+    const dayTimeSlots: string[] = [];
+    if (daySession.morningEnabled) {
+      dayTimeSlots.push(`${daySession.morningTime} (Morning Session)`);
+    }
+    if (daySession.afternoonEnabled) {
+      dayTimeSlots.push(`${daySession.afternoonTime} (Afternoon Session)`);
+    }
+
     const selectedDateObj = new Date(
       `${currentMonth.label.split(" ")[0]} ${selectedDay}, ${currentMonth.year}`
     );
@@ -739,17 +839,23 @@ export default function DashboardPage() {
               Official Exam Time Slots
             </p>
             <div className="space-y-2">
-              {activeTimeSlots.map((slot) => (
-                <div
-                  key={slot}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[#132337]/15 bg-[#f9fafb] px-3.5 py-2.5 text-xs font-medium text-[#132337]"
-                >
-                  <span>{slot}</span>
-                  <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2 py-0.5 text-[10px] font-semibold">
-                    Official
-                  </span>
+              {hasExamDates && dayTimeSlots.length > 0 ? (
+                dayTimeSlots.map((slot) => (
+                  <div
+                    key={slot}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[#132337]/15 bg-[#f9fafb] px-3.5 py-2.5 text-xs font-medium text-[#132337]"
+                  >
+                    <span>{slot}</span>
+                    <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2 py-0.5 text-[10px] font-semibold">
+                      Official
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="rounded-lg border border-dashed border-[#132337]/20 bg-[#f9fafb] px-3.5 py-3 text-xs text-[#132337]/60">
+                  No time slots scheduled for {currentMonth.label}.
                 </div>
-              ))}
+              )}
             </div>
           </div>
 
@@ -758,22 +864,32 @@ export default function DashboardPage() {
               <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-semibold">
                 Exam Schedule Details
               </p>
-              <p className="font-serif text-lg font-semibold">
-                {weekdayName}, {currentMonth.label.split(" ")[0]} {selectedDay}
-                , {currentMonth.year}
-              </p>
-              <p className="text-xs text-white/85">
-                Time:{" "}
-                <span className="font-semibold">
-                  {activeTimeSlots.length > 0
-                    ? activeTimeSlots.join(" • ")
-                    : "To be announced"}
-                </span>
-              </p>
-              <p className="text-xs text-white/75">
-                Venue: JDJS University Main Campus – Testing Hall A (or Online
-                Examination Portal)
-              </p>
+              {hasExamDates ? (
+                <>
+                  <p className="font-serif text-lg font-semibold">
+                    {weekdayName}, {currentMonth.label.split(" ")[0]}{" "}
+                    {selectedDay}, {currentMonth.year}
+                  </p>
+                  <p className="text-xs text-white/85">
+                    Time:{" "}
+                    <span className="font-semibold">
+                      {dayTimeSlots.length > 0
+                        ? dayTimeSlots.join(" • ")
+                        : "To be announced"}
+                    </span>
+                  </p>
+                  <p className="text-xs text-white/75">
+                    Venue: JDJS University Main Campus – Testing Hall A (or
+                    Online Examination Portal)
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-white/80 leading-relaxed">
+                  No entrance examination dates are currently scheduled for{" "}
+                  <strong>{currentMonth.label}</strong>. Select another
+                  highlighted month to view active dates.
+                </p>
+              )}
 
               <div className="pt-2.5 border-t border-white/15">
                 <p className="text-[11px] text-white/65 mb-1.5">
@@ -879,51 +995,88 @@ export default function DashboardPage() {
           <nav className="p-4 space-y-1.5 text-sm">
             <button
               type="button"
-              onClick={() => setActiveTab("overview")}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
-                activeTab === "overview"
-                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
-                  : "text-white/80 hover:bg-white/10"
+              disabled={isExamInProgress}
+              title={
+                isExamInProgress
+                  ? "Navigation locked while examination is in progress"
+                  : undefined
+              }
+              onClick={() => {
+                if (!isExamInProgress) setActiveTab("overview");
+              }}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+                isExamInProgress
+                  ? "opacity-40 cursor-not-allowed text-white/60"
+                  : activeTab === "overview"
+                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                    : "text-white/80 hover:bg-white/10 cursor-pointer"
               }`}
             >
               Student Homepage
             </button>
             <button
               type="button"
+              disabled={isExamInProgress}
+              title={
+                isExamInProgress
+                  ? "Navigation locked while examination is in progress"
+                  : undefined
+              }
               onClick={() => {
-                setActiveTab("calendar");
-                setShowDatePanel(true);
+                if (!isExamInProgress) {
+                  setActiveTab("calendar");
+                  setShowDatePanel(true);
+                }
               }}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
-                activeTab === "calendar"
-                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
-                  : "text-white/80 hover:bg-white/10"
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+                isExamInProgress
+                  ? "opacity-40 cursor-not-allowed text-white/60"
+                  : activeTab === "calendar"
+                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                    : "text-white/80 hover:bg-white/10 cursor-pointer"
               }`}
             >
               Exam Calendar
             </button>
+            {isVerified && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("online-test")}
+                className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                  activeTab === "online-test"
+                    ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                    : "text-white/80 hover:bg-white/10"
+                }`}
+              >
+                Online Examination
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setActiveTab("online-test")}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
-                activeTab === "online-test"
-                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
-                  : "text-white/80 hover:bg-white/10"
-              }`}
-            >
-              Online Examination
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("credentials")}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
-                activeTab === "credentials"
-                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
-                  : "text-white/80 hover:bg-white/10"
+              disabled={isExamInProgress}
+              title={
+                isExamInProgress
+                  ? "Navigation locked while examination is in progress"
+                  : undefined
+              }
+              onClick={() => {
+                if (!isExamInProgress) setActiveTab("credentials");
+              }}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+                isExamInProgress
+                  ? "opacity-40 cursor-not-allowed text-white/60"
+                  : activeTab === "credentials"
+                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                    : "text-white/80 hover:bg-white/10 cursor-pointer"
               }`}
             >
               Credentials &amp; Docs
             </button>
+            {isExamInProgress && (
+              <p className="px-4 pt-2 text-[10px] uppercase tracking-[0.14em] text-[#d4a037]/80 font-semibold">
+                Sidebar locked during active exam
+              </p>
+            )}
           </nav>
         </div>
 
@@ -1000,38 +1153,40 @@ export default function DashboardPage() {
           </div>
         </header>
 
-        {/* Flowing Running Banner */}
-        <div className="bg-[#132337] text-white h-9 overflow-hidden flex items-center border-b border-white/10">
-          <div className="animate-marquee items-center text-xs tracking-wide whitespace-nowrap">
-            {[0, 1, 2, 3].map((dup) => (
-              <div key={dup} className="flex shrink-0 items-center gap-8 pr-8">
-                <span className="inline-flex items-center gap-2 font-serif font-semibold text-white">
-                  <Image
-                    src="/902388482_2035060637139785_7112406203382343773_n.png"
-                    alt="JDJS University Crest"
-                    width={18}
-                    height={18}
-                    className="h-4 w-4 object-contain"
-                  />
-                  JDJS University
-                </span>
-                <span className="text-[#d4a037]">&bull;</span>
-                <span className="font-semibold text-[#d4a037]">
-                  Entrance Exam Is Underway — Don&apos;t Miss It!
-                </span>
-                <span className="text-[#d4a037]">&bull;</span>
-                <span className="text-white/90">
-                  Check Your Exam Calendar &amp; Online Examination Requirements
-                </span>
-                <span className="text-[#d4a037]">&bull;</span>
-                <span className="text-white/80">
-                  AY 2027–2028 Merit Scholarships Open for Top Examinees
-                </span>
-                <span className="text-[#d4a037]">&bull;</span>
-              </div>
-            ))}
+        {/* Flowing Running Banner (only when application date is active) */}
+        {isApplicationOpen && (
+          <div className="bg-[#132337] text-white h-9 overflow-hidden flex items-center border-b border-white/10">
+            <div className="animate-marquee items-center text-xs tracking-wide whitespace-nowrap">
+              {[0, 1, 2, 3].map((dup) => (
+                <div key={dup} className="flex shrink-0 items-center gap-8 pr-8">
+                  <span className="inline-flex items-center gap-2 font-serif font-semibold text-white">
+                    <Image
+                      src="/902388482_2035060637139785_7112406203382343773_n.png"
+                      alt="JDJS University Crest"
+                      width={18}
+                      height={18}
+                      className="h-4 w-4 object-contain"
+                    />
+                    JDJS University
+                  </span>
+                  <span className="text-[#d4a037]">&bull;</span>
+                  <span className="font-semibold text-[#d4a037]">
+                    Entrance Exam Is Underway — Don&apos;t Miss It!
+                  </span>
+                  <span className="text-[#d4a037]">&bull;</span>
+                  <span className="text-white/90">
+                    Check Your Exam Calendar &amp; Online Examination Requirements
+                  </span>
+                  <span className="text-[#d4a037]">&bull;</span>
+                  <span className="text-white/80">
+                    AY 2027–2028 Merit Scholarships Open for Top Examinees
+                  </span>
+                  <span className="text-[#d4a037]">&bull;</span>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Tab-Specific Content */}
         <main className="flex-1 p-6 sm:p-8 max-w-7xl mx-auto w-full space-y-6">
@@ -1059,6 +1214,25 @@ export default function DashboardPage() {
                   Credentials Submitted
                 </span>
               </div>
+
+              {!isVerified && (
+                <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-800">
+                      Verification Pending
+                    </p>
+                    <p className="mt-1 text-xs sm:text-sm text-amber-950/85">
+                      Please wait for your submitted documents to be verified by
+                      the Admissions Faculty before you can take the{" "}
+                      <strong>Online Exam</strong> or{" "}
+                      <strong>Physical Exam</strong>.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-amber-200/80 text-amber-900 px-3.5 py-1 text-xs font-semibold">
+                    {applicantStatus}
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 <div className="xl:col-span-8">{renderCalendarSection()}</div>
@@ -1265,13 +1439,14 @@ export default function DashboardPage() {
             <div className="max-w-5xl mx-auto">{renderCalendarSection()}</div>
           )}
 
-          {activeTab === "online-test" && (
+          {activeTab === "online-test" && isVerified && (
             <div className="max-w-5xl mx-auto space-y-6">
               {selectedOnlineTest ? (
                 <TestPreviewRunner
                   test={selectedOnlineTest}
                   sessionKey={`${selectedOnlineTest.id}_${user.id}`}
                   enableAntiCheat
+                  onExamActiveChange={setIsExamInProgress}
                   onSubmitResponse={(resp: AdmissionTestResponse) => {
                     try {
                       const raw = localStorage.getItem(
@@ -1297,6 +1472,11 @@ export default function DashboardPage() {
                         ADMISSION_RESPONSES_STORAGE_KEY,
                         JSON.stringify([enriched, ...existing])
                       );
+                      void fetch("/api/admission-test-responses", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ response: enriched }),
+                      });
                     } catch {
                       // ignore storage error
                     }
@@ -1417,14 +1597,8 @@ export default function DashboardPage() {
                           </p>
                         </div>
                         {cameraActive ? (
-                          <div className="space-y-2">
-                            <video
-                              ref={videoRef}
-                              autoPlay
-                              playsInline
-                              muted
-                              className="w-60 sm:w-64 aspect-square mx-auto object-cover rounded-lg bg-black border border-[#132337]/15 -scale-x-100"
-                            />
+                          <div className="space-y-3">
+                            <FaceEyeProctor active={cameraActive} showLandmarks />
                             <button
                               type="button"
                               onClick={stopCameraPreview}
@@ -1442,7 +1616,10 @@ export default function DashboardPage() {
                             )}
                             <button
                               type="button"
-                              onClick={startCameraPreview}
+                              onClick={() => {
+                                setCameraError("");
+                                setCameraActive(true);
+                              }}
                               className="w-full rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white py-2 text-xs font-semibold transition-colors cursor-pointer"
                             >
                               Test Camera &amp; Lighting
@@ -1467,37 +1644,76 @@ export default function DashboardPage() {
                         publishedTests.map((t) => (
                           <div
                             key={t.id}
-                            className="rounded-xl border border-[#132337]/15 p-5 flex flex-col justify-between gap-4 hover:border-[#132337]/35 transition-colors"
+                            className={`relative overflow-hidden rounded-xl border p-5 transition-colors ${
+                              isExamDateToday
+                                ? "border-[#132337]/15 hover:border-[#132337]/35"
+                                : "border-[#132337]/10 bg-[#f4f6f9]"
+                            }`}
                           >
-                            <div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                                  Published
-                                </span>
-                                <span className="text-xs text-[#132337]/60">
-                                  {t.timeLimitMinutes > 0
-                                    ? `${t.timeLimitMinutes} mins`
-                                    : "Untimed"}{" "}
-                                  &bull; {t.questions.length} items
-                                </span>
+                            {!isExamDateToday && (
+                              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#f4f6f9]/70 backdrop-blur-[1px] px-4 text-center">
+                                <div className="h-12 w-12 rounded-full bg-[#132337]/85 text-white flex items-center justify-center shadow-md">
+                                  <svg
+                                    className="h-5 w-5"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                    strokeWidth={2}
+                                  >
+                                    <path
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                                    />
+                                  </svg>
+                                </div>
+                                <p className="mt-2.5 text-xs font-bold uppercase tracking-[0.14em] text-[#132337]">
+                                  Wait for Examination Date
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-[#132337]/70">
+                                  Unlocks only on an official scheduled exam date.
+                                </p>
                               </div>
-                              <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
-                                {t.title}
-                              </h4>
-                              <p className="mt-1 text-xs text-[#132337]/70 line-clamp-2">
-                                {t.description}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                stopCameraPreview();
-                                setSelectedOnlineTest(t);
-                              }}
-                              className="w-full rounded-lg bg-[#132337] hover:bg-[#0c1826] text-white text-xs font-semibold py-2.5 transition-colors cursor-pointer"
+                            )}
+                            <div
+                              className={`flex flex-col justify-between gap-4 h-full ${
+                                !isExamDateToday
+                                  ? "opacity-40 grayscale pointer-events-none select-none"
+                                  : ""
+                              }`}
                             >
-                              Take Online Test &rsaquo;
-                            </button>
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="rounded-full bg-[#d4a037]/20 text-[#8a6510] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                                    Published
+                                  </span>
+                                  <span className="text-xs text-[#132337]/60">
+                                    {t.timeLimitMinutes > 0
+                                      ? `${t.timeLimitMinutes} mins`
+                                      : "Untimed"}{" "}
+                                    &bull; {t.questions.length} items
+                                  </span>
+                                </div>
+                                <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
+                                  {t.title}
+                                </h4>
+                                <p className="mt-1 text-xs text-[#132337]/70 line-clamp-2">
+                                  {t.description}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!isExamDateToday}
+                                onClick={() => {
+                                  if (!isExamDateToday) return;
+                                  stopCameraPreview();
+                                  setSelectedOnlineTest(t);
+                                }}
+                                className="w-full rounded-lg bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white text-xs font-semibold py-2.5 transition-colors cursor-pointer"
+                              >
+                                Take Online Test &rsaquo;
+                              </button>
+                            </div>
                           </div>
                         ))
                       ) : (

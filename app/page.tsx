@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
+import { HangingBanner } from "@/app/components/HangingBanner";
 import {
   DEFAULT_EXAM_MONTHS,
   DEFAULT_EXAM_SESSIONS,
@@ -183,56 +184,128 @@ export default function Home() {
     scholarshipDeadline: "2027-04-30",
     docsCutoff: "2027-06-15",
   });
+  const [degreeGroups, setDegreeGroups] = useState<
+    Array<{ college: string; programs: string[] }>
+  >([]);
+  const [isLoadingCourses, setIsLoadingCourses] = useState(true);
 
   useEffect(() => {
-    const rawMonths = localStorage.getItem("jdjs_exam_months");
-    if (rawMonths) {
-      try {
-        const parsed = JSON.parse(rawMonths) as ExamMonth[];
-        if (parsed.length > 0) {
-          setExamMonths(parsed);
-          if (parsed[0].availableDays[0]) {
-            setSelectedCalDay(parsed[0].availableDays[0]);
+    const rafId = requestAnimationFrame(() => {
+      const rawMonths = localStorage.getItem("jdjs_exam_months");
+      if (rawMonths) {
+        try {
+          const parsed = JSON.parse(rawMonths) as ExamMonth[];
+          if (parsed.length > 0) {
+            setExamMonths(parsed);
+            if (parsed[0].availableDays[0]) {
+              setSelectedCalDay(parsed[0].availableDays[0]);
+            }
           }
+        } catch {
+          // fallback
         }
-      } catch {
-        // fallback
       }
-    }
-    const rawSessions = localStorage.getItem("jdjs_exam_sessions");
-    if (rawSessions) {
-      try {
-        setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
-      } catch {
-        // fallback
+      const rawSessions = localStorage.getItem("jdjs_exam_sessions");
+      if (rawSessions) {
+        try {
+          setSessions(JSON.parse(rawSessions) as ExamSessionConfig);
+        } catch {
+          // fallback
+        }
       }
-    }
-    const rawAppDates = localStorage.getItem("jdjs_app_dates");
-    if (rawAppDates) {
-      try {
-        const parsed = JSON.parse(rawAppDates) as Record<string, string>;
-        setAppWindow((prev) => ({
-          start: parsed.start || prev.start,
-          end: parsed.end || prev.end,
-          scholarshipDeadline:
-            parsed.scholarshipDeadline || prev.scholarshipDeadline,
-          docsCutoff: parsed.docsCutoff || prev.docsCutoff,
-        }));
-      } catch {
-        // fallback
+      const rawAppDates = localStorage.getItem("jdjs_app_dates");
+      if (rawAppDates) {
+        try {
+          const parsed = JSON.parse(rawAppDates) as Record<string, string>;
+          setAppWindow((prev) => ({
+            start: parsed.start || prev.start,
+            end: parsed.end || prev.end,
+            scholarshipDeadline:
+              parsed.scholarshipDeadline || prev.scholarshipDeadline,
+            docsCutoff: parsed.docsCutoff || prev.docsCutoff,
+          }));
+        } catch {
+          // fallback
+        }
       }
-    }
+
+      // Hydrate live exam settings & courses from Supabase
+      fetch("/api/exam-settings", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            examMonths?: ExamMonth[] | null;
+            sessions?: ExamSessionConfig | null;
+            appDates?: Record<string, string> | null;
+          };
+          if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
+            setExamMonths(json.examMonths);
+            if (json.examMonths[0]?.availableDays[0]) {
+              setSelectedCalDay(json.examMonths[0].availableDays[0]);
+            }
+          }
+          if (json.sessions) {
+            setSessions(json.sessions);
+          }
+          if (json.appDates) {
+            setAppWindow((prev) => ({
+              start: json.appDates?.start || prev.start,
+              end: json.appDates?.end || prev.end,
+              scholarshipDeadline:
+                json.appDates?.scholarshipDeadline || prev.scholarshipDeadline,
+              docsCutoff: json.appDates?.docsCutoff || prev.docsCutoff,
+            }));
+          }
+        })
+        .catch(() => {});
+
+      fetch("/api/courses", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            courses?: Array<{ id: string; name: string; college?: string | null }>;
+          };
+          if (Array.isArray(json.courses)) {
+            const grouped = new Map<string, string[]>();
+            for (const c of json.courses) {
+              const col = c.college?.trim() || "Degree Programs";
+              const list = grouped.get(col) ?? [];
+              list.push(c.name);
+              grouped.set(col, list);
+            }
+            setDegreeGroups(
+              Array.from(grouped.entries()).map(([college, programs]) => ({
+                college,
+                programs,
+              }))
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          setIsLoadingCourses(false);
+        });
+    });
 
     const timer = setInterval(() => {
       setHeroSlide((prev) => (prev === HERO_SLIDES.length - 1 ? 0 : prev + 1));
     }, 5000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearInterval(timer);
+    };
   }, []);
 
   const currentCalMonth = examMonths[calMonthIdx] ?? examMonths[0];
+  const activeDaySessions =
+    currentCalMonth.dateSessions?.[selectedCalDay] ?? sessions;
   const sessionSummary = [
-    sessions.morningEnabled ? `Morning: ${sessions.morningTime}` : null,
-    sessions.afternoonEnabled ? `Afternoon: ${sessions.afternoonTime}` : null,
+    activeDaySessions.morningEnabled
+      ? `Morning: ${activeDaySessions.morningTime}`
+      : null,
+    activeDaySessions.afternoonEnabled
+      ? `Afternoon: ${activeDaySessions.afternoonTime}`
+      : null,
   ]
     .filter(Boolean)
     .join(" • ");
@@ -242,7 +315,7 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#132337]">
+    <div className="min-h-screen flex flex-col bg-white text-[#132337] overflow-x-clip">
       {/* Top Utility Bar with Smooth Wide Hover Dropdowns */}
       <div
         className="relative z-50 bg-[#132337] text-white/90 text-xs border-b border-white/10"
@@ -361,36 +434,52 @@ export default function Home() {
                 </a>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                {DEGREE_GROUPS.map((group) => (
-                  <div key={group.college}>
-                    <h3 className="text-xs uppercase tracking-[0.15em] font-bold text-[#132337]/65 mb-3">
-                      {group.college}
-                    </h3>
-                    <ul className="space-y-2.5">
-                      {group.programs.map((prog) => (
-                        <li key={prog}>
-                          <a
-                            href="/apply"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setOpenMenu(null);
-                              navigateWithLoader(
-                                "/apply",
-                                "Opening JDJS Admissions..."
-                              );
-                            }}
-                            className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-[#132337] hover:bg-[#f4f6f9] hover:text-[#0c1826] transition-colors"
-                          >
-                            <span>{prog}</span>
-                            <span className="text-xs text-[#d4a037]">→</span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
+              {isLoadingCourses ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-8 animate-pulse">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="space-y-3">
+                      <div className="h-3 w-40 rounded bg-[#132337]/10" />
+                      <div className="h-8 w-full rounded bg-[#132337]/10" />
+                      <div className="h-8 w-5/6 rounded bg-[#132337]/10" />
+                    </div>
+                  ))}
+                </div>
+              ) : degreeGroups.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                  {degreeGroups.map((group) => (
+                    <div key={group.college}>
+                      <h3 className="text-xs uppercase tracking-[0.15em] font-bold text-[#132337]/65 mb-3">
+                        {group.college}
+                      </h3>
+                      <ul className="space-y-2.5">
+                        {group.programs.map((prog) => (
+                          <li key={prog}>
+                            <a
+                              href={`/apply?program=${encodeURIComponent(prog)}`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                setOpenMenu(null);
+                                navigateWithLoader(
+                                  `/apply?program=${encodeURIComponent(prog)}`,
+                                  "Opening JDJS Admissions..."
+                                );
+                              }}
+                              className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-[#132337] hover:bg-[#f4f6f9] hover:text-[#0c1826] transition-colors"
+                            >
+                              <span>{prog}</span>
+                              <span className="text-xs text-[#d4a037]">→</span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-[#132337]/60">
+                  No active degree programs found in the database yet.
+                </p>
+              )}
             </div>
           )}
 
@@ -481,31 +570,48 @@ export default function Home() {
 
                 {/* Right Side: Live Info Based on Selected Calendar Date & Admin Settings */}
                 <div className="lg:col-span-6 space-y-4">
-                  <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                      {currentCalMonth.label.split(" ")[0]} {selectedCalDay},{" "}
-                      {currentCalMonth.year}
-                    </p>
-                    <h3 className="mt-1 font-serif text-2xl font-semibold">
-                      JDJS University Entrance Examination
-                    </h3>
-                    <p className="mt-2 text-sm text-white/85 leading-relaxed">
-                      Official college admission testing date published by the
-                      Office of Admissions &amp; Testing.
-                    </p>
-                    <div className="mt-4 pt-4 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-white/80">
-                      <p>
-                        <span className="text-white/55 block">
-                          Session Schedule
-                        </span>
-                        {sessionSummary || "Schedule to be announced"}
+                  {currentCalMonth.availableDays.length > 0 &&
+                  currentCalMonth.availableDays.includes(selectedCalDay) ? (
+                    <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
+                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                        {currentCalMonth.label.split(" ")[0]} {selectedCalDay},{" "}
+                        {currentCalMonth.year}
                       </p>
-                      <p>
-                        <span className="text-white/55 block">Location</span>
-                        JDJS University Main Campus – Testing Hall A
+                      <h3 className="mt-1 font-serif text-2xl font-semibold">
+                        JDJS University Entrance Examination
+                      </h3>
+                      <p className="mt-2 text-sm text-white/85 leading-relaxed">
+                        Official college admission testing date published by the
+                        Office of Admissions &amp; Testing.
+                      </p>
+                      <div className="mt-4 pt-4 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-white/80">
+                        <p>
+                          <span className="text-white/55 block">
+                            Session Schedule
+                          </span>
+                          {sessionSummary || "Schedule to be announced"}
+                        </p>
+                        <p>
+                          <span className="text-white/55 block">Location</span>
+                          JDJS University Main Campus – Testing Hall A
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-[#132337] text-white p-6 border-l-4 border-[#d4a037]">
+                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                        {currentCalMonth.label}
+                      </p>
+                      <h3 className="mt-1 font-serif text-2xl font-semibold">
+                        No Exam Scheduled
+                      </h3>
+                      <p className="mt-2 text-sm text-white/80 leading-relaxed">
+                        There are currently no official entrance examination
+                        dates scheduled for {currentCalMonth.label}. Please
+                        check another highlighted month or check back soon.
                       </p>
                     </div>
-                  </div>
+                  )}
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
                     <div className="rounded-lg border border-[#132337]/15 p-3 bg-[#f9fafb]">
@@ -534,6 +640,13 @@ export default function Home() {
 
       {/* Main Navigation Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#132337]/10">
+        {/* Interactive Hanging University Banners starting inside the header & overhanging the hero */}
+        <div className="hidden lg:block absolute top-1.5 left-3 xl:left-6 z-50">
+          <HangingBanner lines={["LEARN", "GROW", "ACHIEVE", "TOGETHER"]} />
+        </div>
+        <div className="hidden lg:block absolute top-1.5 right-3 xl:right-6 z-50">
+          <HangingBanner lines={["JDJS", "EST.", "2026", "EXCELLENCE"]} />
+        </div>
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
           <a href="#" className="flex items-center gap-3 group">
             <div className="h-11 w-11 rounded-lg bg-[#162638] p-1 flex items-center justify-center shadow-sm ring-1 ring-[#132337]/15">
