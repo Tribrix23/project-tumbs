@@ -1,0 +1,17 @@
+name: Course Exam Reminders
+
+on:
+  schedule:
+    # 12:00 PM Philippine Time (UTC+8) = 04:00 AM UTC
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  send-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger exam reminders endpoint
+        run: |
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/exam-reminders"

@@ -472,3 +472,48 @@ export async function sendExamResultEmail(params: {
     htmlContent,
   });
 }
+
+export async function sendCourseExamReminderEmail(params: {
+  toEmail: string;
+  applicantName: string;
+  courseName: string;
+  examDateLabel: string;
+}) {
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Course Entrance Examination Reminder</title></head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#132337;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        ${buildEmailHeader("JDJS University • Course Admissions", "Upcoming Examination Reminder")}
+        <tr>
+          <td style="padding:32px;">
+            <p style="margin:0 0 16px;font-size:15px;">Dear <strong>${escapeHtml(params.applicantName || "Applicant")}</strong>,</p>
+            <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
+              Your departmental entrance examination for <strong>${escapeHtml(params.courseName)}</strong> is scheduled on
+              <strong>${escapeHtml(params.examDateLabel)}</strong>.
+            </p>
+            <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
+              Please log in to your Student Portal on your scheduled exam date to take the online examination, and ensure your camera, lighting, and internet connection are ready.
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#0c1826;padding:18px 32px;text-align:center;">
+            <p style="margin:0;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#d4a037;font-weight:600;">Learn • Grow • Achieve</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return sendBrevoEmail({
+    toEmail: params.toEmail,
+    toName: params.applicantName.trim() || "Applicant",
+    subject: `JDJS University: ${params.courseName} Exam Reminder (${params.examDateLabel})`,
+    htmlContent,
+  });
+}
