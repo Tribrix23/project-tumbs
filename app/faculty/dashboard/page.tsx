@@ -17,6 +17,7 @@ import {
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
+import { TestPreviewRunner } from "./components/TestPreviewRunner";
 import {
   computeAutoReleaseDateFromMonths,
   COURSE_GPA_REQUIREMENTS,
@@ -202,6 +203,8 @@ export default function FacultyDashboardPage() {
   const [admissionTestsList, setAdmissionTestsList] = useState<AdmissionTest[]>(
     []
   );
+  const [previewCourseTest, setPreviewCourseTest] =
+    useState<AdmissionTest | null>(null);
   const [courseSubmissionDeadline, setCourseSubmissionDeadline] = useState("");
   const [defaultCourseDeadline, setDefaultCourseDeadline] = useState("");
   const [isSavingCourseDeadline, setIsSavingCourseDeadline] = useState(false);
@@ -375,7 +378,12 @@ export default function FacultyDashboardPage() {
         })
         .catch(() => {});
 
-      fetch("/api/admission-tests", { cache: "no-store" })
+      const testsUrl = facIsCourse
+        ? `/api/admission-tests?forCourseFaculty=true${facEmail ? `&createdBy=${encodeURIComponent(facEmail)}` : ""}`
+        : "/api/admission-tests";
+      fetch(testsUrl, {
+        cache: "no-store",
+      })
         .then(async (res) => {
           if (!res.ok) return;
           const json = (await res.json()) as { tests?: AdmissionTest[] };
@@ -1530,9 +1538,20 @@ export default function FacultyDashboardPage() {
               <>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#132337]/10">
               <div className="flex items-center gap-4">
-                <div className="h-16 w-16 rounded-xl bg-[#132337] text-[#d4a037] font-serif text-2xl font-bold flex items-center justify-center shrink-0">
-                  {selectedApplicant.firstName.charAt(0).toUpperCase()}
-                </div>
+                {(selectedApplicant as SharedApplicant & { coursePhotoUrl?: string | null }).coursePhotoUrl ? (
+                  <img
+                    src={
+                      (selectedApplicant as SharedApplicant & { coursePhotoUrl?: string | null })
+                        .coursePhotoUrl!
+                    }
+                    alt={`${selectedApplicant.firstName} ${selectedApplicant.lastName}`}
+                    className="h-16 w-16 rounded-xl object-fill border border-[#132337]/15 shrink-0"
+                  />
+                ) : (
+                  <div className="h-16 w-16 rounded-xl bg-[#132337] text-[#d4a037] font-serif text-2xl font-bold flex items-center justify-center shrink-0">
+                    {selectedApplicant.firstName.charAt(0).toUpperCase()}
+                  </div>
+                )}
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.18em] text-[#d4a037] font-bold">
                     Applicant File Inspector
@@ -1549,20 +1568,22 @@ export default function FacultyDashboardPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 self-start">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProblemMode((v) => !v);
-                    setProblemFeedback("");
-                  }}
-                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
-                    problemMode
-                      ? "bg-amber-600 text-white"
-                      : "bg-amber-400 hover:bg-amber-500 text-[#0c1826]"
-                  }`}
-                >
-                  {problemMode ? "Back to Files" : "Send Problem"}
-                </button>
+                {!isCourseFaculty && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProblemMode((v) => !v);
+                      setProblemFeedback("");
+                    }}
+                    className={`rounded-md px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                      problemMode
+                        ? "bg-amber-600 text-white"
+                        : "bg-amber-400 hover:bg-amber-500 text-[#0c1826]"
+                    }`}
+                  >
+                    {problemMode ? "Back to Files" : "Send Problem"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => toggleVerifyApplicant(selectedApplicant.email)}
@@ -1901,6 +1922,25 @@ export default function FacultyDashboardPage() {
                     </div>
                   );
                 })}
+                {(selectedApplicant as SharedApplicant & { hasCourseSignature?: boolean }).hasCourseSignature && (
+                  <div
+                    aria-disabled="true"
+                    className="rounded-xl border border-[#132337]/15 bg-slate-50 p-3.5 flex items-center justify-between gap-3 cursor-not-allowed select-none opacity-85"
+                  >
+                    <div>
+                      <p className="text-xs sm:text-sm font-semibold text-[#132337]">
+                        Applicant E-Signature
+                      </p>
+                      <p className="text-[11px] text-[#132337]/65">
+                        Student signature submitted — confidential (cannot be
+                        opened or viewed)
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-[#132337]/10 text-[#132337]/75 px-3 py-1 text-[11px] font-semibold shrink-0">
+                      Confidential
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="lg:col-span-5 rounded-xl bg-[#f9fafb] border border-[#132337]/15 p-5 space-y-3">
@@ -2932,15 +2972,36 @@ export default function FacultyDashboardPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {COURSE_GPA_REQUIREMENTS.map((course) => {
                   const code = course.id.replace("CRS-", "").toLowerCase();
-                  const publishedForCourse = admissionTestsList.some(
+                  const publishedTest = admissionTestsList.find(
                     (t) =>
                       t.status === "published" &&
-                      t.subject.toLowerCase() === course.name.toLowerCase()
+                      (t.subject.toLowerCase() === course.name.toLowerCase() ||
+                        t.courseId?.toLowerCase() === course.id.toLowerCase() ||
+                        t.createdBy?.toLowerCase() ===
+                          `${code}.faculty@jdjs.edu`)
                   );
+                  const publishedForCourse = Boolean(publishedTest);
+                  const isDeadlinePassed = Boolean(
+                    courseSubmissionDeadline &&
+                      !Number.isNaN(
+                        new Date(courseSubmissionDeadline).getTime()
+                      ) &&
+                      Date.now() > new Date(courseSubmissionDeadline).getTime()
+                  );
+                  const isGreyedOut = isDeadlinePassed && !publishedForCourse;
                   return (
                     <div
                       key={course.id}
-                      className="rounded-xl border border-[#132337]/15 bg-[#f9fafb] p-4 space-y-2.5"
+                      onClick={() => {
+                        if (publishedTest) setPreviewCourseTest(publishedTest);
+                      }}
+                      className={`rounded-xl border p-4 space-y-2.5 transition-all ${
+                        isGreyedOut
+                          ? "border-slate-200 bg-slate-100 opacity-50 grayscale"
+                          : publishedForCourse
+                            ? "border-[#132337]/15 bg-[#f9fafb] cursor-pointer hover:border-[#d4a037] hover:shadow-md"
+                            : "border-[#132337]/15 bg-[#f9fafb]"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="font-serif text-base font-semibold text-[#132337]">
@@ -2956,10 +3017,16 @@ export default function FacultyDashboardPage() {
                             className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                               publishedForCourse
                                 ? "bg-emerald-100 text-emerald-800"
-                                : "bg-amber-100 text-amber-800"
+                                : isGreyedOut
+                                  ? "bg-slate-200 text-slate-600"
+                                  : "bg-amber-100 text-amber-800"
                             }`}
                           >
-                            {publishedForCourse ? "Published" : "Pending"}
+                            {publishedForCourse
+                              ? "Published"
+                              : isGreyedOut
+                                ? "Closed"
+                                : "Pending"}
                           </span>
                         </div>
                       </div>
@@ -2976,12 +3043,64 @@ export default function FacultyDashboardPage() {
                             {code}.faculty@jdjs.edu
                           </span>
                         </p>
+                        {publishedForCourse && (
+                          <p className="pt-1 text-[11px] font-semibold text-[#d4a037]">
+                            Click card to preview test
+                          </p>
+                        )}
                       </div>
                     </div>
                   );
                 })}
+                {(selectedApplicant as SharedApplicant & { hasCourseSignature?: boolean }).hasCourseSignature && (
+                  <div
+                    aria-disabled="true"
+                    className="rounded-xl border border-[#132337]/15 bg-slate-50 p-3.5 flex items-center justify-between gap-3 cursor-not-allowed select-none opacity-85"
+                  >
+                    <div>
+                      <p className="text-xs sm:text-sm font-semibold text-[#132337]">
+                        Applicant E-Signature
+                      </p>
+                      <p className="text-[11px] text-[#132337]/65">
+                        Student signature submitted — confidential (cannot be
+                        opened or viewed)
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-[#132337]/10 text-[#132337]/75 px-3 py-1 text-[11px] font-semibold shrink-0">
+                      Confidential
+                    </span>
+                  </div>
+                )}
               </div>
             </section>
+          )}
+          {previewCourseTest && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6">
+              <div className="relative w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#f4f6f9] p-5 sm:p-7 shadow-2xl border border-[#132337]/15">
+                <div className="flex items-center justify-between gap-4 pb-4 mb-4 border-b border-[#132337]/10">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                      Course Faculty Exam Preview
+                    </p>
+                    <h2 className="font-serif text-xl font-semibold text-[#132337]">
+                      {previewCourseTest.title}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewCourseTest(null)}
+                    className="rounded-lg border border-[#132337]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                <TestPreviewRunner
+                  test={previewCourseTest}
+                  onSubmitResponse={() => {}}
+                  onExitPreview={() => setPreviewCourseTest(null)}
+                />
+              </div>
+            </div>
           )}
         </main>
       </div>

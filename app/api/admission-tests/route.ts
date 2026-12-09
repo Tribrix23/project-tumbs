@@ -6,16 +6,37 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const publishedOnly = searchParams.get("publishedOnly") === "1";
+    const forCourseFacultyParam = searchParams.get("forCourseFaculty");
+    const createdByParam = (searchParams.get("createdBy") ?? "")
+      .trim()
+      .toLowerCase();
+
+    if (forCourseFacultyParam === "true" && !createdByParam) {
+      return NextResponse.json(
+        { tests: [] },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
+    }
 
     const supabase = getSupabaseAdmin();
     let query = supabase
       .from("admission_tests")
-      .select("id, title, subject, status, is_active, created_by, config, updated_at")
+      .select(
+        "id, title, subject, status, is_active, created_by, for_course_faculty, course_id, config, updated_at"
+      )
       .eq("is_active", true)
       .order("updated_at", { ascending: false });
 
     if (publishedOnly) {
       query = query.eq("status", "published");
+    }
+
+    if (forCourseFacultyParam === "true") {
+      query = query
+        .eq("for_course_faculty", true)
+        .ilike("created_by", createdByParam);
+    } else if (forCourseFacultyParam === "false") {
+      query = query.eq("for_course_faculty", false);
     }
 
     const { data, error } = await query;
@@ -39,6 +60,10 @@ export async function GET(req: Request) {
         showScoreImmediately: cfg.showScoreImmediately ?? false,
         questions: Array.isArray(cfg.questions) ? cfg.questions : [],
         createdBy: row.created_by ?? cfg.createdBy ?? undefined,
+        forCourseFaculty: Boolean(
+          row.for_course_faculty ?? cfg.forCourseFaculty ?? false
+        ),
+        courseId: row.course_id ?? cfg.courseId ?? undefined,
         updatedAt: row.updated_at ?? cfg.updatedAt ?? new Date().toISOString(),
       };
     });
@@ -66,6 +91,8 @@ export async function POST(req: Request) {
       test?: AdmissionTest;
       tests?: AdmissionTest[];
       createdBy?: string;
+      forCourseFaculty?: boolean;
+      courseId?: string;
     };
 
     const list = body.tests ?? (body.test ? [body.test] : []);
@@ -79,7 +106,11 @@ export async function POST(req: Request) {
     const supabase = getSupabaseAdmin();
     const now = new Date().toISOString();
     const rows = list.map((t) => {
-      const createdBy = t.createdBy ?? body.createdBy ?? null;
+      const createdBy = (t.createdBy ?? body.createdBy ?? "").trim() || null;
+      const forCourseFaculty = Boolean(
+        t.forCourseFaculty ?? body.forCourseFaculty ?? false
+      );
+      const courseId = (t.courseId ?? body.courseId ?? "").trim() || null;
       return {
         id: t.id,
         title: t.title || "Untitled Test",
@@ -87,9 +118,13 @@ export async function POST(req: Request) {
         status: t.status === "published" ? "published" : "draft",
         is_active: true,
         created_by: createdBy,
+        for_course_faculty: forCourseFaculty,
+        course_id: courseId,
         config: {
           ...t,
           ...(createdBy ? { createdBy } : {}),
+          forCourseFaculty,
+          ...(courseId ? { courseId } : {}),
           updatedAt: now,
         },
         updated_at: now,

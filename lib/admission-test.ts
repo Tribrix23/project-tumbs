@@ -66,6 +66,8 @@ export interface AdmissionTest {
   customConfirmationMessage?: string;
   autoReleaseResultsAt?: string;
   createdBy?: string;
+  forCourseFaculty?: boolean;
+  courseId?: string;
   updatedAt: string;
   questions: TestQuestion[];
 }
@@ -89,6 +91,8 @@ export interface AdmissionTestResponse {
   answers: Record<string, QuestionResponseValue>;
   autoScore: number;
   totalPossiblePoints: number;
+  forCourseFaculty?: boolean;
+  facultyEmail?: string;
 }
 
 export interface ExamDisqualification {

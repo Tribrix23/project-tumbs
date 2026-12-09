@@ -18,6 +18,7 @@ import {
 import {
   ADMISSION_RESPONSES_STORAGE_KEY,
   ADMISSION_TESTS_STORAGE_KEY,
+  COURSE_GPA_REQUIREMENTS,
   DEFAULT_ADMISSION_TESTS,
   formatDurationShort,
   getTestDurationSeconds,
@@ -233,6 +234,53 @@ export default function DashboardPage() {
   const [releasedResultMap, setReleasedResultMap] = useState<
     Record<string, ExamResult>
   >({});
+  const [courseSchedules, setCourseSchedules] = useState<
+    Array<{
+      facultyEmail: string | null;
+      examMonths: ExamMonth[];
+    }>
+  >([]);
+  const [chosenCourse, setChosenCourse] = useState<string>("");
+  const [pendingCourseChoice, setPendingCourseChoice] = useState<
+    (typeof COURSE_GPA_REQUIREMENTS)[number] | null
+  >(null);
+  const [showIdentityModal, setShowIdentityModal] = useState(false);
+  const [identitySubmitted, setIdentitySubmitted] = useState(false);
+  const [coursePhotoUrl, setCoursePhotoUrl] = useState<string>("");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string>("");
+  const [hasSignature, setHasSignature] = useState(false);
+  const [isDrawingSig, setIsDrawingSig] = useState(false);
+  const [isSubmittingIdentity, setIsSubmittingIdentity] = useState(false);
+  const [identityError, setIdentityError] = useState("");
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sigHistoryRef = useRef<ImageData[]>([]);
+  const sigMoveCountRef = useRef(0);
+
+  // Ctrl+Z undo for signature canvas when identity modal is open
+  useEffect(() => {
+    if (!showIdentityModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (e.repeat) return;
+        e.preventDefault();
+        const canvas = signatureCanvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const prev = sigHistoryRef.current.pop();
+        if (prev) {
+          ctx.putImageData(prev, 0, 0);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        setHasSignature(sigHistoryRef.current.length > 0);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showIdentityModal]);
 
   const computeSignalBars = (): 0 | 1 | 2 | 3 | 4 => {
     if (typeof navigator === "undefined" || !navigator.onLine) return 0;
@@ -350,6 +398,54 @@ export default function DashboardPage() {
   // Hydrate applicant's submitted responses & disqualifications from database
   useEffect(() => {
     if (!user.email && !user.id) return;
+    try {
+      const savedCourse = localStorage.getItem(
+        `jdjs_chosen_course_${user.id || user.email}`
+      );
+      if (savedCourse) setChosenCourse(savedCourse);
+      const savedIdentity = localStorage.getItem(
+        `jdjs_course_identity_${user.id || user.email}`
+      );
+      if (savedIdentity === "1") setIdentitySubmitted(true);
+    } catch {
+      // ignore
+    }
+
+    const idParams = new URLSearchParams();
+    if (user.id) idParams.set("applicantId", user.id);
+    if (user.email) idParams.set("applicantEmail", user.email);
+    fetch(`/api/portal/course-identity?${idParams.toString()}`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          chosenCourse?: string | null;
+          coursePhotoUrl?: string | null;
+          courseIdentitySubmittedAt?: string | null;
+        };
+        if (data.coursePhotoUrl) {
+          setCoursePhotoUrl(data.coursePhotoUrl);
+        }
+        if (data.chosenCourse) {
+          setChosenCourse(data.chosenCourse);
+          if (data.courseIdentitySubmittedAt) {
+            setIdentitySubmitted(true);
+            setShowIdentityModal(false);
+          } else {
+            setIdentitySubmitted(false);
+            setShowIdentityModal(true);
+          }
+        } else {
+          const localCourse = localStorage.getItem(
+            `jdjs_chosen_course_${user.id || user.email}`
+          );
+          if (localCourse && !data.courseIdentitySubmittedAt) {
+            setShowIdentityModal(true);
+          }
+        }
+      })
+      .catch(() => {});
     let cancelled = false;
     (async () => {
       try {
@@ -634,6 +730,10 @@ export default function DashboardPage() {
             examMonths?: ExamMonth[] | null;
             sessions?: ExamSessionConfig | null;
             appDates?: { start?: string; end?: string } | null;
+            courseSchedules?: Array<{
+              facultyEmail: string | null;
+              examMonths: ExamMonth[];
+            }> | null;
           };
           if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
             setExamMonths(json.examMonths);
@@ -646,6 +746,9 @@ export default function DashboardPage() {
           }
           if (json.appDates) {
             setAppDates(json.appDates);
+          }
+          if (Array.isArray(json.courseSchedules)) {
+            setCourseSchedules(json.courseSchedules);
           }
         })
         .catch(() => {
@@ -663,7 +766,46 @@ export default function DashboardPage() {
     activeTimeSlots.push(`${sessions.afternoonTime} (Afternoon Session)`);
   }
 
-  const currentMonth = examMonths[monthIdx];
+  const chosenCourseDef = chosenCourse
+    ? COURSE_GPA_REQUIREMENTS.find(
+        (c) => c.name.toLowerCase() === chosenCourse.trim().toLowerCase()
+      )
+    : undefined;
+  const chosenCourseFacultyEmail = chosenCourseDef
+    ? `${chosenCourseDef.id.replace("CRS-", "").toLowerCase()}.faculty@jdjs.edu`
+    : "";
+  const chosenCourseSchedule = chosenCourseFacultyEmail
+    ? courseSchedules.find(
+        (cs) =>
+          cs.facultyEmail?.toLowerCase() ===
+          chosenCourseFacultyEmail.toLowerCase()
+      )
+    : undefined;
+  const calendarMonths =
+    chosenCourse &&
+    chosenCourseSchedule &&
+    Array.isArray(chosenCourseSchedule.examMonths) &&
+    chosenCourseSchedule.examMonths.length > 0
+      ? chosenCourseSchedule.examMonths
+      : examMonths;
+
+  const earliestChosenCourseExamDate = (() => {
+    const sourceMonths = chosenCourseSchedule?.examMonths ?? [];
+    for (const m of sourceMonths) {
+      if (Array.isArray(m.availableDays) && m.availableDays.length > 0) {
+        const sortedDays = [...m.availableDays].sort((a, b) => a - b);
+        const d = new Date(m.year, m.monthIndex, sortedDays[0]);
+        return d.toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        });
+      }
+    }
+    return "";
+  })();
+
+  const currentMonth = calendarMonths[monthIdx] ?? calendarMonths[0];
 
   const nowDate = new Date();
   const todayIso = `${nowDate.getFullYear()}-${String(
@@ -688,7 +830,7 @@ export default function DashboardPage() {
     }
     setIsSwitchingMonth(true);
     setMonthIdx(nextIdx);
-    setSelectedDay(examMonths[nextIdx].availableDays[0] ?? 1);
+    setSelectedDay(calendarMonths[nextIdx]?.availableDays[0] ?? 1);
     monthSwitchTimerRef.current = setTimeout(() => {
       setIsSwitchingMonth(false);
     }, 180);
@@ -875,7 +1017,19 @@ export default function DashboardPage() {
               {currentMonth.label}
             </h3>
             <div className="flex flex-wrap items-center gap-1.5">
-              {examMonths.map((m, idx) => (
+              {chosenCourse && (
+                <div className="mb-3 rounded-lg border border-[#d4a037]/40 bg-[#d4a037]/10 px-3.5 py-2 text-xs text-[#132337]">
+                  Showing Exam Calendar for your chosen course:{" "}
+                  <strong>{chosenCourse}</strong>
+                  {!chosenCourseSchedule && (
+                    <span className="text-[#132337]/70">
+                      {" "}
+                      (Course faculty has not published exam dates yet.)
+                    </span>
+                  )}
+                </div>
+              )}
+              {calendarMonths.map((m, idx) => (
                 <button
                   key={m.label}
                   type="button"
@@ -1267,9 +1421,17 @@ export default function DashboardPage() {
                 {user.firstName} {user.lastName}
               </span>
             </span>
-            <div className="h-9 w-9 rounded-full bg-[#132337] text-[#d4a037] font-serif text-base font-bold flex items-center justify-center ring-2 ring-[#d4a037]/50">
-              {user.firstName.charAt(0).toUpperCase()}
-            </div>
+            {coursePhotoUrl ? (
+              <img
+                src={coursePhotoUrl}
+                alt={`${user.firstName} ${user.lastName}`}
+                className="h-9 w-9 rounded-full object-cover ring-2 ring-[#d4a037]/50"
+              />
+            ) : (
+              <div className="h-9 w-9 rounded-full bg-[#132337] text-[#d4a037] font-serif text-base font-bold flex items-center justify-center ring-2 ring-[#d4a037]/50">
+                {user.firstName.charAt(0).toUpperCase()}
+              </div>
+            )}
           </div>
         </header>
 
@@ -1956,22 +2118,181 @@ export default function DashboardPage() {
                     </p>
 
                     <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {publishedTests.length > 0 ? (
-                        publishedTests.map((t) => {
+                      {(() => {
+                        const generalResult = Object.values(
+                          releasedResultMap
+                        ).find((r) => {
+                          const matched = publishedTests.find(
+                            (pt) => pt.id === r.testId
+                          );
+                          return !matched?.forCourseFaculty;
+                        });
+                        const hasGeneralAdmissionResult = Boolean(generalResult);
+                        const hasPassedGeneralAdmission = Boolean(
+                          generalResult?.qualified
+                        );
+
+                        if (hasGeneralAdmissionResult && !hasPassedGeneralAdmission) {
+                          return (
+                            <div className="col-span-full rounded-xl border border-amber-200 bg-amber-50 p-6 text-center">
+                              <p className="text-sm font-semibold text-amber-900">
+                                General Admission Test Result Released
+                              </p>
+                              <p className="mt-1 text-xs text-amber-800">
+                                Your general admission result did not meet the
+                                minimum GPA cut-off for departmental entrance
+                                examinations.
+                              </p>
+                            </div>
+                          );
+                        }
+
+                        if (
+                          hasGeneralAdmissionResult &&
+                          hasPassedGeneralAdmission &&
+                          !chosenCourse
+                        ) {
+                          const studentProgramLower = (user.program ?? "")
+                            .trim()
+                            .toLowerCase();
+                          const eligibleCourses = COURSE_GPA_REQUIREMENTS.filter(
+                            (c) => (generalResult?.computedGpa ?? 0) >= c.minGpa
+                          ).sort((a, b) => {
+                            const aApplied =
+                              a.name.toLowerCase() === studentProgramLower;
+                            const bApplied =
+                              b.name.toLowerCase() === studentProgramLower;
+                            if (aApplied === bApplied) return 0;
+                            return aApplied ? -1 : 1;
+                          });
+
+                          if (eligibleCourses.length === 0) {
+                            return (
+                              <div className="col-span-full rounded-xl border border-dashed border-[#132337]/20 p-8 text-center">
+                                <p className="text-sm font-medium text-[#132337]/70">
+                                  No eligible course entrance tests found for your
+                                  computed GPA.
+                                </p>
+                              </div>
+                            );
+                          }
+
+                          return eligibleCourses.map((course) => {
+                            const isAppliedCourse =
+                              course.name.toLowerCase() === studentProgramLower;
+                            return (
+                              <div
+                                key={course.id}
+                                onClick={() => setPendingCourseChoice(course)}
+                                className="relative overflow-hidden rounded-xl border border-[#132337]/15 bg-white p-5 transition-all cursor-pointer hover:border-[#d4a037] hover:shadow-md flex flex-col justify-between gap-4"
+                              >
+                                <div>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span
+                                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                        isAppliedCourse
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : "bg-amber-100 text-amber-800"
+                                      }`}
+                                    >
+                                      {isAppliedCourse
+                                        ? "Applied Course"
+                                        : "Other Eligible Course"}
+                                    </span>
+                                    <span className="text-xs text-[#132337]/60">
+                                      Min GPA: {course.minGpa.toFixed(2)}
+                                      {course.isBoardCourse ? " • Board" : ""}
+                                    </span>
+                                  </div>
+                                  <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
+                                    {course.name}
+                                  </h4>
+                                  <p className="mt-1 text-xs text-[#132337]/70">
+                                    {isAppliedCourse
+                                      ? "This is the program you applied for during admission."
+                                      : "Note: Applicants who originally applied to this course may be prioritized, but you can still take and apply here."}
+                                  </p>
+                                </div>
+                                <div className="w-full rounded-lg bg-[#132337] text-white text-center text-xs font-semibold py-2.5">
+                                  Select {course.name} &rsaquo;
+                                </div>
+                              </div>
+                            );
+                          });
+                        }
+
+                        const visibleOnlineTests = hasGeneralAdmissionResult
+                          ? publishedTests.filter(
+                              (t) =>
+                                t.forCourseFaculty &&
+                                t.subject.trim().toLowerCase() ===
+                                  chosenCourse.trim().toLowerCase()
+                            )
+                          : publishedTests.filter((t) => !t.forCourseFaculty);
+
+                        if (visibleOnlineTests.length === 0) {
+                          return (
+                            <div className="col-span-full rounded-xl border border-dashed border-[#132337]/20 p-8 text-center">
+                              <p className="text-sm font-medium text-[#132337]/70">
+                                {chosenCourse
+                                  ? `No published entrance test found yet for ${chosenCourse}.`
+                                  : "No published online entrance tests are available at the moment."}
+                              </p>
+                            </div>
+                          );
+                        }
+
+                        return visibleOnlineTests.map((t) => {
                           const existingResp = submittedTestMap[t.id];
                           const existingDq = disqualifiedTestMap[t.id];
+
+                          let testHasPublishedDate = examMonths.some(
+                            (m) =>
+                              Array.isArray(m.availableDays) &&
+                              m.availableDays.length > 0
+                          );
+                          let isTestUnlockedToday = isExamDateToday;
+
+                          if (t.forCourseFaculty) {
+                            const matchedSchedule = courseSchedules.find(
+                              (cs) =>
+                                cs.facultyEmail &&
+                                t.createdBy &&
+                                cs.facultyEmail.toLowerCase() ===
+                                  t.createdBy.toLowerCase()
+                            );
+                            const schedMonths =
+                              matchedSchedule?.examMonths ?? [];
+                            testHasPublishedDate = schedMonths.some(
+                              (m) =>
+                                Array.isArray(m.availableDays) &&
+                                m.availableDays.length > 0
+                            );
+                            isTestUnlockedToday =
+                              testHasPublishedDate &&
+                              schedMonths.some(
+                                (m) =>
+                                  m.year === nowDate.getFullYear() &&
+                                  m.monthIndex === nowDate.getMonth() &&
+                                  Array.isArray(m.availableDays) &&
+                                  m.availableDays.includes(nowDate.getDate())
+                              );
+                          }
+
+                          const isLocked = !isTestUnlockedToday;
                           const canTake =
-                            isExamDateToday && !existingResp && !existingDq;
+                            !isLocked && !existingResp && !existingDq;
+
                           return (
                             <div
                               key={t.id}
                               className={`relative overflow-hidden rounded-xl border p-5 transition-colors ${
-                                isExamDateToday
+                                !isLocked
                                   ? "border-[#132337]/15 hover:border-[#132337]/35"
                                   : "border-[#132337]/10 bg-[#f4f6f9]"
                               }`}
                             >
-                              {!isExamDateToday && (
+                              {isLocked && (
                                 <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#f4f6f9]/70 backdrop-blur-[1px] px-4 text-center">
                                   <div className="h-12 w-12 rounded-full bg-[#132337]/85 text-white flex items-center justify-center shadow-md">
                                     <svg
@@ -1989,16 +2310,20 @@ export default function DashboardPage() {
                                     </svg>
                                   </div>
                                   <p className="mt-2.5 text-xs font-bold uppercase tracking-[0.14em] text-[#132337]">
-                                    Wait for Examination Date
+                                    {!testHasPublishedDate
+                                      ? "Exam Date Not Published"
+                                      : "Wait for Examination Date"}
                                   </p>
                                   <p className="mt-0.5 text-[11px] text-[#132337]/70">
-                                    Unlocks only on an official scheduled exam date.
+                                    {!testHasPublishedDate
+                                      ? "Exam schedule has not been published yet."
+                                      : "Unlocks only on an official scheduled exam date."}
                                   </p>
                                 </div>
                               )}
                               <div
                                 className={`flex flex-col justify-between gap-4 h-full ${
-                                  !isExamDateToday
+                                  isLocked
                                     ? "opacity-40 grayscale pointer-events-none select-none"
                                     : ""
                                 }`}
@@ -2028,8 +2353,15 @@ export default function DashboardPage() {
                                     </span>
                                   </div>
                                   <h4 className="mt-2 font-serif text-lg font-semibold text-[#132337]">
-                                    {t.title}
+                                    {t.forCourseFaculty
+                                      ? chosenCourse || t.subject || t.title
+                                      : t.title}
                                   </h4>
+                                  {t.forCourseFaculty && chosenCourse && (
+                                    <p className="mt-0.5 text-[11px] font-semibold text-[#d4a037]">
+                                      Selected Course: {chosenCourse}
+                                    </p>
+                                  )}
                                   <p className="mt-1 text-xs text-[#132337]/70 line-clamp-2">
                                     {existingDq
                                       ? `Disqualified: ${existingDq.reason}`
@@ -2061,12 +2393,8 @@ export default function DashboardPage() {
                               </div>
                             </div>
                           );
-                        })
-                      ) : (
-                        <p className="text-xs text-[#132337]/60">
-                          No online entrance tests are currently published.
-                        </p>
-                      )}
+                        });
+                      })()}
                     </div>
                   </section>
                 </>
@@ -2673,6 +3001,328 @@ export default function DashboardPage() {
                 )}
               </section>
             </form>
+          )}
+          {pendingCourseChoice && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+              <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-[#132337]/15 space-y-4">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                    Confirm Course Entrance Exam
+                  </p>
+                  <h3 className="mt-1 font-serif text-xl font-semibold text-[#132337]">
+                    {pendingCourseChoice.name}
+                  </h3>
+                </div>
+                {pendingCourseChoice.name.toLowerCase() !==
+                  (user.program ?? "").trim().toLowerCase() && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+                    You originally applied for{" "}
+                    <strong>{user.program || "another course"}</strong> during
+                    admission. Applicants who applied to{" "}
+                    <strong>{pendingCourseChoice.name}</strong> may be
+                    prioritized, but you can still take this test and apply
+                    here.
+                  </div>
+                )}
+                <p className="text-xs text-[#132337]/75">
+                  Are you sure you want to select{" "}
+                  <strong className="text-[#132337]">
+                    {pendingCourseChoice.name}
+                  </strong>
+                  ? Once confirmed, you <strong>cannot change</strong> your
+                  chosen course.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingCourseChoice(null)}
+                    className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const selectedName = pendingCourseChoice.name;
+                      setChosenCourse(selectedName);
+                      try {
+                        localStorage.setItem(
+                          `jdjs_chosen_course_${user.id || user.email}`,
+                          selectedName
+                        );
+                      } catch {
+                        // ignore
+                      }
+                      setPendingCourseChoice(null);
+                      setPhotoFile(null);
+                      setPhotoPreviewUrl("");
+                      setHasSignature(false);
+                      setIdentityError("");
+                      setShowIdentityModal(true);
+                    }}
+                    className="rounded-lg bg-[#132337] hover:bg-[#0c1826] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Confirm &amp; Lock Course
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showIdentityModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+              <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15 space-y-5">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a037]">
+                    Course Application Verification
+                  </p>
+                  <h3 className="mt-1 font-serif text-xl font-semibold text-[#132337]">
+                    Upload Photo &amp; Draw Signature
+                  </h3>
+                  <p className="mt-1 text-xs text-[#132337]/70">
+                    Selected Course:{" "}
+                    <strong className="text-[#132337]">{chosenCourse}</strong>.
+                    Please upload your photo and draw your signature below to
+                    complete your course application.
+                  </p>
+                  {(!photoFile || !hasSignature) && (
+                    <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <strong>Submission Deadline:</strong> Before your
+                      scheduled exam
+                      {earliestChosenCourseExamDate
+                        ? ` (${earliestChosenCourseExamDate})`
+                        : ""}
+                      .
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Left: Photo Upload Box */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-[#132337]">
+                      1. Upload Picture
+                    </label>
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setPhotoFile(file);
+                        setPhotoPreviewUrl(URL.createObjectURL(file));
+                        setIdentityError("");
+                      }}
+                    />
+                    <div
+                      onClick={() => photoInputRef.current?.click()}
+                      className="aspect-square w-full rounded-xl border-2 border-dashed border-[#132337]/25 bg-[#f4f6f9] hover:border-[#d4a037] transition-colors cursor-pointer overflow-hidden flex items-center justify-center"
+                    >
+                      {photoPreviewUrl ? (
+                        <img
+                          src={photoPreviewUrl}
+                          alt="Uploaded applicant photo"
+                          className="w-full h-full object-fill"
+                        />
+                      ) : (
+                        <div className="text-center px-4">
+                          <p className="text-xs font-semibold text-[#132337]">
+                            Click to Upload Photo
+                          </p>
+                          <p className="mt-1 text-[11px] text-[#132337]/60">
+                            Opens file explorer (JPG, PNG)
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right: Signature Canvas Box */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-[#132337]">
+                        2. Draw Signature
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const canvas = signatureCanvasRef.current;
+                          if (!canvas) return;
+                          const ctx = canvas.getContext("2d");
+                          if (!ctx) return;
+                          ctx.clearRect(0, 0, canvas.width, canvas.height);
+                          sigHistoryRef.current = [];
+                          setHasSignature(false);
+                        }}
+                        className="text-[11px] font-semibold text-[#132337]/70 hover:text-[#132337] underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <div className="h-48 w-full rounded-xl border-2 border-[#132337]/20 bg-white overflow-hidden">
+                      <canvas
+                        ref={signatureCanvasRef}
+                        width={400}
+                        height={192}
+                        className="w-full h-full touch-none cursor-crosshair"
+                        onPointerDown={(e) => {
+                          const canvas = signatureCanvasRef.current;
+                          if (!canvas) return;
+                          const ctx = canvas.getContext("2d");
+                          if (!ctx) return;
+                          sigMoveCountRef.current = 0;
+                          sigHistoryRef.current.push(
+                            ctx.getImageData(0, 0, canvas.width, canvas.height)
+                          );
+                          const rect = canvas.getBoundingClientRect();
+                          const x =
+                            ((e.clientX - rect.left) / rect.width) *
+                            canvas.width;
+                          const y =
+                            ((e.clientY - rect.top) / rect.height) *
+                            canvas.height;
+                          ctx.strokeStyle = "#132337";
+                          ctx.lineWidth = 2.5;
+                          ctx.lineCap = "round";
+                          ctx.lineJoin = "round";
+                          ctx.beginPath();
+                          ctx.moveTo(x, y);
+                          setIsDrawingSig(true);
+                          setHasSignature(true);
+                          setIdentityError("");
+                        }}
+                        onPointerMove={(e) => {
+                          if (!isDrawingSig) return;
+                          const canvas = signatureCanvasRef.current;
+                          if (!canvas) return;
+                          const ctx = canvas.getContext("2d");
+                          if (!ctx) return;
+                          sigMoveCountRef.current = 0;
+                          sigHistoryRef.current.push(
+                            ctx.getImageData(0, 0, canvas.width, canvas.height)
+                          );
+                          const rect = canvas.getBoundingClientRect();
+                          const x =
+                            ((e.clientX - rect.left) / rect.width) *
+                            canvas.width;
+                          const y =
+                            ((e.clientY - rect.top) / rect.height) *
+                            canvas.height;
+                          ctx.lineTo(x, y);
+                          ctx.stroke();
+                          sigMoveCountRef.current += 1;
+                          if (sigMoveCountRef.current % 12 === 0) {
+                            sigHistoryRef.current.push(
+                              ctx.getImageData(0, 0, canvas.width, canvas.height)
+                            );
+                          }
+                        }}
+                        onPointerUp={() => setIsDrawingSig(false)}
+                        onPointerLeave={() => setIsDrawingSig(false)}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {identityError && (
+                  <p className="text-xs font-medium text-red-600">
+                    {identityError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={
+                      isSubmittingIdentity || !photoFile || !hasSignature
+                    }
+                    onClick={async () => {
+                      if (!photoFile || !hasSignature) return;
+                      const canvas = signatureCanvasRef.current;
+                      if (!canvas) return;
+                      setIsSubmittingIdentity(true);
+                      setIdentityError("");
+                      try {
+                        const sigBlob = await new Promise<Blob | null>(
+                          (resolve) => canvas.toBlob(resolve, "image/png")
+                        );
+                        if (!sigBlob) {
+                          throw new Error("Could not capture signature.");
+                        }
+                        const sigFile = new File(
+                          [sigBlob],
+                          `signature_${Date.now()}.png`,
+                          { type: "image/png" }
+                        );
+                        const fd = new FormData();
+                        fd.append("applicantId", user.id || "");
+                        fd.append("applicantEmail", user.email || "");
+                        fd.append("chosenCourse", chosenCourse);
+                        fd.append("photo", photoFile);
+                        fd.append("signature", sigFile);
+
+                        const res = await fetch("/api/portal/course-identity", {
+                          method: "POST",
+                          body: fd,
+                        });
+                        const data = (await res.json()) as {
+                          error?: string;
+                          photoUrl?: string;
+                        };
+                        if (!res.ok) {
+                          throw new Error(
+                            data.error || "Failed to save photo and signature."
+                          );
+                        }
+                        if (data.photoUrl) {
+                          setCoursePhotoUrl(data.photoUrl);
+                        }
+                        setIdentitySubmitted(true);
+                        setUser((prev) => ({ ...prev, program: chosenCourse }));
+                        try {
+                          localStorage.setItem(
+                            `jdjs_course_identity_${user.id || user.email}`,
+                            "1"
+                          );
+                          const rawApp = localStorage.getItem("jdjs_applicant");
+                          if (rawApp) {
+                            const parsedApp = JSON.parse(rawApp) as Record<
+                              string,
+                              unknown
+                            >;
+                            localStorage.setItem(
+                              "jdjs_applicant",
+                              JSON.stringify({
+                                ...parsedApp,
+                                program: chosenCourse,
+                              })
+                            );
+                          }
+                        } catch {
+                          // ignore
+                        }
+                        setShowIdentityModal(false);
+                      } catch (err) {
+                        setIdentityError(
+                          err instanceof Error
+                            ? err.message
+                            : "Failed to save photo and signature."
+                        );
+                      } finally {
+                        setIsSubmittingIdentity(false);
+                      }
+                    }}
+                    className="rounded-lg bg-[#132337] hover:bg-[#0c1826] disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    {isSubmittingIdentity
+                      ? "Saving..."
+                      : "Save Photo & Signature"}
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </main>
       </div>

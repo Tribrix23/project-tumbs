@@ -8,12 +8,23 @@ export async function GET(req: Request) {
     const testId = searchParams.get("testId");
     const applicantId = searchParams.get("applicantId");
     const applicantEmail = searchParams.get("applicantEmail");
+    const forCourseFacultyParam = searchParams.get("forCourseFaculty");
+    const facultyEmailParam = (searchParams.get("facultyEmail") ?? "")
+      .trim()
+      .toLowerCase();
+
+    if (forCourseFacultyParam === "true" && !facultyEmailParam) {
+      return NextResponse.json(
+        { responses: [] },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
+    }
 
     const supabase = getSupabaseAdmin();
     let query = supabase
       .from("admission_test_responses")
       .select(
-        "id, test_id, applicant_id, applicant_name, applicant_email, answers, auto_score, total_possible_points, duration_seconds, submitted_at"
+        "id, test_id, applicant_id, applicant_name, applicant_email, answers, auto_score, total_possible_points, duration_seconds, for_course_faculty, faculty_email, submitted_at"
       )
       .eq("is_active", true)
       .order("submitted_at", { ascending: false });
@@ -26,6 +37,13 @@ export async function GET(req: Request) {
     }
     if (applicantEmail) {
       query = query.eq("applicant_email", applicantEmail);
+    }
+    if (forCourseFacultyParam === "true") {
+      query = query
+        .eq("for_course_faculty", true)
+        .ilike("faculty_email", facultyEmailParam);
+    } else if (forCourseFacultyParam === "false") {
+      query = query.eq("for_course_faculty", false);
     }
 
     const { data, error } = await query;
@@ -44,6 +62,8 @@ export async function GET(req: Request) {
       answers: (row.answers ?? {}) as AdmissionTestResponse["answers"],
       autoScore: row.auto_score ?? 0,
       totalPossiblePoints: row.total_possible_points ?? 0,
+      forCourseFaculty: Boolean(row.for_course_faculty),
+      facultyEmail: row.faculty_email ?? undefined,
     }));
 
     return NextResponse.json(
@@ -87,6 +107,24 @@ export async function POST(req: Request) {
       if (appRow?.id) validApplicantId = appRow.id;
     }
 
+    let forCourseFaculty = Boolean(r.forCourseFaculty);
+    let facultyEmail: string | null = r.facultyEmail ?? null;
+    if (r.forCourseFaculty === undefined || !facultyEmail) {
+      const { data: testRow } = await supabase
+        .from("admission_tests")
+        .select("for_course_faculty, created_by")
+        .eq("id", r.testId)
+        .maybeSingle();
+      if (testRow) {
+        if (r.forCourseFaculty === undefined) {
+          forCourseFaculty = Boolean(testRow.for_course_faculty);
+        }
+        if (!facultyEmail && testRow.created_by) {
+          facultyEmail = testRow.created_by;
+        }
+      }
+    }
+
     const { error } = await supabase.from("admission_test_responses").upsert(
       {
         id: r.id,
@@ -98,6 +136,8 @@ export async function POST(req: Request) {
         auto_score: r.autoScore ?? 0,
         total_possible_points: r.totalPossiblePoints ?? 0,
         duration_seconds: r.durationSeconds ?? 0,
+        for_course_faculty: forCourseFaculty,
+        faculty_email: facultyEmail,
         is_active: true,
         submitted_at: r.submittedAt || new Date().toISOString(),
       },

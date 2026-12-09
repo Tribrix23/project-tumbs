@@ -79,7 +79,14 @@ export function TestPreviewRunner({
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [sectionElapsedSeconds, setSectionElapsedSeconds] = useState(0);
-  const [attemptSeed, setAttemptSeed] = useState(1);
+  const [attemptSeed, setAttemptSeed] = useState(() => {
+    const idStr = applicantId || initialApplicantEmail || "";
+    let hash = 0;
+    for (let i = 0; i < idStr.length; i++) {
+      hash = (hash * 31 + idStr.charCodeAt(i)) | 0;
+    }
+    return Math.abs(hash) + Math.floor(Math.random() * 100000) + 1;
+  });
   const sectionStartPerfRef = useRef<number | null>(null);
   const examDurationSeconds = getTestDurationSeconds(test);
   const [hasStarted, setHasStarted] = useState(examDurationSeconds <= 0);
@@ -95,6 +102,9 @@ export function TestPreviewRunner({
   const lastAutoAdvancedSectionRef = useRef<number>(-1);
   const lastViolationAtRef = useRef<number>(0);
   const [warningsCount, setWarningsCount] = useState(0);
+  const [sectionWarningsCount, setSectionWarningsCount] = useState<
+    Record<number, number>
+  >({});
   const [showTabWarningModal, setShowTabWarningModal] = useState(false);
   const [violationLevel, setViolationLevel] = useState<"reminder" | "warning">(
     "reminder"
@@ -156,12 +166,23 @@ export function TestPreviewRunner({
           sectionStartedAt?: number;
           answers?: Record<string, QuestionResponseValue>;
           warningsCount?: number;
+          sectionWarningsCount?: Record<number, number>;
+          attemptSeed?: number;
           disqualified?: boolean;
           submittedResp?: AdmissionTestResponse | null;
         };
         if (saved.answers) setAnswers(saved.answers);
         if (typeof saved.warningsCount === "number") {
           setWarningsCount(saved.warningsCount);
+        }
+        if (
+          saved.sectionWarningsCount &&
+          typeof saved.sectionWarningsCount === "object"
+        ) {
+          setSectionWarningsCount(saved.sectionWarningsCount);
+        }
+        if (typeof saved.attemptSeed === "number" && saved.attemptSeed > 0) {
+          setAttemptSeed(saved.attemptSeed);
         }
         if (saved.disqualified) setDisqualified(true);
         if (saved.submittedResp) setSubmittedResp(saved.submittedResp);
@@ -219,6 +240,8 @@ export function TestPreviewRunner({
           sectionStartedAt: sectionStartedAtEpochRef.current,
           answers,
           warningsCount,
+          sectionWarningsCount,
+          attemptSeed,
           disqualified,
           submittedResp,
         })
@@ -232,6 +255,8 @@ export function TestPreviewRunner({
     sectionIdx,
     answers,
     warningsCount,
+    sectionWarningsCount,
+    attemptSeed,
     disqualified,
     submittedResp,
     elapsedSeconds,
@@ -252,6 +277,10 @@ export function TestPreviewRunner({
       lastViolationAtRef.current = now;
       setLastViolationReason(reason);
 
+      setSectionWarningsCount((prevSec) => ({
+        ...prevSec,
+        [sectionIdx]: (prevSec[sectionIdx] ?? 0) + 1,
+      }));
       setWarningsCount((prev) => {
         const next = prev + 1;
         if (next === 1) {
@@ -268,7 +297,7 @@ export function TestPreviewRunner({
         return next;
       });
     },
-    [enableAntiCheat, examActive, showTabWarningModal]
+    [enableAntiCheat, examActive, showTabWarningModal, sectionIdx]
   );
 
   // Detect tab switching / window blur: 1st = reminder, 2nd = warning, 3rd = disqualified
@@ -330,14 +359,26 @@ export function TestPreviewRunner({
     if (result.length === 0) {
       result.push({ header: null, items: [] });
     }
-    if (test.shuffleQuestions) {
-      return result.map((sec, idx) => ({
-        ...sec,
-        items: seededShuffle(sec.items, attemptSeed + idx * 97),
-      }));
-    }
-    return result;
-  }, [test.questions, test.shuffleQuestions, test.shuffleOptions, attemptSeed]);
+    return result.map((sec, idx) => {
+      const secWarn = sectionWarningsCount[idx] ?? 0;
+      if (test.shuffleQuestions || secWarn > 0) {
+        return {
+          ...sec,
+          items: seededShuffle(
+            sec.items,
+            attemptSeed + secWarn * 7919 + idx * 97
+          ),
+        };
+      }
+      return sec;
+    });
+  }, [
+    test.questions,
+    test.shuffleQuestions,
+    test.shuffleOptions,
+    attemptSeed,
+    sectionWarningsCount,
+  ]);
 
   // Monotonic timer; waits for camera+countdown on fresh start, keeps running immediately on page refresh
   const timerRunning =
@@ -369,17 +410,18 @@ export function TestPreviewRunner({
       sectionStartPerfRef.current = nowPerf - sectionElapsedSeconds * 1000;
     }
     const timer = setInterval(() => {
+      const tickNow = Date.now();
       if (startedAtEpochRef.current !== null) {
         const secs = Math.max(
           0,
-          Math.floor((Date.now() - startedAtEpochRef.current) / 1000)
+          Math.floor((tickNow - startedAtEpochRef.current) / 1000)
         );
         setElapsedSeconds(secs);
       }
       if (sectionStartedAtEpochRef.current !== null) {
         const secElapsed = Math.max(
           0,
-          Math.floor((Date.now() - sectionStartedAtEpochRef.current) / 1000)
+          Math.floor((tickNow - sectionStartedAtEpochRef.current) / 1000)
         );
         setSectionElapsedSeconds(secElapsed);
       }
@@ -710,9 +752,6 @@ export function TestPreviewRunner({
             <button
               type="button"
               onClick={() => {
-                if (startedAtEpochRef.current === null) {
-                  startedAtEpochRef.current = Date.now();
-                }
                 setHasStarted(true);
               }}
               className="rounded-lg bg-[#d4a037] px-5 py-2 text-xs font-bold text-[#0c1826] hover:bg-[#c3902c] transition-colors cursor-pointer shadow-sm"

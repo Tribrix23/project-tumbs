@@ -110,6 +110,9 @@ export function AdmissionTestBuilder() {
   const [defaultAutoReleaseAt, setDefaultAutoReleaseAt] = useState<
     string | undefined
   >(undefined);
+  const [courseSubmissionDeadline, setCourseSubmissionDeadline] = useState<
+    string | undefined
+  >(undefined);
   const [subTab, setSubTab] = useState<BuilderTab>("questions");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [selectedResponseId, setSelectedResponseId] = useState<string | null>(
@@ -124,32 +127,108 @@ export function AdmissionTestBuilder() {
   >({});
   const [publishModalMode, setPublishModalMode] =
     useState<PublishModalMode | null>(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
   const skipNextDbSaveRef = useRef(true);
-  const getCurrentFacultyEmail = () => {
+  const getFacultySessionContext = () => {
     try {
       const raw = sessionStorage.getItem("jdjs_faculty");
-      if (!raw) return undefined;
-      const parsed = JSON.parse(raw) as { email?: string; fullName?: string };
-      return parsed.email || parsed.fullName || undefined;
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          email?: string;
+          fullName?: string;
+          role?: string;
+          courseFaculty?: boolean;
+          courseId?: string;
+        };
+        const isCourseFaculty =
+          parsed.courseFaculty === true || parsed.role === "Course Faculty";
+        const facultyEmail = (parsed.email ?? "").trim().toLowerCase();
+        const courseId = (parsed.courseId ?? "").trim();
+        const fullName = (parsed.fullName ?? "").trim();
+        const suffix = isCourseFaculty && facultyEmail ? `_${facultyEmail}` : "";
+        return {
+          isCourseFaculty,
+          facultyEmail,
+          courseId,
+          fullName,
+          testsStorageKey: `${ADMISSION_TESTS_STORAGE_KEY}${suffix}`,
+          responsesStorageKey: `${ADMISSION_RESPONSES_STORAGE_KEY}${suffix}`,
+          publishedStorageKey: `${ADMISSION_PUBLISHED_STORAGE_KEY}${suffix}`,
+        };
+      }
     } catch {
-      return undefined;
+      // ignore
     }
+    return {
+      isCourseFaculty: false,
+      facultyEmail: "",
+      courseId: "",
+      fullName: "",
+      testsStorageKey: ADMISSION_TESTS_STORAGE_KEY,
+      responsesStorageKey: ADMISSION_RESPONSES_STORAGE_KEY,
+      publishedStorageKey: ADMISSION_PUBLISHED_STORAGE_KEY,
+    };
   };
 
   // Hydrate from database (/api/admission-tests & /api/admission-test-responses), with localStorage fallback
   useEffect(() => {
     let cancelled = false;
+    const facCtx = getFacultySessionContext();
     (async () => {
       try {
+        const testsParams = new URLSearchParams();
+        testsParams.set(
+          "forCourseFaculty",
+          facCtx.isCourseFaculty ? "true" : "false"
+        );
+        if (facCtx.isCourseFaculty && facCtx.facultyEmail) {
+          testsParams.set("createdBy", facCtx.facultyEmail);
+        }
+
+        const respsParams = new URLSearchParams();
+        respsParams.set(
+          "forCourseFaculty",
+          facCtx.isCourseFaculty ? "true" : "false"
+        );
+        if (facCtx.isCourseFaculty && facCtx.facultyEmail) {
+          respsParams.set("facultyEmail", facCtx.facultyEmail);
+        }
+
+        const appsParams = new URLSearchParams();
+        if (facCtx.isCourseFaculty) {
+          appsParams.set("forCourseFaculty", "true");
+          if (facCtx.courseId) appsParams.set("courseId", facCtx.courseId);
+          if (facCtx.facultyEmail)
+            appsParams.set("facultyEmail", facCtx.facultyEmail);
+        }
+
+        const settingsParams = new URLSearchParams();
+        if (facCtx.isCourseFaculty) {
+          settingsParams.set("forCourseFaculty", "true");
+          if (facCtx.facultyEmail)
+            settingsParams.set("facultyEmail", facCtx.facultyEmail);
+        }
+
         const [testsRes, respsRes, dqsRes, appsRes, resultsRes, coursesRes, settingsRes] =
           await Promise.all([
-            fetch("/api/admission-tests", { cache: "no-store" }),
-            fetch("/api/admission-test-responses", { cache: "no-store" }),
+            fetch(`/api/admission-tests?${testsParams.toString()}`, {
+              cache: "no-store",
+            }),
+            fetch(`/api/admission-test-responses?${respsParams.toString()}`, {
+              cache: "no-store",
+            }),
             fetch("/api/exam-disqualifications", { cache: "no-store" }),
-            fetch("/api/faculty/applicants", { cache: "no-store" }),
+            fetch(
+              `/api/faculty/applicants${appsParams.toString() ? `?${appsParams.toString()}` : ""}`,
+              { cache: "no-store" }
+            ),
             fetch("/api/exam-results", { cache: "no-store" }),
             fetch("/api/courses", { cache: "no-store" }),
-            fetch("/api/exam-settings", { cache: "no-store" }),
+            fetch(
+              `/api/exam-settings${settingsParams.toString() ? `?${settingsParams.toString()}` : ""}`,
+              { cache: "no-store" }
+            ),
           ]);
 
         let defaultAutoReleaseAt: string | undefined;
@@ -160,11 +239,22 @@ export function AdmissionTestBuilder() {
               year?: number;
               availableDays?: number[];
             }>;
+            appDates?: Record<string, string> | null;
           };
           defaultAutoReleaseAt = computeAutoReleaseDateFromMonths(
             settingsData.examMonths
           );
-          if (!cancelled) setDefaultAutoReleaseAt(defaultAutoReleaseAt);
+          if (!cancelled) {
+            setDefaultAutoReleaseAt(defaultAutoReleaseAt);
+            if (
+              facCtx.isCourseFaculty &&
+              settingsData.appDates?.courseFacultyDeadline
+            ) {
+              setCourseSubmissionDeadline(
+                settingsData.appDates.courseFacultyDeadline
+              );
+            }
+          }
         }
 
         if (!cancelled && testsRes.ok) {
@@ -192,18 +282,63 @@ export function AdmissionTestBuilder() {
             }
             setPublishedSnapshots(snaps);
           } else {
-            // Fresh DB: check localStorage or seed default template to DB
-            const rawTests = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
-            const seedList = rawTests
-              ? (JSON.parse(rawTests) as AdmissionTest[])
-              : DEFAULT_ADMISSION_TESTS;
-            if (Array.isArray(seedList) && seedList.length > 0) {
+            // Fresh DB for this faculty scope: check scoped localStorage or create starter test
+            const rawTests = localStorage.getItem(facCtx.testsStorageKey);
+            let seedList: AdmissionTest[] = [];
+            if (rawTests) {
+              try {
+                const parsed = JSON.parse(rawTests) as AdmissionTest[];
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  seedList = parsed;
+                }
+              } catch {
+                // ignore
+              }
+            }
+            if (seedList.length === 0) {
+              if (facCtx.isCourseFaculty) {
+                const courseLabel =
+                  facCtx.fullName.replace(/\s*Faculty$/i, "").trim() ||
+                  "Course";
+                const starterQ = createBlankQuestion("multiple_choice");
+                seedList = [
+                  {
+                    id: createId("test"),
+                    title: `${courseLabel} Admission Test`,
+                    description:
+                      "Add instructions here. Supports **Markdown** and LaTeX math like $a^2 + b^2 = c^2$.",
+                    subject: courseLabel,
+                    status: "draft",
+                    timeLimitMinutes: 30,
+                    passingPercentage: 70,
+                    shuffleQuestions: false,
+                    showScoreImmediately: true,
+                    createdBy: facCtx.facultyEmail || undefined,
+                    forCourseFaculty: true,
+                    courseId: facCtx.courseId || undefined,
+                    updatedAt: new Date().toISOString(),
+                    questions: [starterQ],
+                  },
+                ];
+              } else {
+                seedList = DEFAULT_ADMISSION_TESTS.map((t) => ({
+                  ...t,
+                  forCourseFaculty: false,
+                }));
+              }
+            }
+            if (seedList.length > 0) {
               setTests(seedList);
               setActiveTestId(seedList[0].id);
               void fetch("/api/admission-tests", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tests: seedList }),
+                body: JSON.stringify({
+                  tests: seedList,
+                  createdBy: facCtx.facultyEmail || undefined,
+                  forCourseFaculty: facCtx.isCourseFaculty,
+                  courseId: facCtx.courseId || undefined,
+                }),
               });
             }
           }
@@ -264,9 +399,9 @@ export function AdmissionTestBuilder() {
           setCourseMinGpaByName(minMap);
         }
       } catch {
-        // Fallback to localStorage if offline
+        // Fallback to scoped localStorage if offline
         try {
-          const rawTests = localStorage.getItem(ADMISSION_TESTS_STORAGE_KEY);
+          const rawTests = localStorage.getItem(facCtx.testsStorageKey);
           if (rawTests) {
             const parsed = JSON.parse(rawTests) as AdmissionTest[];
             if (Array.isArray(parsed) && parsed.length > 0) {
@@ -274,7 +409,7 @@ export function AdmissionTestBuilder() {
               setActiveTestId(parsed[0].id);
             }
           }
-          const rawResps = localStorage.getItem(ADMISSION_RESPONSES_STORAGE_KEY);
+          const rawResps = localStorage.getItem(facCtx.responsesStorageKey);
           if (rawResps) {
             const parsedResps = JSON.parse(rawResps) as AdmissionTestResponse[];
             if (Array.isArray(parsedResps)) setResponses(parsedResps);
@@ -311,8 +446,9 @@ export function AdmissionTestBuilder() {
   // Auto-persist to localStorage & debounced sync to database after hydration
   useEffect(() => {
     if (!hydrated) return;
+    const facCtx = getFacultySessionContext();
     try {
-      localStorage.setItem(ADMISSION_TESTS_STORAGE_KEY, JSON.stringify(tests));
+      localStorage.setItem(facCtx.testsStorageKey, JSON.stringify(tests));
     } catch {
       // Ignore quota errors
     }
@@ -324,7 +460,12 @@ export function AdmissionTestBuilder() {
       void fetch("/api/admission-tests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tests }),
+        body: JSON.stringify({
+          tests,
+          createdBy: facCtx.facultyEmail || undefined,
+          forCourseFaculty: facCtx.isCourseFaculty,
+          courseId: facCtx.courseId || undefined,
+        }),
       }).then((res) => {
         if (res.ok) {
           setSaveNotice("Changes saved to database.");
@@ -337,13 +478,14 @@ export function AdmissionTestBuilder() {
 
   useEffect(() => {
     if (!hydrated) return;
+    const facCtx = getFacultySessionContext();
     try {
       localStorage.setItem(
-        ADMISSION_RESPONSES_STORAGE_KEY,
+        facCtx.responsesStorageKey,
         JSON.stringify(responses)
       );
       localStorage.setItem(
-        ADMISSION_PUBLISHED_STORAGE_KEY,
+        facCtx.publishedStorageKey,
         JSON.stringify(publishedSnapshots)
       );
     } catch {
@@ -369,15 +511,35 @@ export function AdmissionTestBuilder() {
     );
   }, [activeTest, publishedSnapshot]);
 
+  const isPastCourseDeadline = useMemo(() => {
+    if (!courseSubmissionDeadline) return false;
+    const ms = new Date(courseSubmissionDeadline).getTime();
+    return Number.isFinite(ms) && Date.now() > ms;
+  }, [courseSubmissionDeadline]);
+
   const handleUnpublishButtonClick = () => {
     setPublishModalMode("confirm-unpublish");
   };
 
   const handlePublishButtonClick = () => {
+    if (isPastCourseDeadline) {
+      setSaveNotice(
+        "Submission deadline has passed. You can no longer publish this test."
+      );
+      setTimeout(() => setSaveNotice(""), 3500);
+      return;
+    }
     setPublishModalMode("confirm-publish");
   };
 
   const handleSaveAndPublishClick = () => {
+    if (isPastCourseDeadline) {
+      setSaveNotice(
+        "Submission deadline has passed. You can no longer publish this test."
+      );
+      setTimeout(() => setSaveNotice(""), 3500);
+      return;
+    }
     if (activeTest.status !== "published") {
       setPublishModalMode("confirm-publish");
     } else if (hasUnpublishedChanges) {
@@ -386,6 +548,14 @@ export function AdmissionTestBuilder() {
   };
 
   const handleConfirmPublish = () => {
+    if (isPastCourseDeadline) {
+      setPublishModalMode(null);
+      setSaveNotice(
+        "Submission deadline has passed. You can no longer publish this test."
+      );
+      setTimeout(() => setSaveNotice(""), 3500);
+      return;
+    }
     const publishedVersion: AdmissionTest = {
       ...activeTest,
       status: "published",
@@ -403,10 +573,16 @@ export function AdmissionTestBuilder() {
     setPublishModalMode(null);
     setSaveNotice("Admission test published to database.");
     setTimeout(() => setSaveNotice(""), 2500);
+    const facCtx = getFacultySessionContext();
     void fetch("/api/admission-tests", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ test: publishedVersion }),
+      body: JSON.stringify({
+        test: publishedVersion,
+        createdBy: facCtx.facultyEmail || undefined,
+        forCourseFaculty: facCtx.isCourseFaculty,
+        courseId: facCtx.courseId || undefined,
+      }),
     });
   };
 
@@ -427,10 +603,16 @@ export function AdmissionTestBuilder() {
     setPublishModalMode(null);
     setSaveNotice("Admission test unpublished (moved to Draft).");
     setTimeout(() => setSaveNotice(""), 2500);
+    const facCtx = getFacultySessionContext();
     void fetch("/api/admission-tests", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ test: draftVersion }),
+      body: JSON.stringify({
+        test: draftVersion,
+        createdBy: facCtx.facultyEmail || undefined,
+        forCourseFaculty: facCtx.isCourseFaculty,
+        courseId: facCtx.courseId || undefined,
+      }),
     });
   };
 
@@ -473,18 +655,25 @@ export function AdmissionTestBuilder() {
   };
 
   const handleCreateNewTest = () => {
+    const facCtx = getFacultySessionContext();
+    const courseLabel = facCtx.isCourseFaculty
+      ? facCtx.fullName.replace(/\s*Faculty$/i, "").trim() || "Course"
+      : "General Admissions";
     const newQ = createBlankQuestion("multiple_choice");
     const newTest: AdmissionTest = {
       id: createId("test"),
       title: `New Admission Test (${tests.length + 1})`,
       description:
         "Add instructions here. Supports **Markdown** and LaTeX math like $a^2 + b^2 = c^2$.",
-      subject: "General Admissions",
+      subject: courseLabel,
       status: "draft",
       timeLimitMinutes: 30,
       passingPercentage: 70,
       shuffleQuestions: false,
       showScoreImmediately: true,
+      createdBy: facCtx.facultyEmail || undefined,
+      forCourseFaculty: facCtx.isCourseFaculty,
+      courseId: facCtx.courseId || undefined,
       updatedAt: new Date().toISOString(),
       questions: [newQ],
     };
@@ -497,17 +686,23 @@ export function AdmissionTestBuilder() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         test: newTest,
-        createdBy: getCurrentFacultyEmail(),
+        createdBy: facCtx.facultyEmail || undefined,
+        forCourseFaculty: facCtx.isCourseFaculty,
+        courseId: facCtx.courseId || undefined,
       }),
     });
   };
 
   const handleDuplicateTest = () => {
+    const facCtx = getFacultySessionContext();
     const copy: AdmissionTest = {
       ...activeTest,
       id: createId("test"),
       title: `${activeTest.title} (Copy)`,
       status: "draft",
+      createdBy: facCtx.facultyEmail || undefined,
+      forCourseFaculty: facCtx.isCourseFaculty,
+      courseId: facCtx.courseId || undefined,
       updatedAt: new Date().toISOString(),
       questions: activeTest.questions.map((q) => ({
         ...q,
@@ -522,7 +717,9 @@ export function AdmissionTestBuilder() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         test: copy,
-        createdBy: getCurrentFacultyEmail(),
+        createdBy: facCtx.facultyEmail || undefined,
+        forCourseFaculty: facCtx.isCourseFaculty,
+        courseId: facCtx.courseId || undefined,
       }),
     });
   };
@@ -739,32 +936,28 @@ export function AdmissionTestBuilder() {
     points: number,
     marked?: boolean
   ) => {
-    let updatedResp: AdmissionTestResponse | null = null;
+    const targetResp = responses.find((r) => r.id === respId);
+    if (!targetResp) return;
+    const currentAns = targetResp.answers[qId] ?? {};
+    const updatedResp: AdmissionTestResponse = {
+      ...targetResp,
+      answers: {
+        ...targetResp.answers,
+        [qId]: {
+          ...currentAns,
+          manualPoints: Math.max(0, points),
+          marked: marked !== undefined ? marked : currentAns.marked,
+        },
+      },
+    };
     setResponses((prev) =>
-      prev.map((r) => {
-        if (r.id !== respId) return r;
-        const currentAns = r.answers[qId] ?? {};
-        updatedResp = {
-          ...r,
-          answers: {
-            ...r.answers,
-            [qId]: {
-              ...currentAns,
-              manualPoints: Math.max(0, points),
-              marked: marked !== undefined ? marked : currentAns.marked,
-            },
-          },
-        };
-        return updatedResp;
-      })
+      prev.map((r) => (r.id === respId ? updatedResp : r))
     );
-    if (updatedResp) {
-      void fetch("/api/admission-test-responses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ response: updatedResp }),
-      });
-    }
+    void fetch("/api/admission-test-responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ response: updatedResp }),
+    });
   };
 
   const handleSubmitExamResult = async (resp: AdmissionTestResponse) => {
@@ -960,7 +1153,10 @@ export function AdmissionTestBuilder() {
             {tests.length > 1 && (
               <button
                 type="button"
-                onClick={handleDeleteTest}
+                onClick={() => {
+                  setDeleteConfirmInput("");
+                  setShowDeleteModal(true);
+                }}
                 className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
               >
                 Delete
@@ -2093,16 +2289,76 @@ export function AdmissionTestBuilder() {
         </section>
       )}
 
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-[#132337]/15 space-y-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-red-600">
+                Confirm Deletion
+              </p>
+              <h3 className="mt-1 font-serif text-xl font-semibold text-[#132337]">
+                Delete Admission Form?
+              </h3>
+              <p className="mt-1.5 text-xs text-[#132337]/70">
+                You are about to permanently delete{" "}
+                <strong className="text-[#132337]">{activeTest.title}</strong>.
+                Type <code className="rounded bg-red-50 px-1.5 py-0.5 font-mono text-red-700 font-semibold">confirm</code>{" "}
+                below (case-sensitive) to enable deletion.
+              </p>
+            </div>
+            <input
+              type="text"
+              value={deleteConfirmInput}
+              onChange={(e) => setDeleteConfirmInput(e.target.value)}
+              placeholder='Type "confirm" to delete'
+              autoFocus
+              className="w-full rounded-lg border border-[#132337]/20 bg-[#f4f6f9] px-3 py-2 text-sm text-[#132337] focus:bg-white focus:border-red-500 focus:outline-none"
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteModal(false);
+                  setDeleteConfirmInput("");
+                }}
+                className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteConfirmInput !== "confirm"}
+                onClick={() => {
+                  if (deleteConfirmInput !== "confirm") return;
+                  handleDeleteTest();
+                  setShowDeleteModal(false);
+                  setDeleteConfirmInput("");
+                }}
+                className="rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB 4: LIVE INTERACTIVE PREVIEW */}
       {subTab === "preview" && (
         <TestPreviewRunner
           test={activeTest}
           onSubmitResponse={(resp) => {
-            setResponses((prev) => [resp, ...prev]);
+            const facCtx = getFacultySessionContext();
+            const scopedResp: AdmissionTestResponse = {
+              ...resp,
+              forCourseFaculty: facCtx.isCourseFaculty,
+              facultyEmail: facCtx.facultyEmail || undefined,
+            };
+            setResponses((prev) => [scopedResp, ...prev]);
             void fetch("/api/admission-test-responses", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ response: resp }),
+              body: JSON.stringify({ response: scopedResp }),
             });
           }}
           onExitPreview={() => setSubTab("questions")}
