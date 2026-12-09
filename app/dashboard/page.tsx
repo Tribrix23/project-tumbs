@@ -238,6 +238,7 @@ export default function DashboardPage() {
     Array<{
       facultyEmail: string | null;
       examMonths: ExamMonth[];
+      appDates?: Record<string, string> | null;
     }>
   >([]);
   const [chosenCourse, setChosenCourse] = useState<string>("");
@@ -733,6 +734,7 @@ export default function DashboardPage() {
             courseSchedules?: Array<{
               facultyEmail: string | null;
               examMonths: ExamMonth[];
+              appDates?: Record<string, string> | null;
             }> | null;
           };
           if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
@@ -805,12 +807,27 @@ export default function DashboardPage() {
     return "";
   })();
 
-  const currentMonth = calendarMonths[monthIdx] ?? calendarMonths[0];
-
   const nowDate = new Date();
   const todayIso = `${nowDate.getFullYear()}-${String(
     nowDate.getMonth() + 1
   ).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
+
+  const requirementDeadlineIso =
+    chosenCourseSchedule?.appDates?.requirementSubmissionDeadline || "";
+  const isPastRequirementDeadline = Boolean(
+    chosenCourse &&
+      !identitySubmitted &&
+      requirementDeadlineIso &&
+      todayIso > requirementDeadlineIso
+  );
+
+  useEffect(() => {
+    if (isPastRequirementDeadline && showIdentityModal) {
+      setShowIdentityModal(false);
+    }
+  }, [isPastRequirementDeadline, showIdentityModal]);
+
+  const currentMonth = calendarMonths[monthIdx] ?? calendarMonths[0];
   const isApplicationOpen = Boolean(
     appDates?.start &&
       appDates?.end &&
@@ -1605,7 +1622,7 @@ export default function DashboardPage() {
                 </div>
                 <span
                   className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold border ${
-                    isDisqualified
+                    isDisqualified || isPastRequirementDeadline
                       ? "bg-red-500/20 text-red-200 border-red-400/40"
                       : latestResult
                         ? latestResult.qualified
@@ -1618,10 +1635,12 @@ export default function DashboardPage() {
                 >
                   {isDisqualified
                     ? "Disqualified"
-                    : latestResult
-                      ? latestResult.qualified
-                        ? "Qualified"
-                        : "Not Qualified"
+                    : isPastRequirementDeadline
+                      ? "Failed to Submit Requirement on Time"
+                      : latestResult
+                        ? latestResult.qualified
+                          ? "Qualified"
+                          : "Not Qualified"
                       : hasSubmittedExam
                         ? "Examination Submitted"
                         : isVerified
@@ -3069,7 +3088,7 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {showIdentityModal && (
+          {showIdentityModal && !isPastRequirementDeadline && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
               <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15 space-y-5">
                 <div>
@@ -3087,11 +3106,20 @@ export default function DashboardPage() {
                   </p>
                   {(!photoFile || !hasSignature) && (
                     <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                      <strong>Submission Deadline:</strong> Before your
-                      scheduled exam
-                      {earliestChosenCourseExamDate
-                        ? ` (${earliestChosenCourseExamDate})`
-                        : ""}
+                      <strong>Submission Deadline:</strong>{" "}
+                      {requirementDeadlineIso
+                        ? new Date(
+                            `${requirementDeadlineIso}T00:00:00`
+                          ).toLocaleDateString("en-US", {
+                            month: "long",
+                            day: "numeric",
+                            year: "numeric",
+                          })
+                        : `Before your scheduled exam${
+                            earliestChosenCourseExamDate
+                              ? ` (${earliestChosenCourseExamDate})`
+                              : ""
+                          }`}
                       .
                     </div>
                   )}

@@ -161,6 +161,7 @@ export default function FacultyDashboardPage() {
   const [appEnd, setAppEnd] = useState("2027-07-31");
   const [scholarshipDeadline, setScholarshipDeadline] = useState("2027-04-30");
   const [docsCutoff, setDocsCutoff] = useState("2027-06-15");
+  const [requirementDeadline, setRequirementDeadline] = useState("");
   const [appSaved, setAppSaved] = useState(false);
   const [isSavingAppDates, setIsSavingAppDates] = useState(false);
 
@@ -274,6 +275,9 @@ export default function FacultyDashboardPage() {
           if (parsed.scholarshipDeadline)
             setScholarshipDeadline(parsed.scholarshipDeadline);
           if (parsed.docsCutoff) setDocsCutoff(parsed.docsCutoff);
+          if (parsed.requirementSubmissionDeadline) {
+            setRequirementDeadline(parsed.requirementSubmissionDeadline);
+          }
         } catch {
           // ignore
         }
@@ -410,6 +414,14 @@ export default function FacultyDashboardPage() {
             sessions?: ExamSessionConfig | null;
             appDates?: Record<string, string> | null;
           };
+          if (
+            Array.isArray(json.examMonths) &&
+            json.examMonths.some(
+              (m) => Array.isArray(m.availableDays) && m.availableDays.length > 0
+            )
+          ) {
+            setDatesSaved(true);
+          }
           const loadedMonths =
             Array.isArray(json.examMonths) && json.examMonths.length > 0
               ? json.examMonths
@@ -520,6 +532,11 @@ export default function FacultyDashboardPage() {
             } else if (minCourseDateStr) {
               setDocsCutoff((prev) => clampForCourse(prev));
             }
+            if (json.appDates.requirementSubmissionDeadline) {
+              setRequirementDeadline(
+                json.appDates.requirementSubmissionDeadline
+              );
+            }
             setCourseSubmissionDeadline(resolvedDeadline);
             localStorage.setItem(
               appDatesStorageKey,
@@ -556,6 +573,102 @@ export default function FacultyDashboardPage() {
     });
     return () => cancelAnimationFrame(rafId);
   }, []);
+
+  const autoShiftedExamRef = useRef(false);
+  useEffect(() => {
+    if (!isCourseFaculty || isLoadingExamSettings || autoShiftedExamRef.current)
+      return;
+    const hasUnverified = applicants.some(
+      (a) => a.status !== "Verified & Approved"
+    );
+
+    const now = new Date();
+    const todayStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    );
+    let minAllowedDate: Date | null = null;
+
+    if (hasUnverified) {
+      const tomorrow = new Date(todayStart);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      minAllowedDate = tomorrow;
+    }
+
+    if (requirementDeadline) {
+      const reqMin = new Date(`${requirementDeadline}T00:00:00`);
+      if (!Number.isNaN(reqMin.getTime())) {
+        reqMin.setDate(reqMin.getDate() + 2);
+        if (!minAllowedDate || reqMin > minAllowedDate) {
+          minAllowedDate = reqMin;
+        }
+      }
+    }
+
+    if (!minAllowedDate) return;
+
+    let shifted = false;
+    const nextMonths = examMonths.map((m) => ({
+      ...m,
+      availableDays: [...m.availableDays],
+      dateSessions: { ...(m.dateSessions ?? {}) },
+    }));
+
+    for (let i = 0; i < nextMonths.length; i++) {
+      const m = nextMonths[i];
+      const keepDays: number[] = [];
+      for (const d of m.availableDays) {
+        const dt = new Date(m.year, m.monthIndex, d);
+        if (dt < minAllowedDate) {
+          shifted = true;
+          const targetIdx = nextMonths.findIndex(
+            (nm) =>
+              nm.year === minAllowedDate!.getFullYear() &&
+              nm.monthIndex === minAllowedDate!.getMonth()
+          );
+          if (targetIdx !== -1) {
+            const tDay = minAllowedDate.getDate();
+            if (!nextMonths[targetIdx].availableDays.includes(tDay)) {
+              nextMonths[targetIdx].availableDays.push(tDay);
+              nextMonths[targetIdx].availableDays.sort((a, b) => a - b);
+            }
+            if (
+              m.dateSessions?.[d] &&
+              !nextMonths[targetIdx].dateSessions?.[tDay]
+            ) {
+              nextMonths[targetIdx].dateSessions![tDay] = m.dateSessions[d];
+            }
+          }
+          if (m.dateSessions) delete m.dateSessions[d];
+        } else {
+          keepDays.push(d);
+        }
+      }
+      m.availableDays = keepDays;
+    }
+
+    if (shifted) {
+      autoShiftedExamRef.current = true;
+      setExamMonths(nextMonths);
+      void fetch("/api/exam-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          examMonths: nextMonths,
+          forCourseFaculty: true,
+          facultyEmail: (faculty.email ?? "").trim().toLowerCase(),
+        }),
+      });
+    }
+  }, [
+    isCourseFaculty,
+    isLoadingExamSettings,
+    applicants,
+    examMonths,
+    requirementDeadline,
+    faculty.email,
+  ]);
 
   // Debounced server-side indexed search when typing in Applicant Review Queue
   useEffect(() => {
@@ -636,6 +749,14 @@ export default function FacultyDashboardPage() {
     monthIndex: number,
     day: number
   ) => {
+    if (isCourseFaculty && requirementDeadline) {
+      const reqMin = new Date(`${requirementDeadline}T00:00:00`);
+      if (!Number.isNaN(reqMin.getTime())) {
+        reqMin.setDate(reqMin.getDate() + 2);
+        const target = new Date(year, monthIndex, day);
+        if (target < reqMin) return true;
+      }
+    }
     if (!validCourseDeadline) return false;
     const dlYear = validCourseDeadline.getFullYear();
     const dlMonth = validCourseDeadline.getMonth();
@@ -838,6 +959,7 @@ export default function FacultyDashboardPage() {
       end: appEnd,
       scholarshipDeadline,
       docsCutoff,
+      requirementSubmissionDeadline: requirementDeadline || undefined,
     };
     localStorage.setItem(
       isCourseFaculty
@@ -2691,6 +2813,28 @@ export default function FacultyDashboardPage() {
                         className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
                       />
                     </div>
+                    {isCourseFaculty && (
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">
+                          Requirement Submission Deadline (Photo &amp; Signature)
+                        </label>
+                        <input
+                          type="date"
+                          min={minCourseAppDate || undefined}
+                          value={requirementDeadline}
+                          onChange={(e) => {
+                            setRequirementDeadline(e.target.value);
+                            setAppSaved(false);
+                            setAppDateError("");
+                          }}
+                          className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm"
+                        />
+                        <p className="mt-1 text-[11px] text-[#132337]/60">
+                          Exam dates cannot be set on this day or the next day
+                          (minimum 2 days after).
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {appDateError && (
