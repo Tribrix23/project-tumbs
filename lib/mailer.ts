@@ -478,6 +478,7 @@ export async function sendCourseExamReminderEmail(params: {
   applicantName: string;
   courseName: string;
   examDateLabel: string;
+  examTimeLabel?: string;
 }) {
   const htmlContent = `<!DOCTYPE html>
 <html lang="en">
@@ -492,7 +493,11 @@ export async function sendCourseExamReminderEmail(params: {
             <p style="margin:0 0 16px;font-size:15px;">Dear <strong>${escapeHtml(params.applicantName || "Applicant")}</strong>,</p>
             <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
               Your departmental entrance examination for <strong>${escapeHtml(params.courseName)}</strong> is scheduled on
-              <strong>${escapeHtml(params.examDateLabel)}</strong>.
+              <strong>${escapeHtml(params.examDateLabel)}</strong>${
+                params.examTimeLabel
+                  ? ` (<strong>${escapeHtml(params.examTimeLabel)}</strong>)`
+                  : ""
+              }.
             </p>
             <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
               Please log in to your Student Portal on your scheduled exam date to take the online examination, and ensure your camera, lighting, and internet connection are ready.

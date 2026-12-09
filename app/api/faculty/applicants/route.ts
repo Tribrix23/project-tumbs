@@ -209,10 +209,9 @@ export async function PATCH(req: Request) {
 
     let emailSent = false;
     if (
-      !forCourseFaculty &&
       status === "Verified & Approved" &&
       existingApp &&
-      existingApp.status !== "Verified & Approved"
+      (forCourseFaculty || existingApp.status !== "Verified & Approved")
     ) {
       try {
         await supabase.from("notifications").insert({

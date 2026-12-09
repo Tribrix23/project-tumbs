@@ -42,7 +42,7 @@ export async function GET(req: Request) {
 
     const { data: settingsRows, error: settingsErr } = await supabase
       .from("exam_settings")
-      .select("faculty_email, exam_months")
+      .select("faculty_email, exam_months, exam_sessions")
       .eq("for_course_faculty", true)
       .not("faculty_email", "is", null);
 
@@ -64,10 +64,19 @@ export async function GET(req: Request) {
             year?: number;
             monthIndex?: number;
             availableDays?: number[];
+            dateSessions?: Record<
+              number,
+              {
+                morningEnabled?: boolean;
+                morningTime?: string;
+                afternoonEnabled?: boolean;
+                afternoonTime?: string;
+              }
+            >;
           }>)
         : [];
 
-      const hasTargetExamDate = examMonths.some(
+      const matchedMonth = examMonths.find(
         (m) =>
           m.year === target.year &&
           m.monthIndex === target.monthIndex &&
@@ -75,7 +84,28 @@ export async function GET(req: Request) {
           m.availableDays.includes(target.day)
       );
 
-      if (!hasTargetExamDate) continue;
+      if (!matchedMonth) continue;
+
+      const defaultSessions = (row.exam_sessions ?? {}) as {
+        morningEnabled?: boolean;
+        morningTime?: string;
+        afternoonEnabled?: boolean;
+        afternoonTime?: string;
+      };
+      const daySess =
+        matchedMonth.dateSessions?.[target.day] ?? defaultSessions;
+      const slots: string[] = [];
+      if (daySess.morningEnabled !== false) {
+        slots.push(
+          `${daySess.morningTime || "8:00 AM - 11:00 AM"} (Morning Session)`
+        );
+      }
+      if (daySess.afternoonEnabled !== false) {
+        slots.push(
+          `${daySess.afternoonTime || "1:00 PM - 4:00 PM"} (Afternoon Session)`
+        );
+      }
+      const examTimeLabel = slots.join(" • ");
 
       const courseCode = facultyEmail.split(".")[0];
       const matchedCourse = COURSE_GPA_REQUIREMENTS.find(
@@ -97,6 +127,7 @@ export async function GET(req: Request) {
           applicantName: `${app.first_name ?? ""} ${app.last_name ?? ""}`.trim(),
           courseName: matchedCourse.name,
           examDateLabel: target.label,
+          examTimeLabel,
         });
         if (res.sent) sentCount += 1;
       }
