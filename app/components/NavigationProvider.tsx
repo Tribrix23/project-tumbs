@@ -4,13 +4,12 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
-  useRef,
   useState,
+  useTransition,
   type ReactNode,
 } from "react";
 import Image from "next/image";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 
 interface NavigationContextValue {
   navigateTo: (href: string, label?: string) => void;
@@ -28,79 +27,24 @@ export function useNavigationLoader() {
 
 export function NavigationProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const pathname = usePathname();
-
-  const [visible, setVisible] = useState(false);
-  const [fadingOut, setFadingOut] = useState(false);
+  const [isNavigating, startTransition] = useTransition();
   const [label, setLabel] = useState("Loading JDJS University...");
-
-  const startTimeRef = useRef<number>(0);
-  const targetPathRef = useRef<string | null>(null);
-  const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearTimers = () => {
-    if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-  };
 
   const navigateTo = useCallback(
     (href: string, nextLabel = "Loading JDJS University...") => {
-      clearTimers();
       setLabel(nextLabel);
-      setFadingOut(false);
-      setVisible(true);
-      startTimeRef.current = Date.now();
-      targetPathRef.current = href;
-      router.push(href);
+      startTransition(() => router.push(href));
     },
     [router]
   );
 
-  useEffect(() => {
-    if (!visible || !targetPathRef.current) return;
-    if (pathname === targetPathRef.current) {
-      const elapsed = Date.now() - startTimeRef.current;
-      const remaining = Math.max(0, 1500 - elapsed);
-
-      fadeTimerRef.current = setTimeout(() => {
-        setFadingOut(true);
-        hideTimerRef.current = setTimeout(() => {
-          setVisible(false);
-          setFadingOut(false);
-          targetPathRef.current = null;
-        }, 500);
-      }, remaining);
-    }
-  }, [pathname, visible]);
-
-  useEffect(() => {
-    const reset = () => {
-      clearTimers();
-      setVisible(false);
-      setFadingOut(false);
-      targetPathRef.current = null;
-    };
-    window.addEventListener("pageshow", reset);
-    window.addEventListener("popstate", reset);
-    return () => {
-      clearTimers();
-      window.removeEventListener("pageshow", reset);
-      window.removeEventListener("popstate", reset);
-    };
-  }, []);
-
   return (
     <NavigationContext.Provider
-      value={{ navigateTo, isNavigating: visible }}
+      value={{ navigateTo, isNavigating }}
     >
       {children}
-      {visible && (
-        <div
-          className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0c1826] text-white transition-opacity duration-500 ${
-            fadingOut ? "opacity-0 pointer-events-none" : "opacity-100"
-          }`}
-        >
+      {isNavigating && (
+        <div role="status" className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0c1826] text-white">
           <div className="relative flex items-center justify-center">
             <div className="h-20 w-20 rounded-full border-2 border-[#d4a037]/30 border-t-[#d4a037] animate-spin" />
             <div className="absolute h-13 w-13 rounded-xl bg-[#162638] p-2 shadow-lg ring-1 ring-white/15">

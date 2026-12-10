@@ -107,7 +107,6 @@ export default function ApplyPage() {
   const programBoxRef = useRef<HTMLDivElement>(null);
   const submitLockRef = useRef(false);
   const idempotencyKeyRef = useRef("");
-  const activationTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   useEffect(() => {
     idempotencyKeyRef.current =
@@ -135,36 +134,33 @@ export default function ApplyPage() {
   );
 
   useEffect(() => {
+    const controller = new AbortController();
     const rafId = requestAnimationFrame(() => {
       const params = new URLSearchParams(window.location.search);
       const preselected = params.get("program");
       if (preselected) setProgramInput(preselected);
-
-      fetch("/api/courses", { cache: "no-store" })
-        .then(async (res) => {
-          if (!res.ok) return;
-          const json = (await res.json()) as {
-            courses?: Array<{ id: string; name: string }>;
-          };
-          if (Array.isArray(json.courses)) {
-            setCourses(json.courses.map((c) => c.name));
-          }
-        })
-        .catch(() => {});
     });
-    return () => cancelAnimationFrame(rafId);
+
+    fetch("/api/courses", { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = (await res.json()) as { courses?: Array<{ name: string }> };
+        if (!controller.signal.aborted && Array.isArray(json.courses)) {
+          setCourses(json.courses.map((course) => course.name));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      controller.abort();
+    };
   }, []);
 
   const pwChecks = evaluatePassword(passwordValue);
   const passwordsEntered = confirmPasswordValue.length > 0;
   const passwordsMatch =
     passwordValue.length > 0 && passwordValue === confirmPasswordValue;
-
-  useEffect(() => {
-    return () => {
-      activationTimersRef.current.forEach(clearTimeout);
-    };
-  }, []);
 
   const navigateWithLoader = (href: string, label: string) => {
     navigateTo(href, label);
@@ -720,12 +716,13 @@ export default function ApplyPage() {
                         </select>
                       </div>
                       <div className="relative" ref={programBoxRef}>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-program" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Course / Program Interested In
                         </label>
                         <div className="relative">
                           <input
                             required
+                            id="application-program"
                             name="program"
                             type="text"
                             autoComplete="off"

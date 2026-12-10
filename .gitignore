@@ -6,6 +6,8 @@
 !/supabase/migrations/
 /supabase/migrations/*
 !/supabase/migrations/022_school_management.sql
+!/supabase/migrations/023_academic_periods.sql
+!/supabase/migrations/024_institutional_policy_documents.sql
 /node_modules
 /.pnp
 .pnp.*

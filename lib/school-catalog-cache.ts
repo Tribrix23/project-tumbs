@@ -1,8 +1,10 @@
 import type { SchoolOptions, SchoolRecord, SchoolResource } from "./school-management";
+import type { CalendarFeed } from "./school-calendar";
 
 export interface DirectoryResponse {
   records: SchoolRecord[];
   options: SchoolOptions;
+  calendar?: CalendarFeed;
 }
 
 const CACHE_KEY = "jdjs_school_catalog";

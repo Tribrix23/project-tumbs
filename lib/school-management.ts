@@ -82,7 +82,7 @@ export const SCHOOL_RESOURCES = {
     ],
   },
   periods: {
-    label: "Academic Periods", singular: "academic period", description: "Set institutional semester dates and record calendar notes for operations.",
+    label: "Academic Periods", singular: "academic period", description: "Manage academic years, term dates, and status. Term start and end dates appear in Calendar Dates.",
     table: "school_academic_periods", orderBy: "starts_on", columns: ["academic_year", "term", "starts_on", "ends_on", "status"],
     fields: [
       { key: "academic_year", label: "Academic year", required: true, placeholder: "2027–2028" },
@@ -94,7 +94,7 @@ export const SCHOOL_RESOURCES = {
     ],
   },
   calendar: {
-    label: "Calendar Dates", singular: "calendar date", description: "Record institutional events, holidays, and deadlines, with an optional academic period.",
+    label: "Calendar Dates", singular: "calendar date", description: "See Admissions, Course Faculty, and institutional dates on one calendar.",
     table: "school_calendar_dates", orderBy: "starts_on", columns: ["name", "kind", "starts_on", "ends_on", "period_id"],
     fields: [
       { key: "name", label: "Calendar entry", required: true },
@@ -127,15 +127,8 @@ export const SCHOOL_RESOURCES = {
     ],
   },
   policies: {
-    label: "Institutional Policies", singular: "policy", description: "Maintain school-wide rules for maintenance, equipment borrowing, and club events.",
-    table: "school_policies", orderBy: "name", columns: ["name", "area", "effective_on", "status"],
-    fields: [
-      { key: "name", label: "Policy title", required: true },
-      { key: "area", label: "Operational area", kind: "choice", choices: ["Maintenance", "Equipment borrowing", "Club events", "School-wide"], required: true },
-      { key: "effective_on", label: "Effective date", kind: "date" },
-      { key: "status", label: "Status", kind: "choice", choices: ["Draft", "Active", "Archived"], required: true, initial: "Draft" },
-      { key: "policy_text", label: "Policy text", kind: "textarea", required: true },
-    ],
+    label: "Institutional Policies", singular: "policy", description: "Review and edit the university’s operational and institutional policy documents.",
+    table: "school_policy_documents", orderBy: "id", columns: [], fields: [],
   },
 } satisfies Record<string, Directory>;
 

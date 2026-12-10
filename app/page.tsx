@@ -100,7 +100,7 @@ const RESEARCH_CARDS = [
 ];
 
 export default function Home() {
-  const { navigateTo, isNavigating } = useNavigationLoader();
+  const { navigateTo } = useNavigationLoader();
   const [heroSlide, setHeroSlide] = useState(0);
   const [openMenu, setOpenMenu] = useState<"calendar" | "programs" | null>(
     null
@@ -343,17 +343,13 @@ export default function Home() {
             >
               Faculty Admin
             </a>
-            <a
+            <Link
               href="/apply"
               onMouseEnter={() => setOpenMenu(null)}
-              onClick={(e) => {
-                e.preventDefault();
-                navigateWithLoader("/apply", "Opening JDJS Admissions...");
-              }}
               className="text-[#d4a037] font-medium hover:underline"
             >
               Apply here
-            </a>
+            </Link>
           </div>
         </div>
 
@@ -376,17 +372,13 @@ export default function Home() {
                     Undergraduate Degree Programs
                   </h2>
                 </div>
-                <a
+                <Link
                   href="/apply"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setOpenMenu(null);
-                    navigateWithLoader("/apply", "Opening JDJS Admissions...");
-                  }}
+                  onNavigate={() => setOpenMenu(null)}
                   className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors"
                 >
                   Apply for a Program ›
-                </a>
+                </Link>
               </div>
 
               {isLoadingCourses ? (
@@ -409,21 +401,14 @@ export default function Home() {
                       <ul className="space-y-2.5">
                         {group.programs.map((prog) => (
                           <li key={prog}>
-                            <a
-                              href={`/apply?program=${encodeURIComponent(prog)}`}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                setOpenMenu(null);
-                                navigateWithLoader(
-                                  `/apply?program=${encodeURIComponent(prog)}`,
-                                  "Opening JDJS Admissions..."
-                                );
-                              }}
+                            <Link
+                              href={{ pathname: "/apply", query: { program: prog } }}
+                              onNavigate={() => setOpenMenu(null)}
                               className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-[#132337] hover:bg-[#f4f6f9] hover:text-[#0c1826] transition-colors"
                             >
                               <span>{prog}</span>
                               <span className="text-xs text-[#d4a037]">→</span>
-                            </a>
+                            </Link>
                           </li>
                         ))}
                       </ul>
@@ -786,32 +771,14 @@ export default function Home() {
 
                 {/* Only button on the entire landing page */}
                 <div className="mt-8">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigateWithLoader("/apply", "Opening JDJS Admissions...")
-                    }
-                    disabled={isNavigating}
-                    className="inline-flex items-center gap-3 rounded-full bg-[#d4a037] hover:bg-white text-[#0c1826] font-semibold text-sm sm:text-base pl-6 pr-3 py-2.5 shadow-lg shadow-black/25 transition-all duration-200 cursor-pointer disabled:opacity-80"
+                  <Link
+                    href="/apply"
+                    className="inline-flex items-center gap-3 rounded-full bg-[#d4a037] hover:bg-white text-[#0c1826] font-semibold text-sm sm:text-base pl-6 pr-3 py-2.5 shadow-lg shadow-black/25 transition-all duration-200 cursor-pointer"
                   >
-                    <span>{isNavigating ? "Loading..." : "Apply Now"}</span>
+                    <span>Apply Now</span>
                     <span className="h-7 w-7 rounded-full bg-[#132337] text-white flex items-center justify-center">
-                      {isNavigating ? (
                         <svg
-                          className="h-3.5 w-3.5 animate-spin"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2.5}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                          />
-                        </svg>
-                      ) : (
-                        <svg
+                          aria-hidden="true"
                           className="h-3.5 w-3.5"
                           fill="none"
                           viewBox="0 0 24 24"
@@ -824,9 +791,8 @@ export default function Home() {
                             d="M5 12h14m-6-6l6 6-6 6"
                           />
                         </svg>
-                      )}
                     </span>
-                  </button>
+                  </Link>
                 </div>
               </div>
             </div>

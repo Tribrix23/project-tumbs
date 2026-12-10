@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { ExecutiveDashboard } from "./ExecutiveDashboard";
 import { SchoolManagement } from "./SchoolManagement";
 
@@ -53,6 +53,22 @@ const MODULE_GROUPS = [
 ] as const;
 
 type ModuleName = (typeof MODULE_GROUPS)[number]["items"][number]["label"];
+const desktopQuery = "(min-width: 64rem)";
+const sidebarMotion = "motion-safe:duration-[240ms] motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)]";
+
+function subscribeToDesktop(change: () => void) {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener("change", change);
+  return () => media.removeEventListener("change", change);
+}
+
+function isDesktopViewport() {
+  return window.matchMedia(desktopQuery).matches;
+}
+
+function serverDesktopSnapshot() {
+  return false;
+}
 
 export function SuperAdministratorDashboard({
   name,
@@ -64,15 +80,21 @@ export function SuperAdministratorDashboard({
   onLogout: () => void;
 }) {
   const [activeModule, setActiveModule] = useState<ModuleName>("Executive Dashboard");
-  const [sidebarOpen, setSidebarOpen] = useState<boolean | null>(null);
-  const sidebarDisplay =
-    sidebarOpen === null ? "hidden lg:flex" : sidebarOpen ? "flex" : "hidden";
+  const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(null);
+  const isDesktop = useSyncExternalStore(subscribeToDesktop, isDesktopViewport, serverDesktopSnapshot);
+  const sidebarOpen = sidebarPreference ?? isDesktop;
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[#f4f6f9] text-[#132337] lg:flex-row">
+    <div className={`flex h-dvh flex-col overflow-hidden bg-[#f4f6f9] text-[#132337] lg:grid
+      ${sidebarPreference !== null ? `motion-safe:lg:transition-[grid-template-columns] ${sidebarMotion}` : ""}
+      ${sidebarOpen ? "lg:grid-cols-[18rem_minmax(0,1fr)]" : "lg:grid-cols-[0rem_minmax(0,1fr)]"}`}>
       <aside
         id="super-admin-sidebar"
-        className={`${sidebarDisplay} fixed inset-x-0 top-16 z-30 max-h-[calc(100dvh-4rem)] flex-col bg-[#132337] text-white shadow-lg lg:sticky lg:top-0 lg:h-dvh lg:max-h-none lg:w-72 lg:shrink-0 lg:shadow-none`}
+        inert={!sidebarOpen}
+        className={`fixed inset-x-0 top-16 z-30 flex max-h-[calc(100dvh-4rem)] flex-col bg-[#132337] text-white shadow-lg lg:relative lg:inset-auto lg:h-dvh lg:max-h-none lg:w-72 lg:shadow-none
+          ${sidebarPreference !== null ? `motion-safe:transition-transform ${sidebarMotion}` : ""}
+          ${sidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"}`}
       >
         <div className="flex shrink-0 items-center gap-3 border-b border-white/10 p-6">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#162638] p-1 ring-1 ring-white/15">
@@ -112,7 +134,10 @@ export function SuperAdministratorDashboard({
                       aria-current={label === activeModule ? "page" : undefined}
                       onClick={() => {
                         setActiveModule(label);
-                        if (!window.matchMedia("(min-width: 64rem)").matches) setSidebarOpen(false);
+                        if (!isDesktop) {
+                          setSidebarPreference(false);
+                          sidebarToggle.current?.focus({ preventScroll: true });
+                        }
                       }}
                       className={`group flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-1.5 text-left text-sm leading-5 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 lg:min-h-9 ${label === activeModule
                         ? "border-[#d4a037] bg-[#d4a037] font-semibold text-[#0c1826] focus-visible:outline-[#0c1826]"
@@ -155,16 +180,17 @@ export function SuperAdministratorDashboard({
         <header className="z-40 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[#132337]/10 bg-white px-4 sm:px-8">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <button
+              ref={sidebarToggle}
               type="button"
               aria-label="Toggle sidebar"
               aria-controls="super-admin-sidebar"
-              aria-expanded={sidebarOpen ?? undefined}
-              onClick={() => setSidebarOpen(!(sidebarOpen ?? window.matchMedia("(min-width: 64rem)").matches))}
-              className="flex size-9 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-[#132337]/15 hover:bg-[#f4f6f9]"
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarPreference((current) => !(current ?? isDesktop))}
+              className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#132337]/15 text-[#132337] transition-colors hover:bg-[#132337] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186]"
             >
-              <span aria-hidden="true" className="h-px w-4 bg-current" />
-              <span aria-hidden="true" className="h-px w-4 bg-current" />
-              <span aria-hidden="true" className="h-px w-4 bg-current" />
+              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
             </button>
             <h1 id="super-admin-module-title" className="font-serif text-base leading-tight font-semibold sm:text-xl">
               {activeModule}

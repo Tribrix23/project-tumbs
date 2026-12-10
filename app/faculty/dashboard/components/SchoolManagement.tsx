@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { institutionalCalendarEvents } from "@/lib/school-calendar";
+import { SchoolCalendar, SchoolCalendarSkeleton } from "./SchoolCalendar";
+import { InstitutionalPolicies } from "./InstitutionalPolicies";
 import {
   clearSchoolCatalogCache, readSchoolCatalogCache, writeSchoolCatalogCache, type DirectoryResponse,
 } from "@/lib/school-catalog-cache";
@@ -95,11 +98,14 @@ function DirectoryWorkspace({
   const router = useRouter();
   const config = getDirectory(resource);
   const isProfile = resource === "profile";
+  const isCalendar = resource === "calendar";
   const endpoint = `/api/faculty/school-management?resource=${resource}`;
   const [data, setData] = useState<DirectoryResponse | null>(() => readSchoolCatalogCache(account, resource));
   const [loadError, setLoadError] = useState("");
+  const [needsPeriodSetup, setNeedsPeriodSetup] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [collegeFilter, setCollegeFilter] = useState(initialCollege);
   const [draft, setDraft] = useState<Draft | null>(() =>
@@ -126,12 +132,15 @@ function DirectoryWorkspace({
         if (controller.signal.aborted) return;
         if (response.status === 401 || response.status === 403) clearSchoolCatalogCache();
         if (response.status === 401) setNeedsLogin(true);
+        setNeedsPeriodSetup(json.code === "ACADEMIC_PERIODS_SETUP_REQUIRED");
         if (!response.ok) throw new Error(json.error ?? "Unable to load school records.");
         const next = json as DirectoryResponse;
         writeSchoolCatalogCache(account, resource, next);
         setData(next);
       } catch (error) {
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Unable to load school records.");
+      } finally {
+        if (!controller.signal.aborted) setRefreshing(false);
       }
     })();
     return () => {
@@ -214,6 +223,7 @@ function DirectoryWorkspace({
 
   const options = data?.options ?? {};
   const loading = !data && !loadError;
+  const calendar = data?.calendar;
   const profile = data?.records[0];
   const search = query.trim().toLowerCase();
   const records = data?.records.filter((record) =>
@@ -222,34 +232,65 @@ function DirectoryWorkspace({
   ) ?? [];
 
   return (
-    <section className={`${panel} p-4 sm:p-6`} aria-labelledby="school-directory-title">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#132337]/10 pb-4">
+    <section className={`${panel} flex max-h-full min-h-0 flex-col overflow-hidden p-4 sm:p-6 ${isCalendar ? "h-full" : ""}`}
+      aria-labelledby="school-directory-title" aria-busy={loading}>
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-[#132337]/10 pb-4">
         <div>
           <h2 id="school-directory-title" className="font-serif text-2xl font-semibold">{config.label}</h2>
           <p className="mt-1 max-w-prose text-sm leading-6 text-slate-600">{config.description}</p>
         </div>
-        {data && !config.readOnly && !draft && !needsLogin && (!isProfile || profile) && (
+        {data && !config.readOnly && !isCalendar && !draft && !needsLogin && (!isProfile || profile) && (
           <button type="button" className={primary} onClick={() => openEditor(isProfile ? profile : undefined)}>
             {isProfile ? "Edit profile" : `Add ${config.singular}`}
           </button>
         )}
+        {data && resource === "colleges" && !needsLogin && (
+          <button type="button" className={primary} onClick={onAddCollege}>Add college</button>
+        )}
+        {isCalendar && calendar?.institutional === "available" && !draft && !needsLogin && (
+          <button type="button" className={primary} onClick={() => openEditor()}>Add institutional date</button>
+        )}
       </div>
 
-      {loading && <p role="status" className="py-6 text-sm text-slate-600">Loading school records…</p>}
+      {loading && (isCalendar ? <SchoolCalendarSkeleton /> : <DirectorySkeleton profile={isProfile} />)}
       {loadError && (
-        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        <div className={`mt-4 rounded-lg border p-4 text-sm ${needsPeriodSetup
+          ? "border-slate-200 bg-slate-50 text-[#132337]"
+          : "border-amber-200 bg-amber-50 text-amber-950"}`}>
+          {needsPeriodSetup && <h3 className="mb-1 text-sm font-semibold">Set up Academic Periods</h3>}
           <p role="alert">{loadError}</p>
           {needsLogin
             ? <button type="button" onClick={reauthenticate} className={`${secondary} mt-3`}>Sign in again</button>
             : <button type="button" className={`${secondary} mt-3`} onClick={() => {
-              setLoadError(""); setLoading(true); setAttempt((count) => count + 1);
+              setLoadError(""); setAttempt((count) => count + 1);
             }}>Retry</button>}
         </div>
       )}
-      {notice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{notice}</p>}
+      {notice && <p role="status" className="mt-4 shrink-0 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{notice}</p>}
 
-      {draft && (
-        <form onSubmit={save} className="mt-4 rounded-xl border border-[#132337]/12 bg-[#f7f9fc] p-4 sm:p-5">
+      {isCalendar && calendar && (
+        <>
+          {!draft && (calendar.institutional === "unavailable" || calendar.schedulesUnavailable) && (
+            <div className="mt-3 shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+              {calendar.schedulesUnavailable && <p>Admissions and Course Faculty dates are currently unavailable. Try refreshing.</p>}
+              {calendar.institutional === "unavailable" && <p>Institutional entries are currently unavailable. Try refreshing.</p>}
+            </div>
+          )}
+          <SchoolCalendar
+            events={[...calendar.events, ...institutionalCalendarEvents(data?.records ?? [])]}
+            hidden={Boolean(draft)}
+            refreshing={refreshing}
+            onRefresh={() => { setRefreshing(true); setLoadError(""); setAttempt((count) => count + 1); }}
+            onEdit={(id) => {
+              const record = data?.records.find((item) => item.id === id);
+              if (record) openEditor(record);
+            }}
+          />
+        </>
+      )}
+
+      {draft && data && (
+        <form onSubmit={save} className="mt-4 min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-[#132337]/12 bg-[#f7f9fc] p-4 sm:p-5">
           <h3 tabIndex={-1} ref={formTitle} className="scroll-mt-24 text-base font-semibold focus:outline-none">
             {draft.recordId ? "Edit" : "Add"} {config.singular}
           </h3>
@@ -259,6 +300,7 @@ function DirectoryWorkspace({
               const id = `school-field-${key}`;
               const value = draft.values[key];
               const readOnly = Boolean(draft.recordId && field.createOnly);
+              const canAddCollege = resource === "programs" && key === "college" && !draft.recordId;
               const choices = kind === "boolean" ? [
                 { value: "true", label: resource === "programs" ? "Published" : "Active" },
                 { value: "false", label: resource === "programs" ? "Hidden" : "Inactive" },
@@ -269,10 +311,35 @@ function DirectoryWorkspace({
                 <div key={key} className={kind === "textarea" ? "sm:col-span-2" : ""}>
                   <label htmlFor={id} className="mb-1.5 block text-sm font-medium">{label}{required && " *"}</label>
                   {choices ? (
-                    <select id={id} className={control} value={value} required={required} onChange={(event) => setValue(field, event.target.value)}>
-                      {!field.initial && <option value="">{required ? "Select an option" : "None"}</option>}
-                      {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-                    </select>
+                    <>
+                      <select id={id} className={control}
+                        value={canAddCollege && draft.createCollege ? NEW_COLLEGE : value}
+                        required={required}
+                        onChange={(event) => {
+                          const selected = event.target.value;
+                          if (canAddCollege) {
+                            setDraft((current) => current && {
+                              ...current,
+                              createCollege: selected === NEW_COLLEGE,
+                              values: { ...current.values, college: selected === NEW_COLLEGE ? "" : selected },
+                            });
+                          } else {
+                            setValue(field, selected);
+                          }
+                        }}>
+                        {!field.initial && <option value="">{required ? "Select an option" : "None"}</option>}
+                        {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+                        {canAddCollege && <option value={NEW_COLLEGE}>Add a new college</option>}
+                      </select>
+                      {canAddCollege && draft.createCollege && (
+                        <div className="mt-3">
+                          <label htmlFor="school-new-college" className="mb-1.5 block text-sm font-medium">New college name *</label>
+                          <input id="school-new-college" value={value} className={control} maxLength={160} required
+                            onChange={(event) => setValue(field, event.target.value)} />
+                          <p className="mt-1.5 text-xs text-slate-600">The college is saved when you add its first program.</p>
+                        </div>
+                      )}
+                    </>
                   ) : kind === "textarea" ? (
                     <textarea id={id} className={control} rows={4} maxLength={4000} value={value} required={required} onChange={(event) => setValue(field, event.target.value)} />
                   ) : (
@@ -299,7 +366,7 @@ function DirectoryWorkspace({
 
       {data && isProfile && !draft && (
         profile ? (
-          <dl className="mt-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+          <dl className="mt-5 grid min-h-0 gap-x-6 gap-y-5 overflow-y-auto overscroll-contain sm:grid-cols-2">
             {config.fields.map((field) => (
               <div key={field.key} className={field.kind === "textarea" ? "sm:col-span-2" : ""}>
                 <dt className="text-xs font-medium text-slate-600">{field.label}</dt>
@@ -310,12 +377,12 @@ function DirectoryWorkspace({
         ) : <p className="mt-5 text-sm text-slate-600">The school profile has not been seeded. Apply the migration and retry.</p>
       )}
 
-      {data && !isProfile && (!draft || !draft.recordId) && (
-        <div className="mt-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      {data && !isProfile && !isCalendar && !draft && (
+        <div className="mt-4 flex min-h-0 flex-col overflow-hidden">
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
             <label className="w-full max-w-xs">
               <span className="sr-only">Search {config.label.toLowerCase()}</span>
-              <input type="search" className={control} value={query} onChange={(event) => setQuery(event.target.value)}
+              <input type="search" className={`${control} appearance-none focus-visible:-outline-offset-2`} value={query} onChange={(event) => setQuery(event.target.value)}
                 placeholder={`Search ${config.label.toLowerCase()}`} />
             </label>
             {resource === "programs" && (
@@ -332,9 +399,10 @@ function DirectoryWorkspace({
             <span className="text-xs text-slate-600">{records.length} {records.length === 1 ? "record" : "records"}</span>
           </div>
           {records.length > 0 ? (
-            <div className="overflow-x-auto rounded-lg border border-[#132337]/12">
+            <div role="region" aria-label={`${config.label} table`} tabIndex={0}
+              className="min-h-0 overflow-auto overscroll-contain rounded-lg border border-[#132337]/12 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186]">
               <table className="w-full min-w-[30rem] text-left text-sm">
-                <thead className="bg-[#eef2f6] text-xs text-slate-600">
+                <thead className="sticky top-0 z-10 bg-[#eef2f6] text-xs text-slate-600">
                   <tr>
                     {config.columns.map((key) => (
                       <th key={key} scope="col" className="px-3 py-3 font-semibold">
@@ -361,7 +429,9 @@ function DirectoryWorkspace({
                             View programs
                           </button>
                         ) : (
-                          <button type="button" aria-label={`Edit ${record.name ?? record.academic_year}`}
+                        <button type="button" aria-label={resource === "periods"
+                          ? `Edit ${record.academic_year} ${record.term}`
+                          : `Edit ${record.name}`}
                             onClick={() => openEditor(record)} disabled={saving || needsLogin}
                             className="cursor-pointer rounded-md px-2 py-1 font-semibold text-[#244a70] hover:bg-slate-100 disabled:opacity-50">Edit</button>
                         )}
@@ -386,22 +456,32 @@ function DirectoryWorkspace({
   );
 }
 
-export function SchoolManagement() {
+export function SchoolManagement({ account }: { account: string }) {
   const [resource, setResource] = useState<SchoolResource>("colleges");
   const [programCollege, setProgramCollege] = useState("");
+  const [startCollegeDraft, setStartCollegeDraft] = useState(false);
 
   function selectDirectory(directory: SchoolResource) {
     setProgramCollege("");
+    setStartCollegeDraft(false);
     setResource(directory);
   }
 
   function viewPrograms(college: string) {
     setProgramCollege(college);
+    setStartCollegeDraft(false);
     setResource("programs");
   }
+
+  function addCollege() {
+    setProgramCollege("");
+    setStartCollegeDraft(true);
+    setResource("programs");
+  }
+
   return (
-    <div className="grid min-w-0 gap-4 xl:grid-cols-[12rem_minmax(0,1fr)] xl:items-start">
-      <div className={`${panel} p-3 xl:hidden`}>
+    <div className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden xl:grid xl:grid-cols-[12rem_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:items-start">
+      <div className={`${panel} shrink-0 p-3 xl:hidden`}>
         <label htmlFor="school-directory" className="mb-1.5 block text-xs font-semibold text-slate-600">School Management directory</label>
         <select id="school-directory" className={control} value={resource} onChange={(event) => {
           const value = event.target.value;
@@ -415,7 +495,7 @@ export function SchoolManagement() {
         </select>
       </div>
 
-      <nav aria-label="School Management directories" className={`${panel} hidden space-y-4 p-3 xl:block`}>
+      <nav aria-label="School Management directories" className={`${panel} hidden max-h-full space-y-4 overflow-y-auto overscroll-contain p-3 xl:block`}>
         {GROUPS.map(({ label, items }) => (
           <div key={label}>
             <p className="mb-1.5 px-2 text-xs font-semibold text-slate-600">{label}</p>
@@ -436,8 +516,10 @@ export function SchoolManagement() {
         ))}
       </nav>
 
-      <DirectoryWorkspace key={resource} resource={resource}
-        initialCollege={resource === "programs" ? programCollege : ""} onViewPrograms={viewPrograms} />
+      {resource === "policies" ? <InstitutionalPolicies key={account} /> : <DirectoryWorkspace key={resource} account={account} resource={resource}
+        initialCollege={resource === "programs" ? programCollege : ""}
+        startCollegeDraft={resource === "programs" && startCollegeDraft}
+        onViewPrograms={viewPrograms} onAddCollege={addCollege} />}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { PublicPolicyDocument } from "@/app/components/PublicPolicyDocument";
 
 export default function TermsPage() {
   return (
@@ -38,6 +39,7 @@ export default function TermsPage() {
       </header>
 
       <main className="flex-1 max-w-4xl mx-auto w-full px-4 sm:px-8 py-12">
+        <PublicPolicyDocument document="terms_and_conditions" title="Terms and Conditions">
         <div className="rounded-2xl bg-white border-t-8 border-t-[#132337] border border-[#132337]/10 p-6 sm:p-10 shadow-sm">
           <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
             Legal &amp; Institutional Governance
@@ -171,6 +173,7 @@ export default function TermsPage() {
             </section>
           </div>
         </div>
+        </PublicPolicyDocument>
       </main>
     </div>
   );

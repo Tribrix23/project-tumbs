@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { loadCourseCatalog } from "@/lib/course-catalog";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
-import { getDirectory, isSchoolResource, type SchoolField, type SchoolResource, type SchoolValue } from "@/lib/school-management";
+import { academicPeriodEvents, examCalendarEvents, type CalendarFeed, type ExamCalendarRow } from "@/lib/school-calendar";
+import { getDirectory, isSchoolResource, type SchoolField, type SchoolRecord, type SchoolResource, type SchoolValue } from "@/lib/school-management";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { isPolicyKey, POLICY_COLUMNS, POLICY_MAX_LENGTH, PUBLIC_POLICY_CACHE_TAG } from "@/lib/school-policy-documents";
 
 const noStore = { "Cache-Control": "no-store" };
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const PROGRAM_CODE = /^CRS-[A-Z0-9][A-Z0-9-]{1,35}$/i;
 
-function fail(message: string, status: number) {
-  return NextResponse.json({ error: message }, { status, headers: noStore });
+function fail(message: string, status: number, code?: string) {
+  return NextResponse.json({ error: message, code }, { status, headers: noStore });
 }
 
 async function checkAccess() {
@@ -21,9 +24,20 @@ async function checkAccess() {
   return null;
 }
 
+function isMissingDirectory(error: unknown) {
+  const code = (error as { code?: string } | null)?.code;
+  return code === "42P01" || code === "42703" || code === "PGRST205" || code === "PGRST204";
+}
+
 function databaseFailure(error: unknown, resource: SchoolResource | null) {
   const code = (error as { code?: string } | null)?.code;
-  if (code === "42P01" || code === "42703" || code === "PGRST205" || code === "PGRST204") {
+  if (isMissingDirectory(error)) {
+    if (resource === "policies") {
+      return fail("Run the Institutional Policies SQL in Supabase to save documents.", 503, "POLICY_SETUP_REQUIRED");
+    }
+    if (resource === "periods") {
+      return fail("Run the Academic Periods SQL in Supabase, then retry to start adding terms.", 503, "ACADEMIC_PERIODS_SETUP_REQUIRED");
+    }
     return fail(resource === "programs" || resource === "colleges"
       ? "The existing degree catalog could not be loaded. Check the courses table in Supabase."
       : "Apply the School Management SQL migration in Supabase to enable this directory.", 503);
@@ -34,7 +48,7 @@ function databaseFailure(error: unknown, resource: SchoolResource | null) {
   return fail("School records could not be accessed. Please try again.", 500);
 }
 
-async function listRows(table: string, columns: string, sort: string) {
+async function listRows<T = SchoolRecord>(table: string, columns: string, sort: string): Promise<T[]> {
   const supabase = getSupabaseAdmin();
   const rows = [];
   const size = 250;
@@ -44,8 +58,41 @@ async function listRows(table: string, columns: string, sort: string) {
     const { data, error } = await query.range(start, start + size - 1);
     if (error) throw error;
     rows.push(...(data ?? []));
-    if (!data || data.length < size) return rows as unknown as Record<string, SchoolValue>[];
+    if (!data || data.length < size) return rows as unknown as T[];
   }
+}
+
+async function calendarDirectory() {
+  const config = getDirectory("calendar");
+  const columns = ["id", ...config.fields.map(({ key }) => key)].join(",");
+  const [schedules, courses, entries, periods] = await Promise.allSettled([
+    listRows<ExamCalendarRow>("exam_settings", "id,for_course_faculty,faculty_email,exam_months,exam_sessions,app_dates", "id"),
+    loadCourseCatalog(true),
+    listRows(config.table, columns, config.orderBy),
+    listRows("school_academic_periods", "id,academic_year,term,starts_on,ends_on", "starts_on"),
+  ]);
+  const academicPeriods = periods.status === "fulfilled" ? periods.value : [];
+  const calendar: CalendarFeed = {
+    events: [
+      ...examCalendarEvents(
+        schedules.status === "fulfilled" ? schedules.value : [],
+        courses.status === "fulfilled" ? courses.value : []
+      ),
+      ...academicPeriodEvents(academicPeriods),
+    ],
+    institutional: entries.status === "fulfilled" ? "available"
+      : isMissingDirectory(entries.reason) ? "not-configured" : "unavailable",
+    schedulesUnavailable: schedules.status === "rejected",
+  };
+  return NextResponse.json({
+    calendar,
+    records: entries.status === "fulfilled" ? entries.value : [],
+    options: {
+      periods: academicPeriods.map((period) => ({
+        value: period.id, label: `${period.academic_year} · ${period.term}`,
+      })),
+    },
+  }, { headers: noStore });
 }
 
 function parseField(field: SchoolField, input: unknown): SchoolValue {
@@ -106,6 +153,15 @@ export async function GET(req: Request) {
     if (restricted) return restricted;
     if (!resource) return fail("Choose a School Management directory.", 400);
 
+    if (resource === "calendar") return await calendarDirectory();
+
+    if (resource === "policies") {
+      const { data, error } = await getSupabaseAdmin()
+        .from("school_policy_documents").select(POLICY_COLUMNS).eq("id", "jdjs").maybeSingle();
+      if (error && !isMissingDirectory(error)) throw error;
+      return NextResponse.json({ documents: data ?? {}, storageReady: Boolean(data) }, { headers: noStore });
+    }
+
     if (resource === "colleges" || resource === "programs") {
       const courses = (await loadCourseCatalog(true)).map((course) => ({
         ...course,
@@ -162,6 +218,23 @@ export async function POST(req: Request) {
     const restricted = await checkAccess();
     if (restricted) return restricted;
     if (!resource) return fail("Choose a School Management directory.", 400);
+    if (resource === "policies") {
+      const body = await req.json().catch(() => null);
+      if (!isPolicyKey(body?.document)) return fail("Choose a policy document.", 400);
+      const markdown = typeof body.markdown === "string" ? body.markdown : "";
+      if (!markdown.trim() || markdown.length > POLICY_MAX_LENGTH) {
+        return fail(`Enter policy content between 1 and ${POLICY_MAX_LENGTH.toLocaleString("en-US")} characters.`, 400);
+      }
+      const { data, error } = await getSupabaseAdmin().from("school_policy_documents")
+        .update({ [body.document]: markdown, updated_at: new Date().toISOString() })
+        .eq("id", "jdjs").select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) return fail("Run the Institutional Policies SQL in Supabase to save documents.", 503, "POLICY_SETUP_REQUIRED");
+      if (body.document === "privacy_policy" || body.document === "terms_and_conditions") {
+        revalidateTag(PUBLIC_POLICY_CACHE_TAG, { expire: 0 });
+      }
+      return NextResponse.json({ document: body.document, markdown }, { headers: noStore });
+    }
     const config = getDirectory(resource);
     if (config.readOnly) return fail("Colleges are grouped from the existing degree catalog.", 405);
 
@@ -184,8 +257,12 @@ export async function POST(req: Request) {
       if ((resource === "periods" || resource === "calendar") && String(payload.starts_on) > String(payload.ends_on)) {
         throw new Error("The end date must be on or after the start date.");
       }
-      if (resource === "policies" && payload.status === "Active" && !payload.effective_on) {
-        throw new Error("An active policy requires an effective date.");
+      if (resource === "periods") {
+        const year = String(payload.academic_year).match(/^(?:AY\s+)?(\d{4})\s*[-–—/]\s*(\d{4})$/i);
+        if (!year || Number(year[2]) !== Number(year[1]) + 1) {
+          throw new Error("Enter two consecutive years, such as 2026–2027.");
+        }
+        payload.academic_year = `${year[1]}–${year[2]}`;
       }
     } catch (error) {
       return fail(error instanceof Error ? error.message : "Check the record details.", 400);
