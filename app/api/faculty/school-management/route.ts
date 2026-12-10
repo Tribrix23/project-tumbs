@@ -1,0 +1,219 @@
+import { NextResponse } from "next/server";
+import { loadCourseCatalog } from "@/lib/course-catalog";
+import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
+import { getDirectory, isSchoolResource, type SchoolField, type SchoolResource, type SchoolValue } from "@/lib/school-management";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+
+const noStore = { "Cache-Control": "no-store" };
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const PROGRAM_CODE = /^CRS-[A-Z0-9][A-Z0-9-]{1,35}$/i;
+
+function fail(message: string, status: number) {
+  return NextResponse.json({ error: message }, { status, headers: noStore });
+}
+
+async function checkAccess() {
+  const user = await getFacultySession();
+  if (!user) return fail("Sign in again as a Super Administrator to manage school records.", 401);
+  if (!isSuperAdministrator(user.role) || user.must_change_password) {
+    return fail("School Management requires an active Super Administrator account with a personal password.", 403);
+  }
+  return null;
+}
+
+function databaseFailure(error: unknown, resource: SchoolResource | null) {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "42P01" || code === "42703" || code === "PGRST205" || code === "PGRST204") {
+    return fail(resource === "programs" || resource === "colleges"
+      ? "The existing degree catalog could not be loaded. Check the courses table in Supabase."
+      : "Apply the School Management SQL migration in Supabase to enable this directory.", 503);
+  }
+  if (code === "23505") return fail("A record with that name, code, or combination already exists.", 409);
+  if (code === "23503") return fail("The change conflicts with a linked record. Check the selected college, building, room, or academic period.", 409);
+  if (code === "23514") return fail("Check the dates, status, and required relationships before saving.", 400);
+  return fail("School records could not be accessed. Please try again.", 500);
+}
+
+async function listRows(table: string, columns: string, sort: string) {
+  const supabase = getSupabaseAdmin();
+  const rows = [];
+  const size = 250;
+  for (let start = 0; ; start += size) {
+    const query = supabase.from(table).select(columns).order(sort);
+    if (sort !== "id") query.order("id");
+    const { data, error } = await query.range(start, start + size - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < size) return rows as unknown as Record<string, SchoolValue>[];
+  }
+}
+
+function parseField(field: SchoolField, input: unknown): SchoolValue {
+  if (typeof input !== "string" && input !== undefined && input !== null) {
+    throw new Error(`${field.label} has an invalid value.`);
+  }
+  const value = typeof input === "string" ? input.trim() : "";
+  if (!value) {
+    if (field.required) throw new Error(`${field.label} is required.`);
+    return null;
+  }
+  if (value.length > (field.kind === "textarea" ? 4000 : field.kind === "email" || field.kind === "url" ? 254 : 160)) {
+    throw new Error(`${field.label} is too long.`);
+  }
+
+  switch (field.kind) {
+    case "boolean":
+      if (value !== "true" && value !== "false") throw new Error(`Choose a valid ${field.label.toLowerCase()}.`);
+      return value === "true";
+    case "number":
+      if (!/^\d+$/.test(value) || Number(value) > 1000000) throw new Error(`${field.label} must be a whole number from 0 to 1,000,000.`);
+      return Number(value);
+    case "choice":
+      if (!field.choices?.includes(value)) throw new Error(`Choose a valid ${field.label.toLowerCase()}.`);
+      return value;
+    case "email":
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new Error("Enter a valid email address.");
+      return value.toLowerCase();
+    case "url":
+      if (!URL.canParse(value) || !["http:", "https:"].includes(new URL(value).protocol)) {
+        throw new Error("Enter a valid website URL beginning with https:// or http://.");
+      }
+      return value;
+    case "date": {
+      const date = new Date(`${value}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+        throw new Error(`Enter a valid ${field.label.toLowerCase()}.`);
+      }
+      return value;
+    }
+    case "reference":
+      if (field.reference !== "colleges" && !UUID.test(value)) throw new Error(`Choose a valid ${field.label.toLowerCase()}.`);
+      return value;
+    default:
+      return value;
+  }
+}
+
+function requestResource(req: Request) {
+  const resource = new URL(req.url).searchParams.get("resource") ?? "";
+  return isSchoolResource(resource) ? resource : null;
+}
+
+export async function GET(req: Request) {
+  const resource = requestResource(req);
+  try {
+    const restricted = await checkAccess();
+    if (restricted) return restricted;
+    if (!resource) return fail("Choose a School Management directory.", 400);
+
+    if (resource === "colleges" || resource === "programs") {
+      const courses = (await loadCourseCatalog(true)).map((course) => ({
+        ...course,
+        college: course.college?.trim() || null,
+      }));
+      const rollups = new Map<string, { id: string; name: string; program_count: number; published_count: number }>();
+      for (const course of courses) {
+        if (!course.college) continue;
+        const college = rollups.get(course.college) ?? {
+          id: course.college, name: course.college, program_count: 0, published_count: 0,
+        };
+        college.program_count += 1;
+        if (course.is_active) college.published_count += 1;
+        rollups.set(course.college, college);
+      }
+      const colleges = [...rollups.values()].sort((a, b) => a.name.localeCompare(b.name));
+      return NextResponse.json({
+        records: resource === "colleges" ? colleges : courses.sort((a, b) => a.name.localeCompare(b.name)),
+        options: { colleges: colleges.map(({ name }) => ({ label: name, value: name })) },
+      }, { headers: noStore });
+    }
+
+    const config = getDirectory(resource);
+    const references = new Set(config.fields.map((field) => field.reference));
+    const columns = [...new Set(["id", ...config.fields.map(({ key }) => key)])].join(",");
+    const [records, buildings, periods, rooms] = await Promise.all([
+      listRows(config.table, columns, config.orderBy),
+      references.has("buildings") ? listRows("school_buildings", "id,name", "name") : [],
+      references.has("periods") ? listRows("school_academic_periods", "id,academic_year,term,starts_on", "starts_on") : [],
+      references.has("rooms") ? listRows("school_rooms", "id,name,code", "name") : [],
+    ]);
+    return NextResponse.json({
+      records,
+      options: {
+        buildings: buildings.map((row) => ({ value: row.id, label: row.name })),
+        periods: periods.map((row) => ({ value: row.id, label: `${row.academic_year} · ${row.term}` })),
+        rooms: rooms.map((row) => ({ value: row.id, label: `${row.code} · ${row.name}` })),
+      },
+    }, { headers: noStore });
+  } catch (error) {
+    return databaseFailure(error, resource);
+  }
+}
+
+function validRecordId(resource: SchoolResource, id: string) {
+  if (resource === "profile") return id === "jdjs";
+  if (resource === "programs") return id.trim().length > 0 && id.length <= 160;
+  return UUID.test(id);
+}
+
+export async function POST(req: Request) {
+  const resource = requestResource(req);
+  try {
+    const restricted = await checkAccess();
+    if (restricted) return restricted;
+    if (!resource) return fail("Choose a School Management directory.", 400);
+    const config = getDirectory(resource);
+    if (config.readOnly) return fail("Colleges are grouped from the existing degree catalog.", 405);
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || !body.values || typeof body.values !== "object" || Array.isArray(body.values)) {
+      return fail("Enter valid record details.", 400);
+    }
+    if (body.recordId !== undefined && (typeof body.recordId !== "string" || !validRecordId(resource, body.recordId))) {
+      return fail("Invalid record identifier.", 400);
+    }
+    const recordId: string | undefined = resource === "profile" ? "jdjs" : body.recordId;
+    const payload: Record<string, SchoolValue> = {};
+    try {
+      for (const field of config.fields) {
+        if (!recordId || !field.createOnly) payload[field.key] = parseField(field, body.values[field.key]);
+      }
+      if (resource === "programs" && !recordId && !PROGRAM_CODE.test(String(payload.id))) {
+        throw new Error("Use a program code beginning with CRS-, such as CRS-BSIS.");
+      }
+      if ((resource === "periods" || resource === "calendar") && String(payload.starts_on) > String(payload.ends_on)) {
+        throw new Error("The end date must be on or after the start date.");
+      }
+      if (resource === "policies" && payload.status === "Active" && !payload.effective_on) {
+        throw new Error("An active policy requires an effective date.");
+      }
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : "Check the record details.", 400);
+    }
+
+    const supabase = getSupabaseAdmin();
+    if (resource === "programs") {
+      const normalize = (name: string) => name.trim().replace(/\s+/g, " ");
+      const name = normalize(String(payload.college));
+      const catalog = await loadCourseCatalog(true);
+      const existing = catalog.find(({ college }) => college && normalize(college).toLowerCase() === name.toLowerCase());
+      if (existing?.college) {
+        payload.college = existing.college;
+      } else if (!recordId && body.createCollege === true) {
+        payload.college = name;
+      } else {
+        return fail("Choose a college from the existing degree catalog.", 400);
+      }
+    }
+
+    const directory = supabase.from(config.table);
+    const query = recordId ? directory.update(payload).eq("id", recordId) : directory.insert(payload);
+    const fields = [...new Set(["id", ...config.fields.map(({ key }) => key)])].join(",");
+    const { data, error } = await query.select(fields).maybeSingle();
+    if (error) throw error;
+    if (!data) return fail("This record no longer exists. Refresh the directory and try again.", 404);
+    return NextResponse.json({ record: data }, { status: recordId ? 200 : 201, headers: noStore });
+  } catch (error) {
+    return databaseFailure(error, resource);
+  }
+}

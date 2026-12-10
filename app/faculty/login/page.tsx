@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PasswordInput } from "@/app/components/PasswordInput";
+import { clearSchoolCatalogCache } from "@/lib/school-catalog-cache";
 
 export default function FacultyLoginPage() {
   const { navigateTo } = useNavigationLoader();
@@ -73,6 +74,7 @@ export default function FacultyLoginPage() {
         return;
       }
 
+      clearSchoolCatalogCache();
       sessionStorage.setItem("jdjs_faculty", JSON.stringify(json.faculty));
       navigateTo("/faculty/dashboard", "Opening Faculty Admin Portal...");
     } catch {

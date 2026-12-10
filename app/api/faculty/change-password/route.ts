@@ -1,27 +1,24 @@
 import { NextResponse } from "next/server";
 import { evaluatePassword } from "@/lib/password-rules";
 import { getSupabaseAdmin, hashPassword } from "@/lib/supabase-admin";
+import { getFacultySession, setFacultySession } from "@/lib/faculty-session";
 
 export async function POST(req: Request) {
   try {
+    const faculty = await getFacultySession();
+    if (!faculty) {
+      return NextResponse.json({ error: "Sign in again to change your password." }, { status: 401 });
+    }
+    if (!faculty.must_change_password) {
+      return NextResponse.json({ error: "This account has already changed its temporary password." }, { status: 409 });
+    }
     const body = (await req.json()) as {
-      id?: string;
-      email?: string;
       newPassword?: string;
       confirmPassword?: string;
     };
 
-    const id = (body.id ?? "").trim();
-    const email = (body.email ?? "").trim().toLowerCase();
     const newPassword = body.newPassword ?? "";
     const confirmPassword = body.confirmPassword ?? "";
-
-    if (!id && !email) {
-      return NextResponse.json(
-        { error: "Faculty account identifier is required." },
-        { status: 400 }
-      );
-    }
 
     const checks = evaluatePassword(newPassword);
     if (!checks.isValid) {
@@ -41,27 +38,29 @@ export async function POST(req: Request) {
       );
     }
 
-    const supabase = getSupabaseAdmin();
-    let query = supabase
+    const passwordHash = hashPassword(newPassword);
+    const { data, error } = await getSupabaseAdmin()
       .from("faculty_users")
       .update({
-        password_hash: hashPassword(newPassword),
+        password_hash: passwordHash,
         must_change_password: false,
         updated_at: new Date().toISOString(),
-      });
-
-    if (id) {
-      query = query.eq("id", id);
-    } else {
-      query = query.eq("email", email);
-    }
-
-    const { error } = await query;
+      })
+      .eq("id", faculty.id)
+      .eq("password_hash", faculty.password_hash)
+      .eq("must_change_password", true)
+      .select("id")
+      .maybeSingle();
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true });
+    if (!data) {
+      return NextResponse.json({ error: "Sign in again before updating your password." }, { status: 409 });
+    }
+    const response = NextResponse.json({ ok: true });
+    setFacultySession(response, faculty.id, passwordHash);
+    return response;
   } catch (err) {
     return NextResponse.json(
       {

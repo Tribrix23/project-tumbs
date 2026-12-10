@@ -7,16 +7,16 @@ import {
   DEFAULT_EXAM_MONTHS,
   DEFAULT_EXAM_SESSIONS,
   HARDCODED_APPLICANTS,
-  HARDCODED_FACULTY,
   type ExamMonth,
   type ExamSessionConfig,
-  type HardcodedFaculty,
 } from "@/lib/db";
 import {
   NotificationBell,
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
+import { SuperAdministratorDashboard } from "./components/SuperAdministratorDashboard";
+import { clearSchoolCatalogCache } from "@/lib/school-catalog-cache";
 import { TestPreviewRunner } from "./components/TestPreviewRunner";
 import {
   computeAutoReleaseDateFromMonths,
@@ -27,9 +27,14 @@ import {
 import { evaluatePassword } from "@/lib/password-rules";
 import { PasswordInput } from "@/app/components/PasswordInput";
 
-interface FacultySession extends HardcodedFaculty {
+interface FacultySession {
   id?: string;
+  email: string;
+  firstName?: string;
+  lastName?: string;
   fullName?: string;
+  title?: string;
+  department?: string;
   role?: string;
   mustChangePassword?: boolean;
   courseFaculty?: boolean;
@@ -94,6 +99,7 @@ interface SharedApplicant {
   program: string;
   status: string;
   credentialsSubmitted?: boolean;
+  hasCourseSignature?: boolean;
   addressInfo?: {
     currentAddress?: Record<string, string>;
     permanentAddress?: Record<string, string>;
@@ -120,22 +126,356 @@ function formatFacAddress(addr?: Record<string, string> | null): string {
 
 export default function FacultyDashboardPage() {
   const router = useRouter();
-  const [faculty, setFaculty] = useState<FacultySession>(
-    HARDCODED_FACULTY[0]
-  );
-  const isCourseFaculty =
-    faculty.courseFaculty === true || faculty.role === "Course Faculty";
+  const [faculty, setFaculty] = useState<FacultySession | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [pwChangeError, setPwChangeError] = useState("");
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const raw = sessionStorage.getItem("jdjs_faculty");
+        const session = raw ? (JSON.parse(raw) as FacultySession | null) : null;
+        if (typeof session?.email === "string" && session.email.trim()) {
+          setFaculty(session);
+          return;
+        }
+        sessionStorage.removeItem("jdjs_faculty");
+      } catch {
+        // An invalid session requires signing in again.
+      }
+      router.replace("/faculty/login");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [router]);
+
+  if (!faculty) return null;
+
+  const role = typeof faculty.role === "string" ? faculty.role.trim().toLowerCase() : "";
+  const isSuperAdministrator =
+    role === "super administrator" || role === "super admin" || role === "superadmin";
+  const portalName = isSuperAdministrator
+    ? "Super Administrator Portal"
+    : "Admission Faculty Portal";
+  const displayName =
+    faculty.fullName ||
+    [faculty.firstName, faculty.lastName].filter(Boolean).join(" ") ||
+    faculty.email;
+  const requestLogout = () => setShowLogoutConfirm(true);
+
+  const confirmLogout = async () => {
+    setShowLogoutConfirm(false);
+    sessionStorage.removeItem("jdjs_faculty");
+    clearSchoolCatalogCache();
+    setFaculty(null);
+    try {
+      await fetch("/api/faculty/logout", { method: "POST", keepalive: true });
+    } catch {
+      // Clear the local session even if the server cannot be reached.
+    } finally {
+      router.replace("/");
+    }
+  };
+
+  const handleMandatoryPasswordChange = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isChangingPassword) return;
+    setPwChangeError("");
+    const checks = evaluatePassword(newPassword);
+    if (!checks.isValid) {
+      setPwChangeError(
+        "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwChangeError("Passwords do not match.");
+      return;
+    }
+    setIsChangingPassword(true);
+    try {
+      const res = await fetch("/api/faculty/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          newPassword,
+          confirmPassword: confirmNewPassword,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.status === 401) {
+        sessionStorage.removeItem("jdjs_faculty");
+        clearSchoolCatalogCache();
+        setFaculty(null);
+        router.replace("/faculty/login");
+        return;
+      }
+      if (!res.ok) {
+        setPwChangeError(json.error || "Unable to change password.");
+        setIsChangingPassword(false);
+        return;
+      }
+      const updated = { ...faculty, mustChangePassword: false };
+      setFaculty(updated);
+      sessionStorage.setItem("jdjs_faculty", JSON.stringify(updated));
+      setNewPassword("");
+      setConfirmNewPassword("");
+    } catch {
+      setPwChangeError("Network error while updating password.");
+    } finally {
+      setIsChangingPassword(false);
+    }
+  };
+
+  return (
+    <>
+      {/* Mandatory First-Login Password Change Modal (no X / dismiss button) */}
+      {faculty.mustChangePassword && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/80 backdrop-blur-xs px-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-7 shadow-2xl border border-[#d4a037]/40">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#d4a037]">
+              Security Requirement
+            </p>
+            <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+              Change Your Password
+            </h2>
+            <p className="mt-1.5 text-xs text-[#132337]/75 leading-relaxed">
+              For security, please set a new personal password before accessing
+              the {portalName}.
+            </p>
+
+            {pwChangeError && (
+              <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                {pwChangeError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleMandatoryPasswordChange}
+              className="mt-5 space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-[#132337] mb-1">
+                  * New Password
+                </label>
+                <PasswordInput
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="8+ chars, A-z, 0-9, symbol"
+                  className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                    newPassword.length > 0
+                      ? evaluatePassword(newPassword).isValid
+                        ? "border-emerald-500 focus:border-emerald-600"
+                        : "border-amber-400 focus:border-amber-500"
+                      : "border-[#132337]/20 focus:border-[#132337]"
+                  }`}
+                />
+
+                {newPassword.length > 0 &&
+                  (() => {
+                    const pwChecks = evaluatePassword(newPassword);
+                    const score = [
+                      pwChecks.minLength,
+                      pwChecks.hasUpper,
+                      pwChecks.hasLower,
+                      pwChecks.hasNumber,
+                      pwChecks.hasSpecial,
+                    ].filter(Boolean).length;
+                    const strengthMeta =
+                      score <= 2
+                        ? {
+                            label: "Weak",
+                            barColor: "bg-red-500",
+                            textColor: "text-red-600",
+                          }
+                        : score === 3
+                          ? {
+                              label: "Fair",
+                              barColor: "bg-amber-500",
+                              textColor: "text-amber-600",
+                            }
+                          : score === 4
+                            ? {
+                                label: "Good",
+                                barColor: "bg-sky-500",
+                                textColor: "text-sky-600",
+                              }
+                            : {
+                                label: "Strong",
+                                barColor: "bg-emerald-500",
+                                textColor: "text-emerald-700",
+                              };
+                    return (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="grid flex-1 grid-cols-5 gap-1">
+                            {[1, 2, 3, 4, 5].map((step) => (
+                              <div
+                                key={step}
+                                className={`h-1.5 rounded-full transition-colors ${
+                                  score >= step
+                                    ? strengthMeta.barColor
+                                    : "bg-[#132337]/10"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold ${strengthMeta.textColor}`}
+                          >
+                            {strengthMeta.label}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
+                          <span
+                            className={
+                              pwChecks.minLength
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.minLength ? "✓" : "•"} 8+ characters
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasUpper
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasUpper ? "✓" : "•"} Uppercase (A–Z)
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasLower
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasLower ? "✓" : "•"} Lowercase (a–z)
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasNumber
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasNumber ? "✓" : "•"} Number (0–9)
+                          </span>
+                          <span
+                            className={
+                              pwChecks.hasSpecial
+                                ? "text-emerald-700 font-medium"
+                                : "text-[#132337]/55"
+                            }
+                          >
+                            {pwChecks.hasSpecial ? "✓" : "•"} Special character
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#132337] mb-1">
+                  * Confirm Password
+                </label>
+                <PasswordInput
+                  required
+                  minLength={8}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                    confirmNewPassword.length > 0
+                      ? confirmNewPassword === newPassword
+                        ? "border-emerald-500 focus:border-emerald-600"
+                        : "border-red-400 focus:border-red-500"
+                      : "border-[#132337]/20 focus:border-[#132337]"
+                  }`}
+                />
+                {confirmNewPassword.length > 0 &&
+                  confirmNewPassword !== newPassword && (
+                    <p className="mt-1 text-[11px] text-red-600">
+                      Passwords do not match.
+                    </p>
+                  )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={
+                  isChangingPassword ||
+                  !evaluatePassword(newPassword).isValid ||
+                  newPassword !== confirmNewPassword
+                }
+                className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+              >
+                {isChangingPassword
+                  ? "Updating Password..."
+                  : "Save New Password & Continue"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+      {!faculty.mustChangePassword &&
+        (isSuperAdministrator ? (
+          <SuperAdministratorDashboard name={displayName} account={faculty.id || faculty.email} onLogout={requestLogout} />
+        ) : (
+          <AdmissionsDashboard faculty={faculty} onLogout={requestLogout} />
+        ))}
+      {/* Confirm Logout Modal */}
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15">
+            <h2 className="font-serif text-xl font-semibold text-[#132337]">
+              Confirm Logout
+            </h2>
+            <p className="mt-2 text-xs sm:text-sm text-[#132337]/75 leading-relaxed">
+              Are you sure you want to log out of the {portalName}?
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogout}
+                className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Confirm Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AdmissionsDashboard({ faculty, onLogout }: {
+  faculty: FacultySession;
+  onLogout: () => void;
+}) {
+  const isCourseFaculty =
+    faculty.courseFaculty === true || faculty.role === "Course Faculty";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
     "exam-dates" | "applicants" | "admission-test" | "course-exams"
   >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchingApplicants, setIsSearchingApplicants] = useState(false);
-  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Exam schedule & sessions state
   const [examMonths, setExamMonths] =
@@ -222,23 +562,9 @@ export default function FacultyDashboardPage() {
 
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {
-      const rawFac = sessionStorage.getItem("jdjs_faculty");
-      let facIsCourse = false;
-      let facEmail = "";
-      let facCourseId = "";
-      if (rawFac) {
-        try {
-          const parsedFac = JSON.parse(rawFac) as FacultySession;
-          setFaculty(parsedFac);
-          facIsCourse =
-            parsedFac.courseFaculty === true ||
-            parsedFac.role === "Course Faculty";
-          facEmail = (parsedFac.email ?? "").trim().toLowerCase();
-          facCourseId = (parsedFac.courseId ?? "").trim();
-        } catch {
-          // fallback
-        }
-      }
+      const facIsCourse = isCourseFaculty;
+      const facEmail = faculty.email.trim().toLowerCase();
+      const facCourseId = (faculty.courseId ?? "").trim();
       const courseStorageSuffix = facEmail ? `_${facEmail}` : "";
       const monthsStorageKey = facIsCourse
         ? `jdjs_course_faculty_exam_months${courseStorageSuffix}`
@@ -572,7 +898,7 @@ export default function FacultyDashboardPage() {
         });
     });
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [faculty.courseId, faculty.email, isCourseFaculty]);
 
   const autoShiftedExamRef = useRef(false);
   useEffect(() => {
@@ -1102,12 +1428,6 @@ export default function FacultyDashboardPage() {
     }
   };
 
-  const confirmLogout = () => {
-    setShowLogoutConfirm(false);
-    sessionStorage.removeItem("jdjs_faculty");
-    router.push("/");
-  };
-
   const saveCourseFacultyDeadline = async (nextIso: string) => {
     setIsSavingCourseDeadline(true);
     setCourseDeadlineSaved(false);
@@ -1160,278 +1480,8 @@ export default function FacultyDashboardPage() {
     (_, i) => i + 1
   );
 
-  const handleMandatoryPasswordChange = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (isChangingPassword) return;
-    setPwChangeError("");
-    const checks = evaluatePassword(newPassword);
-    if (!checks.isValid) {
-      setPwChangeError(
-        "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
-      );
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setPwChangeError("Passwords do not match.");
-      return;
-    }
-    setIsChangingPassword(true);
-    try {
-      const res = await fetch("/api/faculty/change-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: faculty.id,
-          email: faculty.email,
-          newPassword,
-          confirmPassword: confirmNewPassword,
-        }),
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setPwChangeError(json.error || "Unable to change password.");
-        setIsChangingPassword(false);
-        return;
-      }
-      const updated = { ...faculty, mustChangePassword: false };
-      setFaculty(updated);
-      sessionStorage.setItem("jdjs_faculty", JSON.stringify(updated));
-      setNewPassword("");
-      setConfirmNewPassword("");
-    } catch {
-      setPwChangeError("Network error while updating password.");
-    } finally {
-      setIsChangingPassword(false);
-    }
-  };
-
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
-      {/* Mandatory First-Login Password Change Modal (no X / dismiss button) */}
-      {faculty.mustChangePassword && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/80 backdrop-blur-xs px-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-7 shadow-2xl border border-[#d4a037]/40">
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#d4a037]">
-              Security Requirement
-            </p>
-            <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
-              Change Your Password
-            </h2>
-            <p className="mt-1.5 text-xs text-[#132337]/75 leading-relaxed">
-              For security, please set a new personal password before accessing
-              the Admission Faculty Portal.
-            </p>
-
-            {pwChangeError && (
-              <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
-                {pwChangeError}
-              </div>
-            )}
-
-            <form
-              onSubmit={handleMandatoryPasswordChange}
-              className="mt-5 space-y-4"
-            >
-              <div>
-                <label className="block text-xs font-semibold text-[#132337] mb-1">
-                  * New Password
-                </label>
-                <PasswordInput
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="8+ chars, A-z, 0-9, symbol"
-                  className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
-                    newPassword.length > 0
-                      ? evaluatePassword(newPassword).isValid
-                        ? "border-emerald-500 focus:border-emerald-600"
-                        : "border-amber-400 focus:border-amber-500"
-                      : "border-[#132337]/20 focus:border-[#132337]"
-                  }`}
-                />
-
-                {newPassword.length > 0 &&
-                  (() => {
-                    const pwChecks = evaluatePassword(newPassword);
-                    const score = [
-                      pwChecks.minLength,
-                      pwChecks.hasUpper,
-                      pwChecks.hasLower,
-                      pwChecks.hasNumber,
-                      pwChecks.hasSpecial,
-                    ].filter(Boolean).length;
-                    const strengthMeta =
-                      score <= 2
-                        ? {
-                            label: "Weak",
-                            barColor: "bg-red-500",
-                            textColor: "text-red-600",
-                          }
-                        : score === 3
-                          ? {
-                              label: "Fair",
-                              barColor: "bg-amber-500",
-                              textColor: "text-amber-600",
-                            }
-                          : score === 4
-                            ? {
-                                label: "Good",
-                                barColor: "bg-sky-500",
-                                textColor: "text-sky-600",
-                              }
-                            : {
-                                label: "Strong",
-                                barColor: "bg-emerald-500",
-                                textColor: "text-emerald-700",
-                              };
-                    return (
-                      <div className="mt-2 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="grid flex-1 grid-cols-5 gap-1">
-                            {[1, 2, 3, 4, 5].map((step) => (
-                              <div
-                                key={step}
-                                className={`h-1.5 rounded-full transition-colors ${
-                                  score >= step
-                                    ? strengthMeta.barColor
-                                    : "bg-[#132337]/10"
-                                }`}
-                              />
-                            ))}
-                          </div>
-                          <span
-                            className={`text-[11px] font-bold ${strengthMeta.textColor}`}
-                          >
-                            {strengthMeta.label}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
-                          <span
-                            className={
-                              pwChecks.minLength
-                                ? "text-emerald-700 font-medium"
-                                : "text-[#132337]/55"
-                            }
-                          >
-                            {pwChecks.minLength ? "✓" : "•"} 8+ characters
-                          </span>
-                          <span
-                            className={
-                              pwChecks.hasUpper
-                                ? "text-emerald-700 font-medium"
-                                : "text-[#132337]/55"
-                            }
-                          >
-                            {pwChecks.hasUpper ? "✓" : "•"} Uppercase (A–Z)
-                          </span>
-                          <span
-                            className={
-                              pwChecks.hasLower
-                                ? "text-emerald-700 font-medium"
-                                : "text-[#132337]/55"
-                            }
-                          >
-                            {pwChecks.hasLower ? "✓" : "•"} Lowercase (a–z)
-                          </span>
-                          <span
-                            className={
-                              pwChecks.hasNumber
-                                ? "text-emerald-700 font-medium"
-                                : "text-[#132337]/55"
-                            }
-                          >
-                            {pwChecks.hasNumber ? "✓" : "•"} Number (0–9)
-                          </span>
-                          <span
-                            className={
-                              pwChecks.hasSpecial
-                                ? "text-emerald-700 font-medium"
-                                : "text-[#132337]/55"
-                            }
-                          >
-                            {pwChecks.hasSpecial ? "✓" : "•"} Special character
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })()}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#132337] mb-1">
-                  * Confirm Password
-                </label>
-                <PasswordInput
-                  required
-                  minLength={8}
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  placeholder="Re-enter your new password"
-                  className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
-                    confirmNewPassword.length > 0
-                      ? confirmNewPassword === newPassword
-                        ? "border-emerald-500 focus:border-emerald-600"
-                        : "border-red-400 focus:border-red-500"
-                      : "border-[#132337]/20 focus:border-[#132337]"
-                  }`}
-                />
-                {confirmNewPassword.length > 0 &&
-                  confirmNewPassword !== newPassword && (
-                    <p className="mt-1 text-[11px] text-red-600">
-                      Passwords do not match.
-                    </p>
-                  )}
-              </div>
-
-              <button
-                type="submit"
-                disabled={
-                  isChangingPassword ||
-                  !evaluatePassword(newPassword).isValid ||
-                  newPassword !== confirmNewPassword
-                }
-                className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
-              >
-                {isChangingPassword
-                  ? "Updating Password..."
-                  : "Save New Password & Continue"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Confirm Logout Modal */}
-      {showLogoutConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-[#132337]/15">
-            <h2 className="font-serif text-xl font-semibold text-[#132337]">
-              Confirm Logout
-            </h2>
-            <p className="mt-2 text-xs sm:text-sm text-[#132337]/75 leading-relaxed">
-              Are you sure you want to log out of the Admission Faculty Portal?
-            </p>
-            <div className="mt-6 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowLogoutConfirm(false)}
-                className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmLogout}
-                className="rounded-md bg-[#132337] hover:bg-[#0c1826] text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                Confirm Logout
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Enlarged Document Image / PDF Pop-up Modal */}
       {zoomedDocPreview && (
         <div
@@ -1660,14 +1710,11 @@ export default function FacultyDashboardPage() {
               <>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#132337]/10">
               <div className="flex items-center gap-4">
-                {(selectedApplicant as SharedApplicant & { coursePhotoUrl?: string | null }).coursePhotoUrl ? (
+                {selectedApplicant.documents?.idPhoto?.url ? (
                   <img
-                    src={
-                      (selectedApplicant as SharedApplicant & { coursePhotoUrl?: string | null })
-                        .coursePhotoUrl!
-                    }
+                    src={selectedApplicant.documents.idPhoto.url}
                     alt={`${selectedApplicant.firstName} ${selectedApplicant.lastName}`}
-                    className="h-16 w-16 rounded-xl object-fill border border-[#132337]/15 shrink-0"
+                    className="h-16 w-16 rounded-xl object-cover border border-[#132337]/15 shrink-0"
                   />
                 ) : (
                   <div className="h-16 w-16 rounded-xl bg-[#132337] text-[#d4a037] font-serif text-2xl font-bold flex items-center justify-center shrink-0">
@@ -2044,7 +2091,7 @@ export default function FacultyDashboardPage() {
                     </div>
                   );
                 })}
-                {(selectedApplicant as SharedApplicant & { hasCourseSignature?: boolean }).hasCourseSignature && (
+                {selectedApplicant.hasCourseSignature && (
                   <div
                     aria-disabled="true"
                     className="rounded-xl border border-[#132337]/15 bg-slate-50 p-3.5 flex items-center justify-between gap-3 cursor-not-allowed select-none opacity-85"
@@ -2289,7 +2336,7 @@ export default function FacultyDashboardPage() {
         <div className="p-4 border-t border-white/10 w-full lg:w-72">
           <button
             type="button"
-            onClick={() => setShowLogoutConfirm(true)}
+            onClick={onLogout}
             className="w-full rounded-lg border border-white/20 py-2 text-xs font-semibold text-white hover:bg-white hover:text-[#132337] transition-colors cursor-pointer"
           >
             Log Out
@@ -2816,7 +2863,7 @@ export default function FacultyDashboardPage() {
                     {isCourseFaculty && (
                       <div>
                         <label className="block text-xs font-semibold mb-1">
-                          Requirement Submission Deadline (Photo &amp; Signature)
+                          Signature Submission Deadline
                         </label>
                         <input
                           type="date"
@@ -3196,25 +3243,6 @@ export default function FacultyDashboardPage() {
                     </div>
                   );
                 })}
-                {(selectedApplicant as SharedApplicant & { hasCourseSignature?: boolean }).hasCourseSignature && (
-                  <div
-                    aria-disabled="true"
-                    className="rounded-xl border border-[#132337]/15 bg-slate-50 p-3.5 flex items-center justify-between gap-3 cursor-not-allowed select-none opacity-85"
-                  >
-                    <div>
-                      <p className="text-xs sm:text-sm font-semibold text-[#132337]">
-                        Applicant E-Signature
-                      </p>
-                      <p className="text-[11px] text-[#132337]/65">
-                        Student signature submitted — confidential (cannot be
-                        opened or viewed)
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-[#132337]/10 text-[#132337]/75 px-3 py-1 text-[11px] font-semibold shrink-0">
-                      Confidential
-                    </span>
-                  </div>
-                )}
               </div>
             </section>
           )}
@@ -3240,6 +3268,7 @@ export default function FacultyDashboardPage() {
                 </div>
                 <TestPreviewRunner
                   test={previewCourseTest}
+                  mode="review"
                   onSubmitResponse={() => {}}
                   onExitPreview={() => setPreviewCourseTest(null)}
                 />

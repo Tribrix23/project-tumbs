@@ -143,6 +143,50 @@ interface SavedCredentials {
   submittedAt?: string;
 }
 
+type ApplicationDates = { start?: string; end?: string };
+
+interface DashboardDisplayCache {
+  owner: string;
+  avatar?: { url: string; dataUrl?: string } | null;
+  appDates?: ApplicationDates | null;
+}
+
+const DASHBOARD_DISPLAY_CACHE_KEY = "jdjs_dashboard_display";
+const AVATAR_THUMBNAIL_SIZE = 96;
+
+function readDisplayCache(owner: string): DashboardDisplayCache {
+  try {
+    const raw = sessionStorage.getItem(DASHBOARD_DISPLAY_CACHE_KEY);
+    const cache = raw ? (JSON.parse(raw) as DashboardDisplayCache | null) : null;
+    if (cache?.owner === owner) return cache;
+  } catch {
+    // The dashboard can still load when browser storage is unavailable.
+  }
+  return { owner };
+}
+
+function updateDisplayCache(
+  owner: string,
+  changes: Partial<Omit<DashboardDisplayCache, "owner">>
+) {
+  try {
+    sessionStorage.setItem(
+      DASHBOARD_DISPLAY_CACHE_KEY,
+      JSON.stringify({ ...readDisplayCache(owner), ...changes })
+    );
+  } catch {
+    // A full or blocked browser cache should never prevent dashboard use.
+  }
+}
+
+function clearDisplayCache() {
+  try {
+    sessionStorage.removeItem(DASHBOARD_DISPLAY_CACHE_KEY);
+  } catch {
+    // Browser storage is unavailable.
+  }
+}
+
 function formatAddressPart(addr?: AddressPart, fallback?: string): string {
   if (fallback && fallback.trim()) return fallback;
   if (!addr || typeof addr !== "object") return "—";
@@ -162,6 +206,9 @@ function formatAddressPart(addr?: AddressPart, fallback?: string): string {
 export default function DashboardPage() {
   const router = useRouter();
   const credentialsFormRef = useRef<HTMLFormElement>(null);
+  const sessionOwnerRef = useRef<string | null>(null);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+  const [avatar, setAvatar] = useState<DashboardDisplayCache["avatar"]>(null);
 
   const [user, setUser] = useState<HardcodedUser>(HARDCODED_APPLICANTS[0]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -192,6 +239,8 @@ export default function DashboardPage() {
     `${DEFAULT_EXAM_SESSIONS.morningTime} (Morning Session)`
   );
   const [isVerified, setIsVerified] = useState(false);
+  const [hasLoadedVerification, setHasLoadedVerification] = useState(false);
+  const canEditCredentials = hasLoadedVerification && !isVerified;
   const [applicantStatus, setApplicantStatus] =
     useState<string>("For Verification");
   const [confirmedSchedule, setConfirmedSchedule] = useState<{
@@ -199,10 +248,7 @@ export default function DashboardPage() {
     time: string;
   } | null>(null);
   const [showDatePanel, setShowDatePanel] = useState(true);
-  const [appDates, setAppDates] = useState<{
-    start?: string;
-    end?: string;
-  } | null>(null);
+  const [appDates, setAppDates] = useState<ApplicationDates | null>(null);
 
   // Credentials tab state
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, string>>({});
@@ -247,14 +293,10 @@ export default function DashboardPage() {
   >(null);
   const [showIdentityModal, setShowIdentityModal] = useState(false);
   const [identitySubmitted, setIdentitySubmitted] = useState(false);
-  const [coursePhotoUrl, setCoursePhotoUrl] = useState<string>("");
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string>("");
   const [hasSignature, setHasSignature] = useState(false);
   const [isDrawingSig, setIsDrawingSig] = useState(false);
   const [isSubmittingIdentity, setIsSubmittingIdentity] = useState(false);
   const [identityError, setIdentityError] = useState("");
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sigHistoryRef = useRef<ImageData[]>([]);
   const sigMoveCountRef = useRef(0);
@@ -422,12 +464,8 @@ export default function DashboardPage() {
         if (!res.ok) return;
         const data = (await res.json()) as {
           chosenCourse?: string | null;
-          coursePhotoUrl?: string | null;
           courseIdentitySubmittedAt?: string | null;
         };
-        if (data.coursePhotoUrl) {
-          setCoursePhotoUrl(data.coursePhotoUrl);
-        }
         if (data.chosenCourse) {
           setChosenCourse(data.chosenCourse);
           if (data.courseIdentitySubmittedAt) {
@@ -582,87 +620,122 @@ export default function DashboardPage() {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     const rawUser =
       localStorage.getItem("jdjs_applicant") ||
       sessionStorage.getItem("jdjs_applicant");
+    let owner: string | null = null;
+    let profileFrame: number | undefined;
     if (rawUser) {
       try {
         const parsed = JSON.parse(rawUser) as HardcodedUser;
-        requestAnimationFrame(() => setUser(parsed));
+        owner = parsed.id || parsed.email;
+        sessionOwnerRef.current = owner;
+        const profileOwner = owner;
         const params = new URLSearchParams();
         if (parsed.id) params.set("id", parsed.id);
         if (parsed.email) params.set("email", parsed.email);
-        fetch(`/api/portal/me?${params.toString()}`, { cache: "no-store" })
-          .then(async (res) => {
-            if (res.status === 401 || res.status === 403) {
-              localStorage.removeItem("jdjs_applicant");
-              sessionStorage.removeItem("jdjs_applicant");
-              router.push("/login");
-              return;
-            }
-            if (!res.ok) return;
-            const json = (await res.json()) as {
-              user?: HardcodedUser & { status?: string };
-              credentials?: SavedCredentials | null;
-            };
-            if (json.user) {
-              setUser(json.user);
-              const nextStatus = json.user.status || "For Verification";
-              setApplicantStatus(nextStatus);
-              const verifiedFromDb = nextStatus === "Verified & Approved";
-              setIsVerified(verifiedFromDb);
-              localStorage.setItem(
-                `jdjs_verified_${json.user.email}`,
-                verifiedFromDb ? "true" : "false"
-              );
-              localStorage.setItem("jdjs_applicant", JSON.stringify(json.user));
-              sessionStorage.setItem(
-                "jdjs_applicant",
-                JSON.stringify(json.user)
-              );
-              // Load persistent notifications from database
-              fetch(
-                `/api/notifications?applicantId=${encodeURIComponent(json.user.id)}`,
-                { cache: "no-store" }
-              )
-                .then(async (nRes) => {
-                  if (!nRes.ok) return;
-                  const nJson = (await nRes.json()) as {
-                    notifications?: NotificationItem[];
-                  };
-                  if (Array.isArray(nJson.notifications)) {
-                    setNotifications(nJson.notifications);
+        profileFrame = requestAnimationFrame(() => {
+          if (sessionOwnerRef.current !== profileOwner) return;
+          const cached = readDisplayCache(profileOwner);
+          setUser(parsed);
+          setAvatar(cached.avatar ?? null);
+          setAppDates(cached.appDates ?? null);
+          setIsSignedIn(true);
+          void fetch(`/api/portal/me?${params.toString()}`, { cache: "no-store", signal })
+            .then(async (res) => {
+              if (signal.aborted || sessionOwnerRef.current !== owner) return;
+              if (res.status === 401 || res.status === 403) {
+                sessionOwnerRef.current = null;
+                clearDisplayCache();
+                setAvatar(null);
+                setAppDates(null);
+                setIsSignedIn(false);
+                localStorage.removeItem("jdjs_applicant");
+                sessionStorage.removeItem("jdjs_applicant");
+                router.replace("/login");
+                return;
+              }
+              if (!res.ok) return;
+              const json = (await res.json()) as {
+                user?: HardcodedUser & { status?: string };
+                credentials?: SavedCredentials | null;
+              };
+              if (signal.aborted || !owner || sessionOwnerRef.current !== owner) return;
+              const photoUrl = json.credentials?.documents?.idPhoto?.url;
+              const cachedAvatar = readDisplayCache(owner).avatar;
+              const nextAvatar = photoUrl
+                ? cachedAvatar?.url === photoUrl ? cachedAvatar : { url: photoUrl }
+                : null;
+              updateDisplayCache(owner, { avatar: nextAvatar });
+              setAvatar(nextAvatar);
+              setSavedCredentials(json.credentials ?? null);
+              if (json.user) {
+                setUser(json.user);
+                const nextStatus = json.user.status || "For Verification";
+                setApplicantStatus(nextStatus);
+                const verifiedFromDb = nextStatus === "Verified & Approved";
+                setIsVerified(verifiedFromDb);
+                setHasLoadedVerification(true);
+                localStorage.setItem(
+                  `jdjs_verified_${json.user.email}`,
+                  verifiedFromDb ? "true" : "false"
+                );
+                localStorage.setItem("jdjs_applicant", JSON.stringify(json.user));
+                sessionStorage.setItem(
+                  "jdjs_applicant",
+                  JSON.stringify(json.user)
+                );
+                // Load persistent notifications from database
+                fetch(
+                  `/api/notifications?applicantId=${encodeURIComponent(json.user.id)}`,
+                  { cache: "no-store" }
+                )
+                  .then(async (nRes) => {
+                    if (!nRes.ok) return;
+                    const nJson = (await nRes.json()) as {
+                      notifications?: NotificationItem[];
+                    };
+                    if (Array.isArray(nJson.notifications)) {
+                      setNotifications(nJson.notifications);
+                    }
+                  })
+                  .catch(() => {
+                    // leave empty if offline or table not ready
+                  })
+                  .finally(() => {
+                    setIsLoadingNotifications(false);
+                  });
+              }
+              if (json.credentials) {
+                if (json.credentials.documents) {
+                  const docNames: Record<string, string> = {};
+                  for (const [k, v] of Object.entries(
+                    json.credentials.documents
+                  )) {
+                    if (v?.fileName) docNames[k] = v.fileName;
                   }
-                })
-                .catch(() => {
-                  // leave empty if offline or table not ready
-                })
-                .finally(() => {
-                  setIsLoadingNotifications(false);
-                });
-            }
-            if (json.credentials) {
-              setSavedCredentials(json.credentials);
-              if (json.credentials.documents) {
-                const docNames: Record<string, string> = {};
-                for (const [k, v] of Object.entries(
-                  json.credentials.documents
-                )) {
-                  if (v?.fileName) docNames[k] = v.fileName;
-                }
-                if (Object.keys(docNames).length > 0) {
-                  setUploadedFiles(docNames);
+                  if (Object.keys(docNames).length > 0) {
+                    setUploadedFiles(docNames);
+                  }
                 }
               }
-            }
-          })
-          .catch(() => {
-            // keep current session on transient network error
-          });
+            })
+            .catch(() => {
+              // keep current session on transient network error
+            });
+        });
       } catch {
-        // fallback
+        owner = null;
       }
     }
+    if (!owner) {
+      clearDisplayCache();
+      router.replace("/login");
+      return () => controller.abort();
+    }
+    const displayOwner = owner;
     const rafId = requestAnimationFrame(() => {
       const rawExam = sessionStorage.getItem("jdjs_exam_schedule");
       if (rawExam) {
@@ -700,15 +773,6 @@ export default function DashboardPage() {
           // fallback
         }
       }
-      const rawUserForVerify =
-        localStorage.getItem("jdjs_applicant") ||
-        sessionStorage.getItem("jdjs_applicant");
-      const activeEmail = rawUserForVerify
-        ? (JSON.parse(rawUserForVerify) as HardcodedUser).email
-        : HARDCODED_APPLICANTS[0].email;
-      if (localStorage.getItem(`jdjs_verified_${activeEmail}`) === "true") {
-        setIsVerified(true);
-      }
       const rawSub = localStorage.getItem("jdjs_submission");
       if (rawSub) {
         try {
@@ -724,7 +788,7 @@ export default function DashboardPage() {
       }
 
       // Hydrate official exam dates & sessions from Supabase
-      fetch("/api/exam-settings", { cache: "no-store" })
+      fetch("/api/exam-settings", { cache: "no-store", signal })
         .then(async (res) => {
           if (!res.ok) return;
           const json = (await res.json()) as {
@@ -737,6 +801,7 @@ export default function DashboardPage() {
               appDates?: Record<string, string> | null;
             }> | null;
           };
+          if (signal.aborted || sessionOwnerRef.current !== displayOwner) return;
           if (Array.isArray(json.examMonths) && json.examMonths.length > 0) {
             setExamMonths(json.examMonths);
             if (json.examMonths[0]?.availableDays[0]) {
@@ -746,8 +811,9 @@ export default function DashboardPage() {
           if (json.sessions) {
             setSessions(json.sessions);
           }
-          if (json.appDates) {
+          if (json.appDates !== undefined) {
             setAppDates(json.appDates);
+            updateDisplayCache(displayOwner, { appDates: json.appDates });
           }
           if (Array.isArray(json.courseSchedules)) {
             setCourseSchedules(json.courseSchedules);
@@ -757,8 +823,53 @@ export default function DashboardPage() {
           // keep localStorage/default fallback if offline
         });
     });
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    return () => {
+      controller.abort();
+      if (profileFrame !== undefined) cancelAnimationFrame(profileFrame);
+      cancelAnimationFrame(rafId);
+    };
+  }, [router]);
+
+  const avatarUrl = avatar?.url;
+  const cachedAvatarImage = avatar?.dataUrl;
+  useEffect(() => {
+    const owner = sessionOwnerRef.current;
+    if (!owner || !avatarUrl || cachedAvatarImage) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
+      try {
+        const response = await fetch(avatarUrl, { cache: "no-store", signal });
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/")) return;
+        const bitmap = await createImageBitmap(blob);
+        try {
+          if (signal.aborted || sessionOwnerRef.current !== owner) return;
+          if (readDisplayCache(owner).avatar?.url !== avatarUrl) return;
+          const canvas = document.createElement("canvas");
+          canvas.width = AVATAR_THUMBNAIL_SIZE;
+          canvas.height = AVATAR_THUMBNAIL_SIZE;
+          const context = canvas.getContext("2d");
+          if (!context) return;
+          const size = Math.min(bitmap.width, bitmap.height);
+          context.drawImage(
+            bitmap, (bitmap.width - size) / 2, (bitmap.height - size) / 2, size, size,
+            0, 0, canvas.width, canvas.height
+          );
+          const nextAvatar = { url: avatarUrl, dataUrl: canvas.toDataURL("image/webp") };
+          updateDisplayCache(owner, { avatar: nextAvatar });
+          setAvatar(nextAvatar);
+        } finally {
+          bitmap.close();
+        }
+      } catch {
+        // The image can still display by URL if its host blocks cross-origin reads.
+      }
+    })();
+    return () => controller.abort();
+  }, [avatarUrl, cachedAvatarImage]);
 
   const activeTimeSlots: string[] = [];
   if (sessions.morningEnabled) {
@@ -854,6 +965,11 @@ export default function DashboardPage() {
   };
 
   const confirmLogout = () => {
+    sessionOwnerRef.current = null;
+    clearDisplayCache();
+    setAvatar(null);
+    setAppDates(null);
+    setIsSignedIn(false);
     try {
       const prefixes = [
         "jdjs_form_completed_",
@@ -875,12 +991,12 @@ export default function DashboardPage() {
     } catch {
       // ignore storage errors
     }
-    router.push("/");
+    router.replace("/");
   };
 
   const handleSaveCredentials = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (isSavingCredentials) return;
+    if (!canEditCredentials || isSavingCredentials) return;
     setCredentialsSaveError("");
     setIsSavingCredentials(true);
 
@@ -945,10 +1061,18 @@ export default function DashboardPage() {
         body: payload,
       });
       const json = (await res.json()) as {
+        code?: string;
         error?: string;
         documents?: Record<string, { fileName?: string; url?: string }>;
       };
       if (!res.ok) {
+        if (json.code === "CREDENTIALS_VERIFIED") {
+          setIsVerified(true);
+          setApplicantStatus("Verified & Approved");
+          setSelectedCredentialFiles({});
+          setHasCredentialsChanges(false);
+          setCredentialsSaved(false);
+        }
         setCredentialsSaveError(
           json.error || "Unable to update credentials. Please try again."
         );
@@ -956,6 +1080,16 @@ export default function DashboardPage() {
         return;
       }
 
+      const owner = sessionOwnerRef.current;
+      if (!owner) return;
+      if (json.documents) {
+        const photoUrl = json.documents.idPhoto?.url;
+        const nextAvatar = photoUrl
+          ? avatar?.url === photoUrl ? avatar : { url: photoUrl }
+          : null;
+        updateDisplayCache(owner, { avatar: nextAvatar });
+        setAvatar(nextAvatar);
+      }
       setSavedCredentials((prev) => ({
         ...(prev ?? {}),
         familyInfo: updatedFamilyInfo,
@@ -966,6 +1100,7 @@ export default function DashboardPage() {
       setSelectedCredentialFiles({});
       setHasCredentialsChanges(false);
       setCredentialsSaved(true);
+      setApplicantStatus("For Verification");
     } catch {
       setCredentialsSaveError("Network error while saving updated credentials.");
     } finally {
@@ -1211,6 +1346,8 @@ export default function DashboardPage() {
   );
   };
 
+  if (!isSignedIn) return null;
+
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
       {/* Confirm Logout Modal */}
@@ -1438,9 +1575,9 @@ export default function DashboardPage() {
                 {user.firstName} {user.lastName}
               </span>
             </span>
-            {coursePhotoUrl ? (
+            {avatar ? (
               <img
-                src={coursePhotoUrl}
+                src={avatar.dataUrl ?? avatar.url}
                 alt={`${user.firstName} ${user.lastName}`}
                 className="h-9 w-9 rounded-full object-cover ring-2 ring-[#d4a037]/50"
               />
@@ -1649,7 +1786,7 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              {!isVerified && !isDisqualified && (
+              {hasLoadedVerification && !isVerified && !isDisqualified && (
                 <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-800">
@@ -2423,14 +2560,16 @@ export default function DashboardPage() {
 
           {activeTab === "credentials" && (
             <form
-              key={savedCredentials?.submittedAt || "credentials-form"}
+              key={`${savedCredentials?.submittedAt ?? "credentials"}-${canEditCredentials}`}
               ref={credentialsFormRef}
               onSubmit={handleSaveCredentials}
               onInput={() => {
+                if (!canEditCredentials) return;
                 setHasCredentialsChanges(true);
                 setCredentialsSaved(false);
               }}
               onChange={() => {
+                if (!canEditCredentials) return;
                 setHasCredentialsChanges(true);
                 setCredentialsSaved(false);
               }}
@@ -2442,11 +2581,15 @@ export default function DashboardPage() {
                     Submitted Credentials &amp; Documents
                   </p>
                   <p className="text-xs text-[#132337]/65">
-                    Review your saved applicant records from the database.
+                    {isVerified
+                      ? "Your verified information and documents are read-only."
+                      : hasLoadedVerification
+                        ? "Review or update your submitted information and documents."
+                        : "Checking your verification status…"}
                   </p>
                 </div>
                 <span className="shrink-0 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 text-xs font-semibold">
-                  {savedCredentials?.status || "Submitted"}
+                  {isVerified ? "Verified & Approved" : savedCredentials?.status || "Submitted"}
                 </span>
               </div>
 
@@ -2493,7 +2636,10 @@ export default function DashboardPage() {
                 </section>
               )}
 
-              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6">
+              <fieldset
+                disabled={!canEditCredentials}
+                className="min-w-0 rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6"
+              >
                 <h2 className="font-serif text-2xl font-semibold text-[#132337]">
                   Family &amp; Guardian Information
                 </h2>
@@ -2764,9 +2910,12 @@ export default function DashboardPage() {
                     </div>
                   </div>
                 </div>
-              </section>
+              </fieldset>
 
-              <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-4">
+              <fieldset
+                disabled={!canEditCredentials}
+                className="min-w-0 rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-4"
+              >
                 <h2 className="font-serif text-2xl font-semibold text-[#132337]">
                   Senior High School Academic Background
                 </h2>
@@ -2912,7 +3061,7 @@ export default function DashboardPage() {
                     />
                   </div>
                 </div>
-              </section>
+              </fieldset>
 
               <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
                 <h2 className="font-serif text-2xl font-semibold text-[#132337]">
@@ -2920,8 +3069,11 @@ export default function DashboardPage() {
                 </h2>
                 <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                   {REQUIRED_DOCUMENTS.map((doc) => {
-                    const fileName = uploadedFiles[doc.key];
-                    const docUrl = savedCredentials?.documents?.[doc.key]?.url;
+                    const savedDocument = savedCredentials?.documents?.[doc.key];
+                    const fileName = canEditCredentials
+                      ? uploadedFiles[doc.key] ?? savedDocument?.fileName
+                      : savedDocument?.fileName;
+                    const docUrl = savedDocument?.url;
                     return (
                       <div
                         key={doc.key}
@@ -2968,26 +3120,28 @@ export default function DashboardPage() {
                             </div>
                           )}
                         </div>
-                        <input
-                          type="file"
-                          accept=".pdf,.png,.jpg,.jpeg"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              setUploadedFiles((prev) => ({
-                                ...prev,
-                                [doc.key]: file.name,
-                              }));
-                              setSelectedCredentialFiles((prev) => ({
-                                ...prev,
-                                [doc.key]: file,
-                              }));
-                              setHasCredentialsChanges(true);
-                              setCredentialsSaved(false);
-                            }
-                          }}
-                          className="text-xs text-[#132337]/80 file:mr-3 file:rounded-md file:border-0 file:bg-[#132337] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0c1826] cursor-pointer"
-                        />
+                        {canEditCredentials && (
+                          <input
+                            type="file"
+                            accept=".pdf,.png,.jpg,.jpeg"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                setUploadedFiles((prev) => ({
+                                  ...prev,
+                                  [doc.key]: file.name,
+                                }));
+                                setSelectedCredentialFiles((prev) => ({
+                                  ...prev,
+                                  [doc.key]: file,
+                                }));
+                                setHasCredentialsChanges(true);
+                                setCredentialsSaved(false);
+                              }
+                            }}
+                            className="text-xs text-[#132337]/80 file:mr-3 file:rounded-md file:border-0 file:bg-[#132337] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0c1826] cursor-pointer"
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -2999,7 +3153,7 @@ export default function DashboardPage() {
                   </div>
                 )}
 
-                {credentialsSaved && (
+                {canEditCredentials && credentialsSaved && (
                   <div className="mt-5 rounded-xl bg-[#132337] text-white p-4 border-l-4 border-[#d4a037] text-sm">
                     Credentials &amp; {Object.keys(uploadedFiles).length} of{" "}
                     {REQUIRED_DOCUMENTS.length} documents saved. You will be
@@ -3007,7 +3161,7 @@ export default function DashboardPage() {
                   </div>
                 )}
 
-                {hasCredentialsChanges && (
+                {canEditCredentials && hasCredentialsChanges && (
                   <div className="mt-6 flex justify-end">
                     <button
                       type="submit"
@@ -3073,8 +3227,6 @@ export default function DashboardPage() {
                         // ignore
                       }
                       setPendingCourseChoice(null);
-                      setPhotoFile(null);
-                      setPhotoPreviewUrl("");
                       setHasSignature(false);
                       setIdentityError("");
                       setShowIdentityModal(true);
@@ -3096,15 +3248,15 @@ export default function DashboardPage() {
                     Course Application Verification
                   </p>
                   <h3 className="mt-1 font-serif text-xl font-semibold text-[#132337]">
-                    Upload Photo &amp; Draw Signature
+                    Draw Your Signature
                   </h3>
                   <p className="mt-1 text-xs text-[#132337]/70">
                     Selected Course:{" "}
                     <strong className="text-[#132337]">{chosenCourse}</strong>.
-                    Please upload your photo and draw your signature below to
+                    Draw your signature below to
                     complete your course application.
                   </p>
-                  {(!photoFile || !hasSignature) && (
+                  {!hasSignature && (
                     <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                       <strong>Submission Deadline:</strong>{" "}
                       {requirementDeadlineIso
@@ -3125,132 +3277,88 @@ export default function DashboardPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Left: Photo Upload Box */}
-                  <div className="space-y-2">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
                     <label className="block text-xs font-semibold text-[#132337]">
-                      1. Upload Picture
+                      Signature
                     </label>
-                    <input
-                      ref={photoInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        setPhotoFile(file);
-                        setPhotoPreviewUrl(URL.createObjectURL(file));
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const canvas = signatureCanvasRef.current;
+                        if (!canvas) return;
+                        const ctx = canvas.getContext("2d");
+                        if (!ctx) return;
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        sigHistoryRef.current = [];
+                        setHasSignature(false);
+                      }}
+                      className="text-[11px] font-semibold text-[#132337]/70 hover:text-[#132337] underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="h-48 w-full rounded-xl border-2 border-[#132337]/20 bg-white overflow-hidden">
+                    <canvas
+                      ref={signatureCanvasRef}
+                      width={400}
+                      height={192}
+                      className="w-full h-full touch-none cursor-crosshair"
+                      onPointerDown={(e) => {
+                        const canvas = signatureCanvasRef.current;
+                        if (!canvas) return;
+                        const ctx = canvas.getContext("2d");
+                        if (!ctx) return;
+                        sigMoveCountRef.current = 0;
+                        sigHistoryRef.current.push(
+                          ctx.getImageData(0, 0, canvas.width, canvas.height)
+                        );
+                        const rect = canvas.getBoundingClientRect();
+                        const x =
+                          ((e.clientX - rect.left) / rect.width) *
+                          canvas.width;
+                        const y =
+                          ((e.clientY - rect.top) / rect.height) *
+                          canvas.height;
+                        ctx.strokeStyle = "#132337";
+                        ctx.lineWidth = 2.5;
+                        ctx.lineCap = "round";
+                        ctx.lineJoin = "round";
+                        ctx.beginPath();
+                        ctx.moveTo(x, y);
+                        setIsDrawingSig(true);
+                        setHasSignature(true);
                         setIdentityError("");
                       }}
+                      onPointerMove={(e) => {
+                        if (!isDrawingSig) return;
+                        const canvas = signatureCanvasRef.current;
+                        if (!canvas) return;
+                        const ctx = canvas.getContext("2d");
+                        if (!ctx) return;
+                        sigMoveCountRef.current = 0;
+                        sigHistoryRef.current.push(
+                          ctx.getImageData(0, 0, canvas.width, canvas.height)
+                        );
+                        const rect = canvas.getBoundingClientRect();
+                        const x =
+                          ((e.clientX - rect.left) / rect.width) *
+                          canvas.width;
+                        const y =
+                          ((e.clientY - rect.top) / rect.height) *
+                          canvas.height;
+                        ctx.lineTo(x, y);
+                        ctx.stroke();
+                        sigMoveCountRef.current += 1;
+                        if (sigMoveCountRef.current % 12 === 0) {
+                          sigHistoryRef.current.push(
+                            ctx.getImageData(0, 0, canvas.width, canvas.height)
+                          );
+                        }
+                      }}
+                      onPointerUp={() => setIsDrawingSig(false)}
+                      onPointerLeave={() => setIsDrawingSig(false)}
                     />
-                    <div
-                      onClick={() => photoInputRef.current?.click()}
-                      className="aspect-square w-full rounded-xl border-2 border-dashed border-[#132337]/25 bg-[#f4f6f9] hover:border-[#d4a037] transition-colors cursor-pointer overflow-hidden flex items-center justify-center"
-                    >
-                      {photoPreviewUrl ? (
-                        <img
-                          src={photoPreviewUrl}
-                          alt="Uploaded applicant photo"
-                          className="w-full h-full object-fill"
-                        />
-                      ) : (
-                        <div className="text-center px-4">
-                          <p className="text-xs font-semibold text-[#132337]">
-                            Click to Upload Photo
-                          </p>
-                          <p className="mt-1 text-[11px] text-[#132337]/60">
-                            Opens file explorer (JPG, PNG)
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Right: Signature Canvas Box */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-semibold text-[#132337]">
-                        2. Draw Signature
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const canvas = signatureCanvasRef.current;
-                          if (!canvas) return;
-                          const ctx = canvas.getContext("2d");
-                          if (!ctx) return;
-                          ctx.clearRect(0, 0, canvas.width, canvas.height);
-                          sigHistoryRef.current = [];
-                          setHasSignature(false);
-                        }}
-                        className="text-[11px] font-semibold text-[#132337]/70 hover:text-[#132337] underline cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                    <div className="h-48 w-full rounded-xl border-2 border-[#132337]/20 bg-white overflow-hidden">
-                      <canvas
-                        ref={signatureCanvasRef}
-                        width={400}
-                        height={192}
-                        className="w-full h-full touch-none cursor-crosshair"
-                        onPointerDown={(e) => {
-                          const canvas = signatureCanvasRef.current;
-                          if (!canvas) return;
-                          const ctx = canvas.getContext("2d");
-                          if (!ctx) return;
-                          sigMoveCountRef.current = 0;
-                          sigHistoryRef.current.push(
-                            ctx.getImageData(0, 0, canvas.width, canvas.height)
-                          );
-                          const rect = canvas.getBoundingClientRect();
-                          const x =
-                            ((e.clientX - rect.left) / rect.width) *
-                            canvas.width;
-                          const y =
-                            ((e.clientY - rect.top) / rect.height) *
-                            canvas.height;
-                          ctx.strokeStyle = "#132337";
-                          ctx.lineWidth = 2.5;
-                          ctx.lineCap = "round";
-                          ctx.lineJoin = "round";
-                          ctx.beginPath();
-                          ctx.moveTo(x, y);
-                          setIsDrawingSig(true);
-                          setHasSignature(true);
-                          setIdentityError("");
-                        }}
-                        onPointerMove={(e) => {
-                          if (!isDrawingSig) return;
-                          const canvas = signatureCanvasRef.current;
-                          if (!canvas) return;
-                          const ctx = canvas.getContext("2d");
-                          if (!ctx) return;
-                          sigMoveCountRef.current = 0;
-                          sigHistoryRef.current.push(
-                            ctx.getImageData(0, 0, canvas.width, canvas.height)
-                          );
-                          const rect = canvas.getBoundingClientRect();
-                          const x =
-                            ((e.clientX - rect.left) / rect.width) *
-                            canvas.width;
-                          const y =
-                            ((e.clientY - rect.top) / rect.height) *
-                            canvas.height;
-                          ctx.lineTo(x, y);
-                          ctx.stroke();
-                          sigMoveCountRef.current += 1;
-                          if (sigMoveCountRef.current % 12 === 0) {
-                            sigHistoryRef.current.push(
-                              ctx.getImageData(0, 0, canvas.width, canvas.height)
-                            );
-                          }
-                        }}
-                        onPointerUp={() => setIsDrawingSig(false)}
-                        onPointerLeave={() => setIsDrawingSig(false)}
-                      />
-                    </div>
                   </div>
                 </div>
 
@@ -3263,11 +3371,9 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
-                    disabled={
-                      isSubmittingIdentity || !photoFile || !hasSignature
-                    }
+                    disabled={isSubmittingIdentity || !hasSignature}
                     onClick={async () => {
-                      if (!photoFile || !hasSignature) return;
+                      if (!hasSignature) return;
                       const canvas = signatureCanvasRef.current;
                       if (!canvas) return;
                       setIsSubmittingIdentity(true);
@@ -3288,7 +3394,6 @@ export default function DashboardPage() {
                         fd.append("applicantId", user.id || "");
                         fd.append("applicantEmail", user.email || "");
                         fd.append("chosenCourse", chosenCourse);
-                        fd.append("photo", photoFile);
                         fd.append("signature", sigFile);
 
                         const res = await fetch("/api/portal/course-identity", {
@@ -3297,15 +3402,11 @@ export default function DashboardPage() {
                         });
                         const data = (await res.json()) as {
                           error?: string;
-                          photoUrl?: string;
                         };
                         if (!res.ok) {
                           throw new Error(
-                            data.error || "Failed to save photo and signature."
+                            data.error || "Failed to save your signature."
                           );
-                        }
-                        if (data.photoUrl) {
-                          setCoursePhotoUrl(data.photoUrl);
                         }
                         setIdentitySubmitted(true);
                         setUser((prev) => ({ ...prev, program: chosenCourse }));
@@ -3336,7 +3437,7 @@ export default function DashboardPage() {
                         setIdentityError(
                           err instanceof Error
                             ? err.message
-                            : "Failed to save photo and signature."
+                            : "Failed to save your signature."
                         );
                       } finally {
                         setIsSubmittingIdentity(false);
@@ -3344,9 +3445,7 @@ export default function DashboardPage() {
                     }}
                     className="rounded-lg bg-[#132337] hover:bg-[#0c1826] disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 text-xs font-semibold text-white cursor-pointer"
                   >
-                    {isSubmittingIdentity
-                      ? "Saving..."
-                      : "Save Photo & Signature"}
+                    {isSubmittingIdentity ? "Saving..." : "Save Signature"}
                   </button>
                 </div>
               </div>

@@ -15,6 +15,16 @@ const DOC_KEYS = [
   "shsDiploma",
 ] as const;
 
+function verifiedCredentialsResponse() {
+  return NextResponse.json(
+    {
+      code: "CREDENTIALS_VERIFIED",
+      error: "Your verified credentials and documents are read-only.",
+    },
+    { status: 409 }
+  );
+}
+
 export async function POST(req: Request) {
   try {
     const formData = await req.formData();
@@ -63,7 +73,7 @@ export async function POST(req: Request) {
     // Resolve applicant row in public.applicants so FK constraint is satisfied
     const { data: applicantRow, error: lookupError } = await supabase
       .from("applicants")
-      .select("id, email, first_name, last_name")
+      .select("id, email, first_name, last_name, status")
       .or(
         rawApplicantId && applicantEmail
           ? `id.eq.${rawApplicantId},email.eq.${applicantEmail}`
@@ -88,6 +98,10 @@ export async function POST(req: Request) {
         },
         { status: 404 }
       );
+    }
+
+    if (applicantRow.status === "Verified & Approved") {
+      return verifiedCredentialsResponse();
     }
 
     // Preserve previously uploaded R2 document URLs when updating credentials
@@ -175,6 +189,7 @@ export async function POST(req: Request) {
       .single();
 
     if (upsertError) {
+      if (upsertError.code === "P0409") return verifiedCredentialsResponse();
       return NextResponse.json(
         { error: upsertError.message },
         { status: 500 }
@@ -192,7 +207,8 @@ export async function POST(req: Request) {
         permanent_address: addressInfo.permanentAddress ?? null,
         birth_address: addressInfo.birthAddress ?? null,
       })
-      .eq("id", applicantRow.id);
+      .eq("id", applicantRow.id)
+      .neq("status", "Verified & Approved");
 
     // Record notification in Supabase (non-blocking if table isn't migrated yet)
     try {

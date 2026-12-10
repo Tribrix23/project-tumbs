@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin, verifyPassword } from "@/lib/supabase-admin";
+import { setFacultySession } from "@/lib/faculty-session";
 
 export async function POST(req: Request) {
   try {
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
     const firstName = nameParts[0] || "Admin";
     const lastName = nameParts.slice(1).join(" ") || "";
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       faculty: {
         id: row.id,
         email: row.email,
@@ -61,6 +62,8 @@ export async function POST(req: Request) {
         courseId: row.course_id ?? null,
       },
     });
+    setFacultySession(response, row.id, row.password_hash);
+    return response;
   } catch (err) {
     return NextResponse.json(
       {

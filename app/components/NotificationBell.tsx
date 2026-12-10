@@ -12,6 +12,55 @@ export interface NotificationItem {
   unread: boolean;
 }
 
+function UnreadNotificationBadge({ count }: { count: number }) {
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  const ringRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const badge = badgeRef.current;
+    const ring = ringRef.current;
+    if (!badge || !ring) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const timing = { duration: 1500, iterations: Infinity };
+    let animations: Animation[] = [];
+
+    const updatePulse = () => {
+      animations.forEach((animation) => animation.cancel());
+      animations = [];
+      if (reducedMotion.matches) return;
+
+      animations = [
+        badge.animate([
+          { offset: 0, transform: "scale(1)", easing: "ease-out" },
+          { offset: 0.18, transform: "scale(1.12)", easing: "ease-in-out" },
+          { offset: 0.48, transform: "scale(1)" },
+          { offset: 1, transform: "scale(1)" },
+        ], timing),
+        ring.animate([
+          { offset: 0, transform: "scale(1)", opacity: 0.85, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+          { offset: 0.5, transform: "scale(1.95)", opacity: 0 },
+          { offset: 1, transform: "scale(1.95)", opacity: 0 },
+        ], timing),
+      ];
+    };
+
+    updatePulse();
+    reducedMotion.addEventListener("change", updatePulse);
+    return () => {
+      reducedMotion.removeEventListener("change", updatePulse);
+      animations.forEach((animation) => animation.cancel());
+    };
+  }, []);
+
+  return (
+    <span ref={badgeRef} aria-hidden="true" className="absolute -top-1 -right-1 isolate h-4 min-w-[16px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
+      <span ref={ringRef} className="notification-unread-ring pointer-events-none absolute inset-0 -z-10 rounded-full border-2 border-red-600/80 opacity-0" />
+      {count}
+    </span>
+  );
+}
+
 export function NotificationBell({
   items,
   loading = false,
@@ -75,7 +124,7 @@ export function NotificationBell({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label="Notifications"
+        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
         className="relative inline-flex items-center justify-center h-9 w-9 rounded-full border border-[#132337]/15 bg-white text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
       >
         <svg
@@ -91,11 +140,7 @@ export function NotificationBell({
             d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
           />
         </svg>
-        {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 h-4 min-w-[16px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
-            {unreadCount}
-          </span>
-        )}
+        {unreadCount > 0 && <UnreadNotificationBadge count={unreadCount} />}
       </button>
 
       {open && (

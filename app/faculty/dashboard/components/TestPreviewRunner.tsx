@@ -57,12 +57,13 @@ export function TestPreviewRunner({
   }) => void;
   sessionKey?: string;
   enableAntiCheat?: boolean;
-  mode?: "preview" | "exam";
+  mode?: "preview" | "exam" | "review";
   applicantId?: string;
   initialApplicantName?: string;
   initialApplicantEmail?: string;
 }) {
   const isLiveExam = mode === "exam";
+  const isReview = mode === "review";
   const [applicantName, setApplicantName] = useState(
     initialApplicantName || (isLiveExam ? "Applicant" : "Preview Applicant")
   );
@@ -88,7 +89,7 @@ export function TestPreviewRunner({
     return Math.abs(hash) + Math.floor(Math.random() * 100000) + 1;
   });
   const sectionStartPerfRef = useRef<number | null>(null);
-  const examDurationSeconds = getTestDurationSeconds(test);
+  const examDurationSeconds = isReview ? 0 : getTestDurationSeconds(test);
   const [hasStarted, setHasStarted] = useState(examDurationSeconds <= 0);
   const autoSubmittedRef = useRef(false);
   const startPerfRef = useRef<number | null>(null);
@@ -151,7 +152,7 @@ export function TestPreviewRunner({
     return () => clearTimeout(timer);
   }, [startCountdown]);
 
-  const storageKey = sessionKey ? `jdjs_exam_session_${sessionKey}` : null;
+  const storageKey = !isReview && sessionKey ? `jdjs_exam_session_${sessionKey}` : null;
 
   // Restore persisted exam session (timer, answers, warnings, disqualification)
   useEffect(() => {
@@ -432,6 +433,7 @@ export function TestPreviewRunner({
 
   // Reset per-section timer only when user/auto-advance moves to a different section
   useEffect(() => {
+    if (isReview) return;
     if (skipNextSectionResetRef.current) {
       skipNextSectionResetRef.current = false;
       prevSectionIdxRef.current = sectionIdx;
@@ -445,12 +447,12 @@ export function TestPreviewRunner({
     sectionStartedAtEpochRef.current = Date.now();
     const id = requestAnimationFrame(() => setSectionElapsedSeconds(0));
     return () => cancelAnimationFrame(id);
-  }, [sectionIdx]);
+  }, [isReview, sectionIdx]);
 
   const currentSection = sections[sectionIdx] ?? sections[0];
-  const sectionDurationSeconds = getSectionDurationSeconds(
-    currentSection?.header
-  );
+  const sectionDurationSeconds = isReview
+    ? 0
+    : getSectionDurationSeconds(currentSection?.header);
   const totalQuestions = test.questions.filter(
     (q) => q.type !== "section_break"
   ).length;
@@ -1037,10 +1039,10 @@ export function TestPreviewRunner({
       )}
 
       <div
-        className="grid grid-cols-1 gap-6 items-start lg:grid-cols-[minmax(0,1fr)_240px]"
+        className={`grid grid-cols-1 gap-6 items-start ${isReview ? "" : "lg:grid-cols-[minmax(0,1fr)_240px]"}`}
       >
         <div className="relative min-w-0">
-          {!examActive && (
+          {!isReview && !examActive && (
             <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none px-4">
               <div className="rounded-2xl bg-[#0c1826]/90 text-white border border-[#d4a037]/50 px-8 py-6 text-center shadow-2xl backdrop-blur-sm max-w-sm w-full">
                 {!cameraReady ? (
@@ -1073,7 +1075,7 @@ export function TestPreviewRunner({
 
           <div
             className={`min-w-0 space-y-5 transition-opacity duration-300 ${
-              !examActive ? "opacity-35 pointer-events-none select-none" : ""
+              !isReview && !examActive ? "opacity-35 pointer-events-none select-none" : ""
             }`}
           >
 
@@ -1126,7 +1128,7 @@ export function TestPreviewRunner({
         )}
 
         {/* Examinee Info */}
-        {sectionIdx === 0 && (
+        {!isReview && sectionIdx === 0 && (
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#f4f6f9] p-3.5">
             <div>
               <label className="block text-[11px] font-semibold text-[#132337]/70">
@@ -1443,9 +1445,8 @@ export function TestPreviewRunner({
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
         <div className="flex gap-2">
           {sectionIdx > 0 &&
-            allowBackNav &&
-            sectionDurationSeconds <= 0 &&
-            !prevSectionTimed && (
+            (isReview ||
+              (allowBackNav && sectionDurationSeconds <= 0 && !prevSectionTimed)) && (
               <button
                 type="button"
                 onClick={() => setSectionIdx((i) => Math.max(0, i - 1))}
@@ -1483,7 +1484,7 @@ export function TestPreviewRunner({
                 ? `Next Section (${formatTime(sectionRemainingSeconds)})`
                 : "Next Section →"}
             </button>
-          ) : (
+          ) : !isReview && (
             <button
               type="button"
               onClick={() => performSubmit(false)}
@@ -1498,7 +1499,8 @@ export function TestPreviewRunner({
         </div>
 
         {/* Upper-Right Chess-Clock Style Timers & Live Proctoring Sensor */}
-        <aside className="order-first lg:order-last lg:sticky lg:top-24 space-y-4">
+        {!isReview && (
+          <aside className="order-first lg:order-last lg:sticky lg:top-24 space-y-4">
             {remainingSeconds !== null && (
               <div className="rounded-2xl bg-[#0c1826] text-white border-2 border-[#d4a037]/50 shadow-xl overflow-hidden select-none">
                 <div className="bg-[#132337] px-4 py-2.5 flex items-center justify-between border-b border-white/10">
@@ -1631,6 +1633,7 @@ export function TestPreviewRunner({
               />
             </div>
           </aside>
+        )}
       </div>
     </div>
   );

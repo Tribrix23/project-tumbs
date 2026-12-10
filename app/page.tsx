@@ -688,14 +688,15 @@ export default function Home() {
       {/* Main Navigation Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#132337]/10">
         {/* Interactive Hanging University Banners starting inside the header & overhanging the hero */}
-        <div className="hidden lg:block absolute top-1.5 left-3 xl:left-6 z-50">
+        <div className="hidden lg:block absolute top-1.5 left-3 xl:left-6 origin-top-left lg:scale-70 xl:scale-100 z-50">
           <HangingBanner lines={["LEARN", "GROW", "ACHIEVE", "TOGETHER"]} />
         </div>
-        <div className="hidden lg:block absolute top-1.5 right-3 xl:right-6 z-50">
+        <div className="hidden lg:block absolute top-1.5 right-3 xl:right-6 origin-top-right lg:scale-70 xl:scale-100 z-50">
           <HangingBanner lines={["JDJS", "EST.", "2026", "EXCELLENCE"]} />
         </div>
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
-          <a href="#" className="flex items-center gap-3 group">
+        {/* Reserve equal space for both banner rods and a gap on each side. */}
+        <div className="max-w-7xl lg:w-[calc(100%_-_19rem)] xl:w-[calc(100%_-_28rem)] mx-auto px-4 sm:px-8 lg:px-0 lg:max-w-304 h-16 flex items-center justify-between gap-2 whitespace-nowrap">
+          <a href="#" className="flex items-center gap-2 sm:gap-3 group">
             <div className="h-11 w-11 rounded-lg bg-[#162638] p-1 flex items-center justify-center shadow-sm ring-1 ring-[#132337]/15">
               <Image
                 src="/902388482_2035060637139785_7112406203382343773_n.png"
@@ -710,14 +711,14 @@ export default function Home() {
               <span className="font-serif text-xl sm:text-2xl font-semibold tracking-tight text-[#132337] leading-none">
                 JDJS University
               </span>
-              <span className="text-[10px] uppercase tracking-[0.2em] text-[#132337]/65 mt-0.5">
+              <span className="text-[10px] uppercase tracking-[0.12em] sm:tracking-[0.2em] text-[#132337]/65 mt-0.5">
                 Learn • Grow • Achieve
               </span>
             </div>
           </a>
 
-          <div className="flex items-center gap-6">
-            <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-[#132337]/85">
+          <div className="flex items-center gap-4 xl:gap-6">
+            <nav className="hidden md:flex items-center gap-3 xl:gap-8 text-sm font-medium text-[#132337]/85">
               <a href="#campus-life" className="hover:text-[#132337] transition-colors">
                 Academics
               </a>
@@ -740,7 +741,7 @@ export default function Home() {
                 e.preventDefault();
                 navigateWithLoader("/login", "Opening Student Login...");
               }}
-              className="text-sm font-semibold text-[#132337] border border-[#132337]/25 rounded-md px-4 py-1.5 hover:bg-[#132337] hover:text-white transition-colors"
+              className="text-sm font-semibold text-[#132337] border border-[#132337]/25 rounded-md px-2 sm:px-4 py-1.5 hover:bg-[#132337] hover:text-white transition-colors"
             >
               Login ›
             </Link>

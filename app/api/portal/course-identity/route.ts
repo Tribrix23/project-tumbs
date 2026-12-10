@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     const { data, error } = await supabase
       .from("applicants")
       .select(
-        "id, program, previous_program, chosen_course, course_photo_url, course_signature_url, course_identity_submitted_at"
+        "id, program, previous_program, chosen_course, course_signature_url, course_identity_submitted_at"
       )
       .or(
         rawApplicantId && applicantEmail
@@ -39,7 +39,6 @@ export async function GET(req: Request) {
     return NextResponse.json(
       {
         chosenCourse: data?.chosen_course ?? null,
-        coursePhotoUrl: data?.course_photo_url ?? null,
         courseSignatureUrl: data?.course_signature_url ?? null,
         courseIdentitySubmittedAt: data?.course_identity_submitted_at ?? null,
         program: data?.program ?? null,
@@ -69,7 +68,6 @@ export async function POST(req: Request) {
       .trim()
       .toLowerCase();
     const chosenCourse = String(formData.get("chosenCourse") ?? "").trim();
-    const photo = formData.get("photo");
     const signature = formData.get("signature");
 
     if (!rawApplicantId && !applicantEmail) {
@@ -81,12 +79,6 @@ export async function POST(req: Request) {
     if (!chosenCourse) {
       return NextResponse.json(
         { error: "Chosen course is required." },
-        { status: 400 }
-      );
-    }
-    if (!(photo instanceof File) || photo.size === 0) {
-      return NextResponse.json(
-        { error: "Please upload your photo." },
         { status: 400 }
       );
     }
@@ -120,18 +112,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const [photoUpload, signatureUpload] = await Promise.all([
-      uploadFileToR2({
-        applicantId: applicantRow.id,
-        docKey: "coursePhoto",
-        file: photo,
-      }),
-      uploadFileToR2({
-        applicantId: applicantRow.id,
-        docKey: "courseSignature",
-        file: signature,
-      }),
-    ]);
+    const signatureUpload = await uploadFileToR2({
+      applicantId: applicantRow.id,
+      docKey: "courseSignature",
+      file: signature,
+    });
 
     const currentProgram = (applicantRow.program ?? "").trim();
     const isCourseChanged =
@@ -146,7 +131,6 @@ export async function POST(req: Request) {
         program: chosenCourse,
         previous_program: previousProgram,
         chosen_course: chosenCourse,
-        course_photo_url: photoUpload.url,
         course_signature_url: signatureUpload.url,
         course_identity_submitted_at: new Date().toISOString(),
       })
@@ -161,7 +145,6 @@ export async function POST(req: Request) {
       program: chosenCourse,
       previousProgram,
       chosenCourse,
-      photoUrl: photoUpload.url,
       signatureUrl: signatureUpload.url,
     });
   } catch (err) {
@@ -170,7 +153,7 @@ export async function POST(req: Request) {
         error:
           err instanceof Error
             ? err.message
-            : "Failed to save photo and signature.",
+            : "Failed to save your signature.",
       },
       { status: 500 }
     );

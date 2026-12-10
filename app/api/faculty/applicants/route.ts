@@ -16,7 +16,6 @@ interface ApplicantRow {
   status: string | null;
   course_review_status: string | null;
   credentials_submitted: boolean | null;
-  course_photo_url: string | null;
   course_signature_url: string | null;
   course_identity_submitted_at: string | null;
   created_at: string;
@@ -64,7 +63,7 @@ export async function GET(req: Request) {
     let applicantsQuery = supabase
       .from("applicants")
       .select(
-        "id, first_name, middle_name, last_name, email, mobile, dob, sex, program, status, course_review_status, credentials_submitted, course_photo_url, course_signature_url, course_identity_submitted_at, created_at"
+        "id, first_name, middle_name, last_name, email, mobile, dob, sex, program, status, course_review_status, credentials_submitted, course_signature_url, course_identity_submitted_at, created_at"
       );
 
     if (forCourseFaculty) {
@@ -135,7 +134,6 @@ export async function GET(req: Request) {
           : a.status || "For Verification",
         courseReviewStatus: a.course_review_status || "For Verification",
         credentialsSubmitted: Boolean(a.credentials_submitted),
-        coursePhotoUrl: a.course_photo_url ?? null,
         hasCourseSignature: Boolean(a.course_signature_url),
         addressInfo: cred?.address_info ?? null,
         familyInfo: cred?.family_info ?? null,

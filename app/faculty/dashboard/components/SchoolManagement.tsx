@@ -1,0 +1,443 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import {
+  clearSchoolCatalogCache, readSchoolCatalogCache, writeSchoolCatalogCache, type DirectoryResponse,
+} from "@/lib/school-catalog-cache";
+import {
+  getDirectory, SCHOOL_RESOURCES, isSchoolResource,
+  type SchoolField, type SchoolOptions, type SchoolRecord, type SchoolResource,
+} from "@/lib/school-management";
+
+const GROUPS = [
+  { label: "Institution", items: ["profile", "policies"] },
+  { label: "Academic structure", items: ["colleges", "programs", "periods", "calendar"] },
+  { label: "Campus operations", items: ["buildings", "rooms", "organizations", "personnel"] },
+] as const;
+
+const panel = "min-w-0 rounded-xl border border-[#132337]/12 bg-white";
+const control = "w-full rounded-lg border border-[#132337]/20 bg-white px-3 py-2 text-sm text-[#132337] focus-visible:outline-2 focus-visible:outline-[#376186] disabled:bg-slate-100 disabled:text-slate-600";
+const primary = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#132337] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#233e58] disabled:cursor-default disabled:opacity-60";
+const secondary = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#132337]/20 bg-white px-4 py-2.5 text-sm font-semibold text-[#132337] hover:bg-slate-50 disabled:opacity-60";
+
+const NEW_COLLEGE = "__jdjs_new_college__";
+type Draft = { recordId?: string; createCollege?: boolean; values: Record<string, string> };
+
+function makeDraft(fields: readonly SchoolField[], record?: SchoolRecord): Draft {
+  return {
+    recordId: typeof record?.id === "string" ? record.id : undefined,
+    values: Object.fromEntries(fields.map((field) => [
+      field.key, record ? String(record[field.key] ?? "") : field.initial ?? "",
+    ])),
+  };
+}
+
+function DirectorySkeleton({ profile }: { profile: boolean }) {
+  return (
+    <div role="status" className="mt-4 min-h-0 overflow-hidden">
+      <span className="sr-only">Loading school records…</span>
+      <div aria-hidden="true" className="motion-safe:animate-pulse">
+        {profile ? (
+          <div className="grid gap-5 sm:grid-cols-2">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className="space-y-2 border-b border-slate-100 py-3">
+                <div className="h-2.5 w-20 rounded bg-slate-200" />
+                <div className="h-3.5 w-3/4 rounded bg-slate-200" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="h-9 w-full max-w-xs rounded-lg bg-slate-100" />
+            <div className="overflow-hidden rounded-lg border border-slate-200">
+              <div className="h-10 bg-slate-100" />
+              {Array.from({ length: 5 }, (_, index) => (
+                <div key={index} className="grid grid-cols-[2fr_1fr_1fr] items-center gap-5 border-t border-slate-100 px-4 py-4">
+                  <div className="h-3 w-4/5 rounded bg-slate-200" />
+                  <div className="h-3 w-1/2 rounded bg-slate-200" />
+                  <div className="h-3 w-2/3 rounded bg-slate-200" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function showValue(field: SchoolField | undefined, value: SchoolRecord[string], options: SchoolOptions) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") {
+    if (field?.label === "Catalog visibility") return value ? "Published" : "Hidden";
+    return value ? "Active" : "Inactive";
+  }
+  if (field?.reference) return options[field.reference]?.find((option) => option.value === value)?.label ?? String(value);
+  return String(value);
+}
+
+function DirectoryWorkspace({
+  account,
+  resource,
+  initialCollege,
+  startCollegeDraft,
+  onViewPrograms,
+  onAddCollege,
+}: {
+  account: string;
+  resource: SchoolResource;
+  initialCollege: string;
+  startCollegeDraft: boolean;
+  onViewPrograms: (college: string) => void;
+  onAddCollege: () => void;
+}) {
+  const router = useRouter();
+  const config = getDirectory(resource);
+  const isProfile = resource === "profile";
+  const endpoint = `/api/faculty/school-management?resource=${resource}`;
+  const [data, setData] = useState<DirectoryResponse | null>(() => readSchoolCatalogCache(account, resource));
+  const [loadError, setLoadError] = useState("");
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState("");
+  const [collegeFilter, setCollegeFilter] = useState(initialCollege);
+  const [draft, setDraft] = useState<Draft | null>(() =>
+    startCollegeDraft ? { ...makeDraft(config.fields), createCollege: true } : null
+  );
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const formTitle = useRef<HTMLHeadingElement>(null);
+  const saveRequest = useRef<AbortController | null>(null);
+
+  function reauthenticate() {
+    sessionStorage.removeItem("jdjs_faculty");
+    clearSchoolCatalogCache();
+    router.replace("/faculty/login");
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (attempt > 0 || !readSchoolCatalogCache(account, resource)) void (async () => {
+      try {
+        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+        const json = await response.json();
+        if (controller.signal.aborted) return;
+        if (response.status === 401 || response.status === 403) clearSchoolCatalogCache();
+        if (response.status === 401) setNeedsLogin(true);
+        if (!response.ok) throw new Error(json.error ?? "Unable to load school records.");
+        const next = json as DirectoryResponse;
+        writeSchoolCatalogCache(account, resource, next);
+        setData(next);
+      } catch (error) {
+        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Unable to load school records.");
+      }
+    })();
+    return () => {
+      controller.abort();
+      saveRequest.current?.abort();
+    };
+  }, [account, attempt, endpoint, resource]);
+
+  function openEditor(record?: SchoolRecord) {
+    const next = makeDraft(config.fields, record);
+    if (resource === "programs" && !record) {
+      next.values.college = collegeFilter;
+      next.createCollege = !data?.options.colleges?.length;
+    }
+    setNotice("");
+    setSaveError("");
+    setDraft(next);
+    requestAnimationFrame(() => formTitle.current?.focus());
+  }
+
+  function setValue(field: SchoolField, value: string) {
+    setDraft((current) => current && {
+      ...current,
+      values: { ...current.values, [field.key]: value },
+    });
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || saving) return;
+    const controller = new AbortController();
+    saveRequest.current = controller;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draft),
+        signal: controller.signal,
+      });
+      const json = await response.json();
+      if (controller.signal.aborted) return;
+      if (response.status === 401 || response.status === 403) clearSchoolCatalogCache();
+      if (response.status === 401) setNeedsLogin(true);
+      if (!response.ok) throw new Error(json.error ?? "Unable to save this record.");
+      const saved = json.record as SchoolRecord;
+      if (data) {
+        const next = {
+          ...data,
+          records: [...data.records.filter(({ id }) => id !== saved.id), saved]
+          .sort((a, b) => String(a[config.orderBy]).localeCompare(String(b[config.orderBy]))),
+        };
+        if (resource === "programs") {
+          if (typeof saved.college === "string") {
+            const college = saved.college.trim();
+            saved.college = college;
+            const colleges = data.options.colleges ?? [];
+            if (college && !colleges.some(({ value }) => value === college)) {
+              next.options = {
+                ...data.options,
+                colleges: [...colleges, { value: college, label: college }].sort((a, b) => a.label.localeCompare(b.label)),
+              };
+            }
+            if (!draft.recordId && collegeFilter) setCollegeFilter(college);
+          }
+          clearSchoolCatalogCache();
+          writeSchoolCatalogCache(account, resource, next);
+        }
+        setData(next);
+      }
+      setDraft(null);
+      setNotice(draft.recordId || isProfile ? "Changes saved." : "Record added.");
+    } catch (error) {
+      if (!controller.signal.aborted) setSaveError(error instanceof Error ? error.message : "Unable to save this record.");
+    } finally {
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
+  const options = data?.options ?? {};
+  const loading = !data && !loadError;
+  const profile = data?.records[0];
+  const search = query.trim().toLowerCase();
+  const records = data?.records.filter((record) =>
+    (!collegeFilter || resource !== "programs" || record.college === collegeFilter) &&
+    config.columns.some((key) => showValue(config.fields.find((field) => field.key === key), record[key], options).toLowerCase().includes(search))
+  ) ?? [];
+
+  return (
+    <section className={`${panel} p-4 sm:p-6`} aria-labelledby="school-directory-title">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#132337]/10 pb-4">
+        <div>
+          <h2 id="school-directory-title" className="font-serif text-2xl font-semibold">{config.label}</h2>
+          <p className="mt-1 max-w-prose text-sm leading-6 text-slate-600">{config.description}</p>
+        </div>
+        {data && !config.readOnly && !draft && !needsLogin && (!isProfile || profile) && (
+          <button type="button" className={primary} onClick={() => openEditor(isProfile ? profile : undefined)}>
+            {isProfile ? "Edit profile" : `Add ${config.singular}`}
+          </button>
+        )}
+      </div>
+
+      {loading && <p role="status" className="py-6 text-sm text-slate-600">Loading school records…</p>}
+      {loadError && (
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <p role="alert">{loadError}</p>
+          {needsLogin
+            ? <button type="button" onClick={reauthenticate} className={`${secondary} mt-3`}>Sign in again</button>
+            : <button type="button" className={`${secondary} mt-3`} onClick={() => {
+              setLoadError(""); setLoading(true); setAttempt((count) => count + 1);
+            }}>Retry</button>}
+        </div>
+      )}
+      {notice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{notice}</p>}
+
+      {draft && (
+        <form onSubmit={save} className="mt-4 rounded-xl border border-[#132337]/12 bg-[#f7f9fc] p-4 sm:p-5">
+          <h3 tabIndex={-1} ref={formTitle} className="scroll-mt-24 text-base font-semibold focus:outline-none">
+            {draft.recordId ? "Edit" : "Add"} {config.singular}
+          </h3>
+          <fieldset disabled={saving || needsLogin} className="mt-4 grid gap-4 sm:grid-cols-2">
+            {config.fields.map((field) => {
+              const { key, label, kind, required, placeholder } = field;
+              const id = `school-field-${key}`;
+              const value = draft.values[key];
+              const readOnly = Boolean(draft.recordId && field.createOnly);
+              const choices = kind === "boolean" ? [
+                { value: "true", label: resource === "programs" ? "Published" : "Active" },
+                { value: "false", label: resource === "programs" ? "Hidden" : "Inactive" },
+              ] : kind === "choice"
+                ? field.choices?.map((choice) => ({ value: choice, label: choice }))
+                : field.reference ? options[field.reference] ?? [] : undefined;
+              return (
+                <div key={key} className={kind === "textarea" ? "sm:col-span-2" : ""}>
+                  <label htmlFor={id} className="mb-1.5 block text-sm font-medium">{label}{required && " *"}</label>
+                  {choices ? (
+                    <select id={id} className={control} value={value} required={required} onChange={(event) => setValue(field, event.target.value)}>
+                      {!field.initial && <option value="">{required ? "Select an option" : "None"}</option>}
+                      {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+                    </select>
+                  ) : kind === "textarea" ? (
+                    <textarea id={id} className={control} rows={4} maxLength={4000} value={value} required={required} onChange={(event) => setValue(field, event.target.value)} />
+                  ) : (
+                    <input id={id} className={control} type={kind ?? "text"} value={value} required={required && !readOnly}
+                      readOnly={readOnly} placeholder={placeholder} maxLength={kind === "email" || kind === "url" ? 254 : 160}
+                      min={kind === "number" ? 0 : undefined} step={kind === "number" ? 1 : undefined}
+                      onChange={(event) => setValue(field, event.target.value)} />
+                  )}
+                </div>
+              );
+            })}
+          </fieldset>
+          {saveError && <p role="alert" className="mt-4 text-sm text-red-800">{saveError}</p>}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button type="button" className={secondary} disabled={saving} onClick={() => { setDraft(null); setSaveError(""); }}>
+              Cancel
+            </button>
+            {needsLogin
+              ? <button type="button" onClick={reauthenticate} className={primary}>Sign in again</button>
+              : <button type="submit" className={primary} disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>}
+          </div>
+        </form>
+      )}
+
+      {data && isProfile && !draft && (
+        profile ? (
+          <dl className="mt-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+            {config.fields.map((field) => (
+              <div key={field.key} className={field.kind === "textarea" ? "sm:col-span-2" : ""}>
+                <dt className="text-xs font-medium text-slate-600">{field.label}</dt>
+                <dd className="mt-1 whitespace-pre-wrap text-sm wrap-break-word">{showValue(field, profile[field.key], options)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : <p className="mt-5 text-sm text-slate-600">The school profile has not been seeded. Apply the migration and retry.</p>
+      )}
+
+      {data && !isProfile && (!draft || !draft.recordId) && (
+        <div className="mt-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <label className="w-full max-w-xs">
+              <span className="sr-only">Search {config.label.toLowerCase()}</span>
+              <input type="search" className={control} value={query} onChange={(event) => setQuery(event.target.value)}
+                placeholder={`Search ${config.label.toLowerCase()}`} />
+            </label>
+            {resource === "programs" && (
+              <select
+                aria-label="Filter by college"
+                className={`${control} max-w-xs`}
+                value={collegeFilter}
+                onChange={(event) => setCollegeFilter(event.target.value)}
+              >
+                <option value="">All colleges</option>
+                {options.colleges?.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            )}
+            <span className="text-xs text-slate-600">{records.length} {records.length === 1 ? "record" : "records"}</span>
+          </div>
+          {records.length > 0 ? (
+            <div className="overflow-x-auto rounded-lg border border-[#132337]/12">
+              <table className="w-full min-w-[30rem] text-left text-sm">
+                <thead className="bg-[#eef2f6] text-xs text-slate-600">
+                  <tr>
+                    {config.columns.map((key) => (
+                      <th key={key} scope="col" className="px-3 py-3 font-semibold">
+                        {config.fields.find((field) => field.key === key)?.label ?? key}
+                      </th>
+                    ))}
+                    <th scope="col" className="px-3 py-3 text-right font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#132337]/10">
+                  {records.map((record) => (
+                    <tr key={String(record.id)}>
+                      {config.columns.map((key, index) => {
+                        const value = showValue(config.fields.find((field) => field.key === key), record[key], options);
+                        return index === 0
+                          ? <th key={key} scope="row" className="px-3 py-3 text-left font-semibold">{value}</th>
+                          : <td key={key} className={`px-3 py-3 text-slate-700 ${["id", "code", "status", "is_active", "starts_on", "ends_on", "effective_on"].includes(key) ? "whitespace-nowrap" : ""}`}>{value}</td>;
+                      })}
+                      <td className="px-3 py-3 text-right">
+                        {resource === "colleges" ? (
+                          <button type="button" aria-label={`View programs in ${record.name}`}
+                            onClick={() => onViewPrograms(String(record.name))}
+                            className="cursor-pointer rounded-md px-2 py-1 font-semibold whitespace-nowrap text-[#244a70] hover:bg-slate-100">
+                            View programs
+                          </button>
+                        ) : (
+                          <button type="button" aria-label={`Edit ${record.name ?? record.academic_year}`}
+                            onClick={() => openEditor(record)} disabled={saving || needsLogin}
+                            className="cursor-pointer rounded-md px-2 py-1 font-semibold text-[#244a70] hover:bg-slate-100 disabled:opacity-50">Edit</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="rounded-lg border border-dashed border-[#132337]/20 p-5 text-sm text-slate-600">
+              {search || collegeFilter
+                ? "No records match your filters."
+                : resource === "colleges"
+                  ? "No colleges are assigned to programs in the existing catalog."
+                  : `No records yet. Add a ${config.singular} to get started.`}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function SchoolManagement() {
+  const [resource, setResource] = useState<SchoolResource>("colleges");
+  const [programCollege, setProgramCollege] = useState("");
+
+  function selectDirectory(directory: SchoolResource) {
+    setProgramCollege("");
+    setResource(directory);
+  }
+
+  function viewPrograms(college: string) {
+    setProgramCollege(college);
+    setResource("programs");
+  }
+  return (
+    <div className="grid min-w-0 gap-4 xl:grid-cols-[12rem_minmax(0,1fr)] xl:items-start">
+      <div className={`${panel} p-3 xl:hidden`}>
+        <label htmlFor="school-directory" className="mb-1.5 block text-xs font-semibold text-slate-600">School Management directory</label>
+        <select id="school-directory" className={control} value={resource} onChange={(event) => {
+          const value = event.target.value;
+          if (isSchoolResource(value)) selectDirectory(value);
+        }}>
+          {GROUPS.map(({ label, items }) => (
+            <optgroup key={label} label={label}>
+              {items.map((item) => <option key={item} value={item}>{SCHOOL_RESOURCES[item].label}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+
+      <nav aria-label="School Management directories" className={`${panel} hidden space-y-4 p-3 xl:block`}>
+        {GROUPS.map(({ label, items }) => (
+          <div key={label}>
+            <p className="mb-1.5 px-2 text-xs font-semibold text-slate-600">{label}</p>
+            <ul className="space-y-0.5">
+              {items.map((item) => (
+                <li key={item}>
+                  <button type="button" aria-current={resource === item ? "page" : undefined}
+                    onClick={() => selectDirectory(item)}
+                    className={`w-full cursor-pointer rounded-md px-2 py-2 text-left text-sm ${resource === item
+                      ? "bg-[#eaf0f6] font-semibold text-[#132337]"
+                      : "text-slate-700 hover:bg-slate-100"}`}>
+                    {SCHOOL_RESOURCES[item].label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
+
+      <DirectoryWorkspace key={resource} resource={resource}
+        initialCollege={resource === "programs" ? programCollege : ""} onViewPrograms={viewPrograms} />
+    </div>
+  );
+}
