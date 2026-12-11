@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
@@ -15,6 +15,11 @@ export default function FacultyLoginPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    // Next.js preserves this page's state when it hides the route.
+    return () => setResetOpen(false);
+  }, []);
 
   useEffect(() => {
     try {
@@ -34,6 +39,7 @@ export default function FacultyLoginPage() {
     setPassword("");
     setError("");
     const resetOnReturn = () => {
+      setResetOpen(false);
       setIsLoading(false);
       setEmail("");
       setPassword("");

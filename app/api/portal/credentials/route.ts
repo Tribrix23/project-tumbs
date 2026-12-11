@@ -5,6 +5,9 @@ import {
   type UploadedR2Document,
 } from "@/lib/r2";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { SHS_GWA_PATTERN } from "@/lib/shs-grades";
+
+const gwaPattern = new RegExp(`^${SHS_GWA_PATTERN}$`);
 
 const DOC_KEYS = [
   "form138",
@@ -64,6 +67,22 @@ export async function POST(req: Request) {
     } catch {
       return NextResponse.json(
         { error: "Invalid credentials JSON payload." },
+        { status: 400 }
+      );
+    }
+
+    const graduationYear = shsBackground?.yearGraduated;
+    if (typeof graduationYear !== "string" || !/^[0-9]{4}$/.test(graduationYear)) {
+      return NextResponse.json(
+        { error: "Enter a four-digit graduation year." },
+        { status: 400 }
+      );
+    }
+
+    const gwa = shsBackground?.gwa;
+    if (typeof gwa !== "string" || !gwaPattern.test(gwa)) {
+      return NextResponse.json(
+        { error: "Enter a numeric General Weighted Average (GWA), such as 95.5." },
         { status: 400 }
       );
     }

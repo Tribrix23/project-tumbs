@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
@@ -14,6 +14,11 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    // Next.js preserves this page's state when it hides the route.
+    return () => setResetOpen(false);
+  }, []);
 
   // Auto-redirect if user is already logged in (persists across browser restarts)
   useEffect(() => {
@@ -47,6 +52,7 @@ export default function LoginPage() {
   // Reset loading state & fields if returned via browser history/bfcache or logout
   useEffect(() => {
     const resetOnReturn = () => {
+      setResetOpen(false);
       setIsLoggingIn(false);
       setEmail("");
       setPassword("");

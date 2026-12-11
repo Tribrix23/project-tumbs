@@ -52,7 +52,13 @@ export async function POST(request: Request) {
       if (data !== true) return fail("This code is invalid or expired. Check the code or request a new one.", 400);
     }
     return NextResponse.json({ ok: true }, { headers });
-  } catch {
+  } catch (error) {
+    const errorCode = (error as { code?: unknown } | null)?.code;
+    if (errorCode === "PGRST202") {
+      console.error("Password reset database functions are unavailable. Apply supabase/migrations/034_password_resets.sql to the configured Supabase project.");
+    } else {
+      console.error("Password reset request failed.", { action });
+    }
     return fail("Password reset is temporarily unavailable. Try again later.", 503);
   }
 }

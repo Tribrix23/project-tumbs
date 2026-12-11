@@ -11,6 +11,7 @@ import { ProvinceDropdown } from "./components/ProvinceDropdown";
 import { CityDropdown } from "./components/CityDropdown";
 import { BarangayDropdown } from "./components/BarangayDropdown";
 import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
+import { ShsGraduationYearInput, ShsGwaInput, ShsHonorsSelect } from "@/app/components/ShsGraduationFields";
 
 const REQUIRED_DOCUMENTS = [
   {
@@ -1764,41 +1765,24 @@ export default function PortalPage() {
             </div>
 
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold mb-1">
+              <label className="block">
+                <span className="block text-xs font-semibold mb-1">
                   * General Weighted Average (GWA)
-                </label>
-                <input
-                  required
-                  name="gwa"
-                  type="text"
-                  placeholder="e.g. 92.5"
-                  className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">
+                </span>
+                <ShsGwaInput />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold mb-1">
                   * Year Graduated / Expected Graduation
-                </label>
-                <input
-                  required
-                  name="shsYearGraduated"
-                  type="text"
-                  placeholder="e.g. 2027"
-                  className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">
+                </span>
+                <ShsGraduationYearInput />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold mb-1">
                   Honors / Academic Awards
-                </label>
-                <input
-                  name="honors"
-                  type="text"
-                  placeholder="e.g. With High Honors (Optional)"
-                  className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
-                />
-              </div>
+                </span>
+                <ShsHonorsSelect />
+              </label>
             </div>
           </section>
 

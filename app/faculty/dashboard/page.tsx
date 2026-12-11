@@ -477,7 +477,7 @@ function AdmissionsDashboard({ faculty, onLogout }: {
     faculty.courseFaculty === true || faculty.role === "Course Faculty";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "exam-dates" | "applicants" | "admission-test" | "course-exams" | "class-schedule"
+    "exam-dates" | "applicants" | "admission-test" | "course-exams" | "class-schedule" | "student-sections" | "scheduler"
   >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchingApplicants, setIsSearchingApplicants] = useState(false);
@@ -2347,18 +2347,23 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                 Course Faculty Exams
               </button>
             )}
-            {isCourseFaculty && (
+            {isCourseFaculty && ([
+              { id: "class-schedule", label: "Room Capacity" },
+              { id: "student-sections", label: "Student Sections" },
+              { id: "scheduler", label: "Scheduler" },
+            ] as const).map(({ id, label }) => (
               <button
+                key={id}
                 type="button"
-                onClick={() => setActiveTab("class-schedule")}
-                aria-current={activeTab === "class-schedule" ? "page" : undefined}
+                onClick={() => setActiveTab(id)}
+                aria-current={activeTab === id ? "page" : undefined}
                 className={`w-full cursor-pointer rounded-lg px-4 py-2.5 text-left font-medium transition-colors ${
-                  activeTab === "class-schedule" ? "bg-[#d4a037] font-semibold text-[#0c1826]" : "text-white/80 hover:bg-white/10"
+                  activeTab === id ? "bg-[#d4a037] font-semibold text-[#0c1826]" : "text-white/80 hover:bg-white/10"
                 }`}
               >
-                Room Capacity &amp; Schedule
+                {label}
               </button>
-            )}
+            ))}
           </nav>
         </div>
 
@@ -3121,6 +3126,22 @@ function AdmissionsDashboard({ faculty, onLogout }: {
           )}
 
           {isCourseFaculty && activeTab === "class-schedule" && <CourseClassSchedule />}
+          {isCourseFaculty && activeTab === "student-sections" && (
+            <section aria-labelledby="student-sections-heading" className="rounded-2xl border border-[#132337]/12 bg-white p-5 sm:p-6">
+              <h2 id="student-sections-heading" className="font-serif text-2xl font-semibold">Student Sections</h2>
+              <p className="mt-5 rounded-lg border border-dashed border-slate-200 px-4 py-12 text-center text-sm text-slate-600">
+                No student sections yet.
+              </p>
+            </section>
+          )}
+          {isCourseFaculty && activeTab === "scheduler" && (
+            <section aria-labelledby="scheduler-heading" className="rounded-2xl border border-[#132337]/12 bg-white p-5 sm:p-6">
+              <h2 id="scheduler-heading" className="font-serif text-2xl font-semibold">Scheduler</h2>
+              <p className="mt-5 rounded-lg border border-dashed border-slate-200 px-4 py-12 text-center text-sm text-slate-600">
+                No classes scheduled yet.
+              </p>
+            </section>
+          )}
           {activeTab === "admission-test" && <AdmissionTestBuilder onTestSaved={(test, id) => {
             setAdmissionTestsList((current) => {
               const remaining = current.filter((entry) => entry.id !== id);

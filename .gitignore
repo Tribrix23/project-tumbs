@@ -7,6 +7,8 @@
 /supabase/migrations/*
 
 
+
+
 /node_modules
 /.pnp
 .pnp.*

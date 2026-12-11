@@ -30,6 +30,7 @@ import {
 } from "@/lib/admission-test";
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
 import { FaceEyeProctor } from "@/app/components/FaceEyeProctor";
+import { ShsGraduationYearInput, ShsGwaInput, ShsHonorsSelect } from "@/app/components/ShsGraduationFields";
 import { ClassSchedule } from "./ClassSchedule";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -3028,50 +3029,36 @@ export default function DashboardPage() {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                  <label className="block">
+                    <span className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
                       General Weighted Average (GWA)
-                    </label>
-                    <input
-                      required
-                      name="gwa"
-                      type="text"
+                    </span>
+                    <ShsGwaInput
                       defaultValue={String(
                         savedCredentials?.shsBackground?.gwa ?? ""
                       )}
-                      placeholder="* General Weighted Average (GWA)"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                  </label>
+                  <label className="block">
+                    <span className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
                       Year Graduated / Expected
-                    </label>
-                    <input
-                      required
-                      name="shsYearGraduated"
-                      type="text"
+                    </span>
+                    <ShsGraduationYearInput
                       defaultValue={String(
                         savedCredentials?.shsBackground?.yearGraduated ?? ""
                       )}
-                      placeholder="* Year Graduated / Expected"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
+                  </label>
+                  <label className="block">
+                    <span className="block text-[11px] font-semibold text-[#132337]/65 mb-1">
                       Honors / Academic Awards
-                    </label>
-                    <input
-                      name="honors"
-                      type="text"
+                    </span>
+                    <ShsHonorsSelect
                       defaultValue={String(
                         savedCredentials?.shsBackground?.honors ?? ""
                       )}
-                      placeholder="Honors / Academic Awards"
-                      className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                     />
-                  </div>
+                  </label>
                 </div>
               </fieldset>
 

@@ -52,15 +52,17 @@ export function ClassSchedule() {
                 <h3 className="font-semibold">{view.schedule.room.code} · {view.schedule.room.name}</h3>
                 <p className="mt-1 text-sm text-slate-600">{view.schedule.room.building}</p>
               </div>
-              <p className="mt-4 text-xs text-slate-600">{CLASS_TIME_ZONE}</p>
-              <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200">
-                {[...view.schedule.meetings].sort((a, b) => a.day - b.day || a.start.localeCompare(b.start)).map((meeting) => (
-                  <li key={`${meeting.day}-${meeting.start}`} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
-                    <span className="font-medium">{CLASS_DAYS[meeting.day - 1]}</span>
-                    <span>{timeLabel(meeting.start)} – {timeLabel(meeting.end)}</span>
-                  </li>
-                ))}
-              </ul>
+              {view.schedule.meetings.length ? <>
+                <p className="mt-4 text-xs text-slate-600">{CLASS_TIME_ZONE}</p>
+                <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200">
+                  {[...view.schedule.meetings].sort((a, b) => a.day - b.day || a.start.localeCompare(b.start)).map((meeting) => (
+                    <li key={`${meeting.day}-${meeting.start}`} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
+                      <span className="font-medium">{CLASS_DAYS[meeting.day - 1]}</span>
+                      <span>{timeLabel(meeting.start)} – {timeLabel(meeting.end)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </> : <p className="mt-4 text-sm text-slate-600">Class meeting times are pending.</p>}
             </div>
           )}
         </>}

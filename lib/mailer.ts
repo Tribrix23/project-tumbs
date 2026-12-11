@@ -1,6 +1,5 @@
 import nodemailer from "nodemailer";
 
-const SENDER_EMAIL = "tribrix23@gmail.com";
 const SENDER_NAME = "JDJS University Admissions";
 
 export interface ConfirmationEmailParams {
@@ -159,34 +158,39 @@ export function buildConfirmationEmailHtml(
 </html>`;
 }
 
-async function sendMailjetEmail(params: {
+async function sendSmtpEmail(params: {
   toEmail: string;
   toName: string;
   subject: string;
   htmlContent: string;
 }): Promise<{ sent: boolean; error?: string }> {
-  const host = process.env.MAILJET_SERVER?.trim();
-  const user = process.env.MAILJET_API_KEY?.trim();
-  const pass = process.env.MAILJET_SECRET_KEY?.trim();
-  const port = Number(process.env.SMTP_PORT?.trim() || 587);
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS?.trim();
+  const secureSetting = process.env.SMTP_SECURE?.trim().toLowerCase();
 
   if (!host || !user || !pass) {
-    return { sent: false, error: "Mailjet SMTP is not configured." };
+    return { sent: false, error: "Set SMTP_HOST, SMTP_USER, and SMTP_PASS to configure email delivery." };
   }
+  if (secureSetting && secureSetting !== "true" && secureSetting !== "false") {
+    return { sent: false, error: "SMTP_SECURE must be true or false." };
+  }
+  const port = Number(process.env.SMTP_PORT?.trim() || (secureSetting === "true" ? 465 : 587));
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return { sent: false, error: "SMTP_PORT must be a valid port number." };
   }
+  const secure = secureSetting ? secureSetting === "true" : port === 465;
 
   try {
     const transporter = nodemailer.createTransport({
       host,
       port,
-      secure: port === 465,
-      requireTLS: port !== 465,
+      secure,
+      requireTLS: !secure,
       auth: { user, pass },
     });
     await transporter.sendMail({
-      from: { name: SENDER_NAME, address: SENDER_EMAIL },
+      from: { name: SENDER_NAME, address: user },
       to: { name: params.toName, address: params.toEmail },
       subject: params.subject,
       html: params.htmlContent,
@@ -196,7 +200,7 @@ async function sendMailjetEmail(params: {
     const code = (error as { responseCode?: number } | null)?.responseCode;
     return {
       sent: false,
-      error: typeof code === "number" ? `Mailjet rejected the email (SMTP ${code}).` : "Mailjet SMTP delivery failed.",
+      error: typeof code === "number" ? `The SMTP server rejected the email (SMTP ${code}).` : "SMTP delivery failed.",
     };
   }
 }
@@ -207,7 +211,7 @@ export function sendPasswordResetEmail({ email, code, accountType }: {
   accountType: "applicant" | "faculty";
 }) {
   const portal = accountType === "faculty" ? "Faculty" : "Applicant";
-  return sendMailjetEmail({
+  return sendSmtpEmail({
     toEmail: email,
     toName: "",
     subject: `JDJS ${portal} password reset code`,
@@ -220,7 +224,7 @@ export function sendPasswordResetEmail({ email, code, accountType }: {
 export async function sendConfirmationEmail(
   params: ConfirmationEmailParams
 ): Promise<{ sent: boolean; error?: string }> {
-  return sendMailjetEmail({
+  return sendSmtpEmail({
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: `Confirm Your JDJS University Admissions Account (${params.applicantId})`,
@@ -272,7 +276,7 @@ export async function sendApplicantVerifiedEmail(params: {
 </body>
 </html>`;
 
-  return sendMailjetEmail({
+  return sendSmtpEmail({
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: "JDJS University: Your Application & Documents Are Verified",
@@ -336,7 +340,7 @@ export async function sendApplicantProblemEmail(params: {
 </body>
 </html>`;
 
-  return sendMailjetEmail({
+  return sendSmtpEmail({
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: "JDJS University: Action Required on Your Submitted Documents",
@@ -449,7 +453,7 @@ export async function sendExamResultEmail(params: {
 </body>
 </html>`;
 
-  return sendMailjetEmail({
+  return sendSmtpEmail({
     toEmail: params.toEmail,
     toName: params.applicantName.trim() || "Applicant",
     subject: `JDJS University: Your Entrance Examination Result (GPA ${gpaStr})`,
@@ -499,7 +503,7 @@ export async function sendCourseExamReminderEmail(params: {
 </body>
 </html>`;
 
-  return sendMailjetEmail({
+  return sendSmtpEmail({
     toEmail: params.toEmail,
     toName: params.applicantName.trim() || "Applicant",
     subject: `JDJS University: ${params.courseName} Exam Reminder (${params.examDateLabel})`,

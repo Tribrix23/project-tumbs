@@ -7,9 +7,7 @@ export type ClassMeeting = { day: number; start: string; end: string };
 export type ClassSchedulePlan = {
   room_ids: string[];
   seat_limit: number;
-  meetings: ClassMeeting[];
   assignments: Record<string, string>;
-  updated_at: string;
 };
 export type ClassApplicant = { id: string; name: string; accepted: boolean };
 export type ClassScheduleData = {

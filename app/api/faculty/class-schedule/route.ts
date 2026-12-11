@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { APPROVED_COURSE_REVIEW, CLASS_DAYS, type ClassMeeting, type ClassRoom, type ClassScheduleData } from "@/lib/class-schedule";
+import { APPROVED_COURSE_REVIEW, type ClassRoom, type ClassScheduleData } from "@/lib/class-schedule";
 import { getFacultySession } from "@/lib/faculty-session";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 const headers = { "Cache-Control": "no-store" };
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const pageSize = 250;
-const programRequired = "Ask Admissions Faculty to assign your program before saving a class schedule.";
-const setupRequired = "Apply the class schedule SQL in Supabase to save schedules and assign students.";
+const programRequired = "Ask Admissions Faculty to assign your program before saving room capacity.";
+const setupRequired = "Apply the room capacity migrations in Supabase before saving room capacity and assignments.";
 
 function fail(error: string, status: number) {
   return NextResponse.json({ error }, { status, headers });
@@ -16,9 +15,9 @@ function fail(error: string, status: number) {
 
 async function facultyAccess() {
   const session = await getFacultySession();
-  if (!session) return fail("Sign in again to manage class schedules.", 401);
+  if (!session) return fail("Sign in again to manage room capacity.", 401);
   if (session.must_change_password || (!session.course_faculty && session.role !== "Course Faculty")) {
-    return fail("Room Capacity & Schedule requires a Course Faculty account.", 403);
+    return fail("Room Capacity requires a Course Faculty account.", 403);
   }
   const supabase = getSupabaseAdmin();
   return { session, supabase };
@@ -98,15 +97,16 @@ async function loadApplicants(allowed: Access) {
 }
 
 function missingScheduleSchema(error: unknown) {
-  return ["42P01", "PGRST205", "PGRST200"].includes((error as { code?: string } | null)?.code ?? "");
+  return ["42P01", "PGRST205", "PGRST200", "PGRST202"].includes((error as { code?: string } | null)?.code ?? "");
 }
 
 function databaseFailure(error: unknown) {
   const code = (error as { code?: string } | null)?.code;
+  if (code === "PGRST202") return fail("Apply 035_room_capacity_without_meetings.sql in Supabase, then try saving again.", 503);
   if (missingScheduleSchema(error)) return fail(setupRequired, 503);
   if (code === "23P01") return fail("A selected room already has a class at that time.", 409);
   if (code === "23514") return fail("Check the selected rooms, accepted students, and seat limits. Refresh if room capacity changed.", 409);
-  return fail("The class schedule request failed. Try again.", 500);
+  return fail("The room capacity request failed. Try again.", 500);
 }
 
 export async function GET() {
@@ -122,7 +122,7 @@ export async function GET() {
 
     try {
       const [plan, applicants] = await Promise.all([
-        allowed.supabase.from("course_class_schedules").select("room_ids,seat_limit,meetings,assignments,updated_at")
+        allowed.supabase.from("course_class_schedules").select("room_ids,seat_limit,assignments")
           .eq("course_id", course.id).maybeSingle(),
         loadApplicants({ ...allowed, course }),
       ]);
@@ -139,62 +139,29 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
-  try {
-    const allowed = await access();
-    if (allowed instanceof NextResponse) return allowed;
-    const { applicantId } = (await req.json().catch(() => null)) ?? {};
-    if (typeof applicantId !== "string" || !applicantId.trim() || applicantId.length > 150) return fail("Choose an applicant to accept.", 400);
-
-    const { data: applicant, error: lookupError } = await forProgram(allowed)
-      .eq("id", applicantId).maybeSingle().overrideTypes<ApplicantRow, { merge: false }>();
-    if (lookupError) throw lookupError;
-    if (!applicant) return fail("Only active applicants with approved course documents for your program can be accepted here.", 404);
-
-    const { error } = await allowed.supabase.from("course_class_acceptances").insert({
-      applicant_id: applicant.id, course_id: allowed.course.id, accepted_by: allowed.session.id,
-    });
-    if (error?.code === "23505") return fail("This applicant is already accepted into a program. Refresh the list.", 409);
-    if (error) throw error;
-    return NextResponse.json({ success: true }, { status: 201, headers });
-  } catch (error) {
-    return databaseFailure(error);
-  }
-}
-
-function validMeeting(value: unknown): value is ClassMeeting {
-  const meeting = value as Partial<ClassMeeting> | null;
-  return Boolean(meeting && Number.isInteger(meeting.day) && meeting.day! >= 1 && meeting.day! <= CLASS_DAYS.length &&
-    typeof meeting.start === "string" && time.test(meeting.start) &&
-    typeof meeting.end === "string" && time.test(meeting.end) && meeting.start < meeting.end);
-}
-
 export async function PUT(req: Request) {
   try {
     const allowed = await access();
     if (allowed instanceof NextResponse) return allowed;
-    const { roomIds, seatLimit, meetings, assignments } = (await req.json().catch(() => null)) ?? {};
+    const { roomIds, seatLimit, assignments } = (await req.json().catch(() => null)) ?? {};
     if (!Array.isArray(roomIds) || !roomIds.length ||
         !roomIds.every((id: unknown) => typeof id === "string" && uuid.test(id)) ||
         new Set(roomIds.map((id: string) => id.toLowerCase())).size !== roomIds.length ||
         !Number.isInteger(seatLimit) || seatLimit < 1 || seatLimit > 2147483647) {
       return fail("Choose one or more rooms and enter a valid seat limit.", 400);
     }
-    if (!Array.isArray(meetings) || !meetings.length || !meetings.every(validMeeting)) {
-      return fail("Enter a day and valid start and end times for each class meeting.", 400);
-    }
-    if (meetings.some((a, index) => meetings.slice(0, index).some((b) => a.day === b.day && a.start < b.end && b.start < a.end))) {
-      return fail("Class meetings cannot overlap on the same day.", 400);
-    }
     if (!assignments || typeof assignments !== "object" || Array.isArray(assignments) ||
         Object.entries(assignments).some(([id, room]) => !id.trim() || id.length > 150 ||
           typeof room !== "string" || !roomIds.includes(room))) {
       return fail("Every assigned student must have one of the selected rooms.", 400);
     }
-    const { error } = await allowed.supabase.from("course_class_schedules").upsert({
-      course_id: allowed.course.id, room_ids: roomIds, seat_limit: seatLimit, meetings, assignments,
-      updated_by: allowed.session.id, updated_at: new Date().toISOString(),
-    }, { onConflict: "course_id" });
+    const { error } = await allowed.supabase.rpc("save_course_room_capacity", {
+      target_course_id: allowed.course.id,
+      selected_rooms: roomIds,
+      seat_count: seatLimit,
+      room_assignments: assignments,
+      faculty_id: allowed.session.id,
+    });
     if (error) throw error;
     return NextResponse.json({ success: true }, { headers });
   } catch (error) {
