@@ -1,37 +1,94 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+<p align="center">
+  <img src="./app/icon.png" width="72" height="72" alt="JDJS University crest">
+</p>
 
-## Getting Started
+<h1 align="center">JDJS University</h1>
 
-First, run the development server:
+<p align="center"><strong>Admissions portal and faculty workspace</strong></p>
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+<p align="center">
+  <a href="#what-you-can-do">Features</a> ·
+  <a href="#run-locally">Local setup</a> ·
+  <a href="#environment-variables">Configuration</a> ·
+  <a href="./api.md">Club API</a>
+</p>
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+<p align="center">
+  <img src="./public/jdjs-main-campus-aerial.webp" width="1120" alt="Aerial campus illustration showing the JDJS University administration building, courtyard, academic wings, and athletics field">
+  <br>
+  <em>JDJS Main Campus as pictured on the university homepage.</em>
+</p>
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Prospective students can explore undergraduate programs and apply online. Applicants use the portal to upload credentials, schedule entrance exams, and check their results. Faculty and administrators use a separate workspace to review applications and manage admissions and academic operations.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## What you can do
 
-## Learn More
+| Area | What it covers | Where to start |
+| --- | --- | --- |
+| University website | Explore the campus and browse published colleges and courses. | `/` |
+| Applications | Register for an admissions account and complete an applicant profile. | `/apply` |
+| Applicant dashboard | Upload academic credentials, book exam sessions, take published assessments, and check results and notifications. | `/login` → `/dashboard` |
+| Faculty workspace | Review applicants and submitted documents, build and publish admission tests, configure exam schedules, and manage course class schedules. | `/faculty/login` → `/faculty/dashboard` |
+| Administration | Manage the school catalog, academic calendar, institutional policies, and connected-site administrator assignments. Access depends on the account’s role. | Faculty workspace |
 
+## Run locally
 
-To learn more about Next.js, take a look at the following resources:
+**Requirements** · Node.js 22 or later and npm. Database-backed features require an authorized JDJS development Supabase project with the application schema and migrations already applied.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Install dependencies from the repository root.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+   ```bash
+   npm ci
+   ```
 
-## Deploy on Vercel
+2. Create an `.env.local` file in the repository root. Add the values for the services you need from [Environment variables](#environment-variables).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+3. Start the development server.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+   ```bash
+   npm run dev
+   ```
+
+4. Open [localhost:3000](http://localhost:3000). Use your issued applicant or faculty account to exercise signed-in flows.
+
+> [!NOTE]
+> The database bootstrap script and SQL schema and migrations are excluded from version control. For a fresh database, obtain the setup files from a maintainer. The `npm run db:setup` command also expects `DIRECT_DB_ACCESS` in a local `.env` file.
+
+### Environment variables
+
+| Service | Variables | Used for |
+| --- | --- | --- |
+| Supabase | `SUPABASE_URL`, `SUPABASE_SECRET_APIKEY` | Authentication, applicant records, admissions, and catalog data. |
+| Cloudflare R2 | `S3_CLOUDFLARE_API`, `ACCESS_ID`, `S3_SECRET_ACCESS_KEY`, `CLOUDFLARE_DEVELOPMENT_URL` | File uploads. Use the S3 API URL with the bucket path and configure the development URL for serving uploaded files. |
+| SMTP | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` with optional `SMTP_PORT` and `SMTP_SECURE` | Outbound email, including account confirmation and exam reminders. |
+| Exam reminders | `CRON_SECRET` | Authorizes scheduled reminder requests. Set the same value in the deployed app and the GitHub Actions secret, and set `APP_URL` in Actions to the deployed app origin. |
+
+Keep credentials in local environment files or your deployment secret store. The [exam reminders workflow](./.github/workflows/exam-reminders.yml) runs daily at noon Philippine time.
+
+### Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start the development server with hot reload. |
+| `npm run lint` | Run ESLint. |
+| `npm run build` | Build the application for production. |
+| `npm start` | Serve the production build. |
+
+## Codebase
+
+The app uses Next.js 16 App Router, React 19, TypeScript, and Tailwind CSS 4. Supabase provides authentication and PostgreSQL storage, Cloudflare R2 stores uploads, and Nodemailer sends email. MediaPipe powers camera checks during supported online assessments.
+
+| Path | Contents |
+| --- | --- |
+| [`app/`](./app/) | Public pages, applicant and faculty workspaces, and shared UI components. |
+| [`app/api/`](./app/api/) | Route handlers for authentication, admissions, scheduling, notifications, and integrations. |
+| [`lib/`](./lib/) | Shared business logic and service clients. |
+| [`public/`](./public/) | Campus imagery and browser-served assets. |
+
+## Club Event Facilitation integration
+
+The [Club API reference](./api.md) covers the public course catalog at `GET /api/public/catalog` and the Club administrator access check at `GET /api/connected-sites/clubs/auth`.
+
+## License
+
+Proprietary software. Copyright © 2026 John David L. Perez. All rights reserved. See [License.md](./License.md).
