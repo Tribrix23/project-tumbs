@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PasswordInput } from "@/app/components/PasswordInput";
+import { PasswordResetForm } from "@/app/components/PasswordResetForm";
 import { clearSchoolCatalogCache } from "@/lib/school-catalog-cache";
 
 export default function FacultyLoginPage() {
@@ -13,6 +14,7 @@ export default function FacultyLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -130,7 +132,10 @@ export default function FacultyLoginPage() {
             </div>
           )}
 
-          <form
+          {resetOpen ? <PasswordResetForm accountType="faculty" initialEmail={email} onClose={(resetEmail) => {
+            setEmail(resetEmail);
+            setResetOpen(false);
+          }} /> : <form
             onSubmit={handleSubmit}
             autoComplete="off"
             className="mt-6 space-y-4"
@@ -164,6 +169,12 @@ export default function FacultyLoginPage() {
               />
             </div>
 
+            <div className="text-right">
+              <button type="button" disabled={isLoading} className="cursor-pointer text-xs font-semibold text-[#244a70] underline underline-offset-2"
+                onClick={() => { setPassword(""); setError(""); setResetOpen(true); }}>
+                Forgot password?
+              </button>
+            </div>
             <button
               type="submit"
               disabled={isLoading}
@@ -171,7 +182,7 @@ export default function FacultyLoginPage() {
             >
               {isLoading ? "Signing In..." : "Sign In to Faculty Admin ›"}
             </button>
-          </form>
+          </form>}
         </div>
       </main>
     </div>

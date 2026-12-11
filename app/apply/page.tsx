@@ -8,6 +8,10 @@ import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
 import { PasswordInput } from "@/app/components/PasswordInput";
 
+function SignupChevron() {
+  return <span aria-hidden="true" className="size-1.5 -translate-y-px rotate-45 border-r-2 border-b-2 border-current" />;
+}
+
 const ANNOUNCEMENT_SLIDES = [
   [
     {
@@ -87,6 +91,7 @@ const APPLICATION_STEPS = [
 export default function ApplyPage() {
   const { navigateTo } = useNavigationLoader();
   const formRef = useRef<HTMLFormElement>(null);
+  const emailField = useRef<HTMLInputElement>(null);
   const [slideIndex, setSlideIndex] = useState(0);
   const [activationStage, setActivationStage] = useState<
     "idle" | "sent" | "activated" | "redirecting"
@@ -99,6 +104,7 @@ export default function ApplyPage() {
   const [resendNotice, setResendNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [emailTaken, setEmailTaken] = useState(false);
   const [passwordValue, setPasswordValue] = useState("");
   const [confirmPasswordValue, setConfirmPasswordValue] = useState("");
   const [programInput, setProgramInput] = useState("");
@@ -181,6 +187,7 @@ export default function ApplyPage() {
       return;
     }
     setSubmitError("");
+    setEmailTaken(false);
     const data = new FormData(e.currentTarget);
     const first = String(data.get("firstName") || "").trim();
     const middle = String(data.get("middleName") || "").trim();
@@ -241,6 +248,7 @@ export default function ApplyPage() {
       });
       const json = (await res.json()) as {
         error?: string;
+        code?: string;
         emailSent?: boolean;
         emailError?: string;
         applicant?: {
@@ -252,9 +260,14 @@ export default function ApplyPage() {
       };
 
       if (!res.ok || !json.applicant) {
-        setSubmitError(
-          json.error || "Unable to complete registration. Please try again."
-        );
+        if (json.code === "EMAIL_TAKEN") {
+          if (emailField.current?.value.trim().toLowerCase() === email.toLowerCase()) {
+            setEmailTaken(true);
+            emailField.current.focus();
+          }
+        } else {
+          setSubmitError(json.error || "Unable to complete registration. Please try again.");
+        }
         submitLockRef.current = false;
         setIsSubmitting(false);
         return;
@@ -499,6 +512,10 @@ export default function ApplyPage() {
                           . Click <strong>Confirm Account</strong> in the email
                           to activate your account.
                         </p>
+                        <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#132337]/75">
+                          If the email isn’t in your inbox, check your{" "}
+                          <strong>Spam or Junk</strong> folder.
+                        </p>
 
                         {emailWarning && (
                           <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 max-w-sm">
@@ -662,16 +679,25 @@ export default function ApplyPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-email" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Email
                         </label>
                         <input
+                          ref={emailField}
+                          id="application-email"
                           required
                           name="email"
                           type="email"
+                          aria-invalid={emailTaken || undefined}
+                          aria-describedby={emailTaken ? "application-email-error" : undefined}
+                          onChange={() => setEmailTaken(false)}
                           placeholder="e.g. juan@email.com"
-                          className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                          className={`w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                            emailTaken ? "border-red-500 focus:border-red-600 focus:ring-2 focus:ring-red-500"
+                              : "border-[#132337]/20 focus:border-[#132337]"
+                          }`}
                         />
+                        {emailTaken && <p id="application-email-error" role="alert" className="mt-1.5 text-xs font-medium text-red-700">This email is taken.</p>}
                       </div>
                     </div>
 
@@ -699,21 +725,25 @@ export default function ApplyPage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-sex" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Sex
                         </label>
-                        <select
-                          required
-                          name="sex"
-                          defaultValue=""
-                          className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm bg-white focus:border-[#132337] focus:outline-none"
-                        >
-                          <option value="" disabled>
-                            Please Select
-                          </option>
-                          <option value="M">Male (M)</option>
-                          <option value="F">Female (F)</option>
-                        </select>
+                        <div className="relative">
+                          <select
+                            id="application-sex"
+                            required
+                            name="sex"
+                            defaultValue=""
+                            className="w-full appearance-none rounded-md border border-[#132337]/20 bg-white py-2 pr-9 pl-3 text-sm focus:border-[#132337] focus:outline-none forced-colors:appearance-auto"
+                          >
+                            <option value="" disabled>Please Select</option>
+                            <option value="M">Male (M)</option>
+                            <option value="F">Female (F)</option>
+                          </select>
+                          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 flex w-9 items-center justify-center text-[#132337] forced-colors:hidden">
+                            <SignupChevron />
+                          </span>
+                        </div>
                       </div>
                       <div className="relative" ref={programBoxRef}>
                         <label htmlFor="application-program" className="block text-xs font-semibold text-[#132337] mb-1">
@@ -733,17 +763,18 @@ export default function ApplyPage() {
                               setProgramDropdownOpen(true);
                             }}
                             placeholder="Type or select a course..."
-                            className="w-full rounded-md border border-[#132337]/20 bg-white px-3 py-2 pr-8 text-sm focus:border-[#132337] focus:outline-none"
+                            className="w-full rounded-md border border-[#132337]/20 bg-white py-2 pr-9 pl-3 text-sm focus:border-[#132337] focus:outline-none"
                           />
                           <button
                             type="button"
                             aria-label="Toggle courses dropdown"
+                            aria-expanded={programDropdownOpen}
                             onClick={() =>
                               setProgramDropdownOpen((prev) => !prev)
                             }
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[#132337]/60 hover:text-[#132337] cursor-pointer px-1"
+                            className="absolute inset-y-0 right-0 flex w-9 cursor-pointer items-center justify-center rounded-r-md text-[#132337] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186]"
                           >
-                            ▾
+                            <SignupChevron />
                           </button>
                         </div>
 

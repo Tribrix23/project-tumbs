@@ -159,84 +159,68 @@ export function buildConfirmationEmailHtml(
 </html>`;
 }
 
-async function sendBrevoEmail(params: {
+async function sendMailjetEmail(params: {
   toEmail: string;
   toName: string;
   subject: string;
   htmlContent: string;
 }): Promise<{ sent: boolean; error?: string }> {
-  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  const host = process.env.MAILJET_SERVER?.trim();
+  const user = process.env.MAILJET_API_KEY?.trim();
+  const pass = process.env.MAILJET_SECRET_KEY?.trim();
+  const port = Number(process.env.SMTP_PORT?.trim() || 587);
 
-  // 1. Try Brevo REST API when an xkeysib- API key is configured
-  if (brevoKey && brevoKey.startsWith("xkeysib-")) {
-    try {
-      const res = await fetch("https://api.brevo.com/v3/smtp/email", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "api-key": brevoKey,
-        },
-        body: JSON.stringify({
-          sender: { name: SENDER_NAME, email: SENDER_EMAIL },
-          to: [
-            {
-              email: params.toEmail,
-              name: params.toName,
-            },
-          ],
-          subject: params.subject,
-          htmlContent: params.htmlContent,
-        }),
-      });
-      if (res.ok) {
-        return { sent: true };
-      }
-      const errText = await res.text();
-      console.warn("Brevo REST API failed, trying SMTP fallback:", errText);
-    } catch (err) {
-      console.warn("Brevo REST API error, trying SMTP fallback:", err);
-    }
+  if (!host || !user || !pass) {
+    return { sent: false, error: "Mailjet SMTP is not configured." };
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { sent: false, error: "SMTP_PORT must be a valid port number." };
   }
 
-  // 2. Fallback to Nodemailer SMTP (SMTP_SERVER, SMTP_PORT, BREVO_API_KEY)
-  const smtpHost = process.env.SMTP_SERVER?.trim();
-  const smtpPort = Number(process.env.SMTP_PORT || 587);
-  if (smtpHost && brevoKey) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465,
-        auth: {
-          user: SENDER_EMAIL,
-          pass: brevoKey,
-        },
-      });
-      await transporter.sendMail({
-        from: `"${SENDER_NAME}" <${SENDER_EMAIL}>`,
-        to: params.toEmail,
-        subject: params.subject,
-        html: params.htmlContent,
-      });
-      return { sent: true };
-    } catch (err) {
-      return {
-        sent: false,
-        error: err instanceof Error ? err.message : "SMTP send failed.",
-      };
-    }
+  try {
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      requireTLS: port !== 465,
+      auth: { user, pass },
+    });
+    await transporter.sendMail({
+      from: { name: SENDER_NAME, address: SENDER_EMAIL },
+      to: { name: params.toName, address: params.toEmail },
+      subject: params.subject,
+      html: params.htmlContent,
+    });
+    return { sent: true };
+  } catch (error) {
+    const code = (error as { responseCode?: number } | null)?.responseCode;
+    return {
+      sent: false,
+      error: typeof code === "number" ? `Mailjet rejected the email (SMTP ${code}).` : "Mailjet SMTP delivery failed.",
+    };
   }
+}
 
-  return {
-    sent: false,
-    error: "Email transport is not configured.",
-  };
+export function sendPasswordResetEmail({ email, code, accountType }: {
+  email: string;
+  code: string;
+  accountType: "applicant" | "faculty";
+}) {
+  const portal = accountType === "faculty" ? "Faculty" : "Applicant";
+  return sendMailjetEmail({
+    toEmail: email,
+    toName: "",
+    subject: `JDJS ${portal} password reset code`,
+    htmlContent: `<p>Enter this code to reset your JDJS ${portal} password.</p>
+      <p style="font-size:28px;letter-spacing:5px"><strong>${escapeHtml(code)}</strong></p>
+      <p>The code expires in 10 minutes. If you didn’t request a password reset, you can ignore this email.</p>`,
+  });
 }
 
 export async function sendConfirmationEmail(
   params: ConfirmationEmailParams
 ): Promise<{ sent: boolean; error?: string }> {
-  return sendBrevoEmail({
+  return sendMailjetEmail({
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: `Confirm Your JDJS University Admissions Account (${params.applicantId})`,
@@ -288,7 +272,7 @@ export async function sendApplicantVerifiedEmail(params: {
 </body>
 </html>`;
 
-  return sendBrevoEmail({
+  return sendMailjetEmail({
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: "JDJS University: Your Application & Documents Are Verified",
@@ -352,7 +336,7 @@ export async function sendApplicantProblemEmail(params: {
 </body>
 </html>`;
 
-  return sendBrevoEmail({
+  return sendMailjetEmail({
     toEmail: params.toEmail,
     toName: `${params.firstName} ${params.lastName}`.trim(),
     subject: "JDJS University: Action Required on Your Submitted Documents",
@@ -465,7 +449,7 @@ export async function sendExamResultEmail(params: {
 </body>
 </html>`;
 
-  return sendBrevoEmail({
+  return sendMailjetEmail({
     toEmail: params.toEmail,
     toName: params.applicantName.trim() || "Applicant",
     subject: `JDJS University: Your Entrance Examination Result (GPA ${gpaStr})`,
@@ -515,7 +499,7 @@ export async function sendCourseExamReminderEmail(params: {
 </body>
 </html>`;
 
-  return sendBrevoEmail({
+  return sendMailjetEmail({
     toEmail: params.toEmail,
     toName: params.applicantName.trim() || "Applicant",
     subject: `JDJS University: ${params.courseName} Exam Reminder (${params.examDateLabel})`,

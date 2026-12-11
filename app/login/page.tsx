@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
+import { PasswordResetForm } from "@/app/components/PasswordResetForm";
 
 export default function LoginPage() {
   const { navigateTo } = useNavigationLoader();
@@ -12,6 +13,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
 
   // Auto-redirect if user is already logged in (persists across browser restarts)
   useEffect(() => {
@@ -146,7 +148,10 @@ export default function LoginPage() {
             </div>
           )}
 
-          <form
+          {resetOpen ? <PasswordResetForm accountType="applicant" initialEmail={email} onClose={(resetEmail) => {
+            setEmail(resetEmail);
+            setResetOpen(false);
+          }} /> : <form
             onSubmit={handleSubmit}
             autoComplete="off"
             className="mt-6 space-y-4"
@@ -223,6 +228,12 @@ export default function LoginPage() {
               </div>
             </div>
 
+            <div className="text-right">
+              <button type="button" disabled={isLoggingIn} className="cursor-pointer text-xs font-semibold text-[#244a70] underline underline-offset-2"
+                onClick={() => { setPassword(""); setError(""); setResetOpen(true); }}>
+                Forgot password?
+              </button>
+            </div>
             <button
               type="submit"
               disabled={isLoggingIn}
@@ -230,7 +241,7 @@ export default function LoginPage() {
             >
               {isLoggingIn ? "Signing In..." : "Sign In to Applicant Portal ›"}
             </button>
-          </form>
+          </form>}
 
           <p className="mt-5 text-center text-xs text-[#132337]/65">
             Don&apos;t have an account yet?{" "}

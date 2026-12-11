@@ -1802,7 +1802,7 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                     <p className="mt-1 text-xs text-[#132337]/70">
                       Select the document(s) with an issue, then write a note
                       below. Clicking Send will email{" "}
-                      <strong>{selectedApplicant.email}</strong> via Brevo and
+                      <strong>{selectedApplicant.email}</strong> and
                       post to their portal notifications.
                     </p>
                   </div>

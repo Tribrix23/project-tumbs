@@ -180,7 +180,7 @@ export async function PATCH(req: Request) {
 
     const supabase = getSupabaseAdmin();
 
-    // Load applicant details so we can send notification & Brevo email on verification
+    // Load applicant details for the verification notification and email.
     let lookupQuery = supabase
       .from("applicants")
       .select("id, email, first_name, last_name, program, status");

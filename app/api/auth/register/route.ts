@@ -134,6 +134,7 @@ export async function POST(req: Request) {
     if (existing) {
       return NextResponse.json(
         {
+          code: "EMAIL_TAKEN",
           error:
             "Email is already taken. Please use a different email or sign in instead.",
         },
@@ -198,6 +199,7 @@ export async function POST(req: Request) {
         if (msg.includes("email")) {
           return NextResponse.json(
             {
+              code: "EMAIL_TAKEN",
               error:
                 "Email is already taken. Please use a different email or sign in instead.",
             },
