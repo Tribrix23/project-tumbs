@@ -29,6 +29,7 @@ import {
 } from "./PublishModal";
 import { QuestionCard } from "./QuestionCard";
 import { TestPreviewRunner } from "./TestPreviewRunner";
+import { MISSED_COURSE_DEADLINE, useDeadlinePassed } from "./useDeadlinePassed";
 
 const ADMISSION_PUBLISHED_STORAGE_KEY = "jdjs_admission_tests_published";
 
@@ -89,7 +90,9 @@ function createBlankQuestion(type: QuestionType = "multiple_choice"): TestQuesti
   };
 }
 
-export function AdmissionTestBuilder() {
+export function AdmissionTestBuilder({ onTestSaved }: {
+  onTestSaved?: (test: AdmissionTest | null, id: string) => void;
+}) {
   const [tests, setTests] = useState<AdmissionTest[]>([]);
   const [activeTestId, setActiveTestId] = useState<string>("");
   const [responses, setResponses] = useState<AdmissionTestResponse[]>([]);
@@ -127,9 +130,12 @@ export function AdmissionTestBuilder() {
   >({});
   const [publishModalMode, setPublishModalMode] =
     useState<PublishModalMode | null>(null);
+  const [savingPublication, setSavingPublication] = useState(false);
+  const [publicationError, setPublicationError] = useState("");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
   const skipNextDbSaveRef = useRef(true);
+  const pendingAutosave = useRef<Promise<void> | null>(null);
   const getFacultySessionContext = () => {
     try {
       const raw = sessionStorage.getItem("jdjs_faculty");
@@ -452,12 +458,13 @@ export function AdmissionTestBuilder() {
     } catch {
       // Ignore quota errors
     }
+    if (savingPublication) return;
     if (skipNextDbSaveRef.current) {
       skipNextDbSaveRef.current = false;
       return;
     }
     const timer = setTimeout(() => {
-      void fetch("/api/admission-tests", {
+      pendingAutosave.current = fetch("/api/admission-tests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -471,10 +478,10 @@ export function AdmissionTestBuilder() {
           setSaveNotice("Changes saved to database.");
           setTimeout(() => setSaveNotice(""), 2000);
         }
-      });
+      }).catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
-  }, [tests, hydrated]);
+  }, [tests, hydrated, savingPublication]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -511,35 +518,36 @@ export function AdmissionTestBuilder() {
     );
   }, [activeTest, publishedSnapshot]);
 
-  const isPastCourseDeadline = useMemo(() => {
-    if (!courseSubmissionDeadline) return false;
-    const ms = new Date(courseSubmissionDeadline).getTime();
-    return Number.isFinite(ms) && Date.now() > ms;
-  }, [courseSubmissionDeadline]);
+  const isPastCourseDeadline = useDeadlinePassed(courseSubmissionDeadline);
+  const missedDeadline = isPastCourseDeadline && !tests.some((test) => test.status === "published");
+  const deadlineMessage = missedDeadline ? MISSED_COURSE_DEADLINE : "The test submission deadline has passed. Contact Admissions Faculty.";
 
   const handleUnpublishButtonClick = () => {
+    setPublicationError("");
     setPublishModalMode("confirm-unpublish");
   };
 
   const handlePublishButtonClick = () => {
     if (isPastCourseDeadline) {
       setSaveNotice(
-        "Submission deadline has passed. You can no longer publish this test."
+        deadlineMessage
       );
       setTimeout(() => setSaveNotice(""), 3500);
       return;
     }
+    setPublicationError("");
     setPublishModalMode("confirm-publish");
   };
 
   const handleSaveAndPublishClick = () => {
     if (isPastCourseDeadline) {
       setSaveNotice(
-        "Submission deadline has passed. You can no longer publish this test."
+        deadlineMessage
       );
       setTimeout(() => setSaveNotice(""), 3500);
       return;
     }
+    setPublicationError("");
     if (activeTest.status !== "published") {
       setPublishModalMode("confirm-publish");
     } else if (hasUnpublishedChanges) {
@@ -547,73 +555,52 @@ export function AdmissionTestBuilder() {
     }
   };
 
-  const handleConfirmPublish = () => {
-    if (isPastCourseDeadline) {
-      setPublishModalMode(null);
-      setSaveNotice(
-        "Submission deadline has passed. You can no longer publish this test."
-      );
-      setTimeout(() => setSaveNotice(""), 3500);
+  const savePublication = async (status: AdmissionTest["status"]) => {
+    if (savingPublication) return;
+    if (status === "published" && isPastCourseDeadline) {
+      setPublicationError(deadlineMessage);
       return;
     }
-    const publishedVersion: AdmissionTest = {
+    const facCtx = getFacultySessionContext();
+    const next: AdmissionTest = {
       ...activeTest,
-      status: "published",
+      status,
+      createdBy: facCtx.facultyEmail || activeTest.createdBy,
+      courseId: facCtx.courseId || activeTest.courseId,
+      forCourseFaculty: facCtx.isCourseFaculty,
       updatedAt: new Date().toISOString(),
     };
-    setTests((prev) =>
-      prev.map((t) => (t.id === activeTest.id ? publishedVersion : t))
-    );
-    setPublishedSnapshots((prev) => ({
-      ...prev,
-      [activeTest.id]: JSON.parse(
-        JSON.stringify(publishedVersion)
-      ) as AdmissionTest,
-    }));
-    setPublishModalMode(null);
-    setSaveNotice("Admission test published to database.");
-    setTimeout(() => setSaveNotice(""), 2500);
-    const facCtx = getFacultySessionContext();
-    void fetch("/api/admission-tests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        test: publishedVersion,
-        createdBy: facCtx.facultyEmail || undefined,
-        forCourseFaculty: facCtx.isCourseFaculty,
-        courseId: facCtx.courseId || undefined,
-      }),
-    });
-  };
+    setPublicationError("");
+    setSavingPublication(true);
+    try {
+      await pendingAutosave.current;
+      if (status === "published" && courseSubmissionDeadline && Date.now() >= Date.parse(courseSubmissionDeadline)) {
+        setPublicationError(deadlineMessage);
+        return;
+      }
+      const response = await fetch("/api/admission-tests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ test: next }),
+      });
+      if (!response.ok) throw new Error("Could not save the test’s submission status. Try again.");
 
-  const handleConfirmUnpublish = () => {
-    const draftVersion: AdmissionTest = {
-      ...activeTest,
-      status: "draft",
-      updatedAt: new Date().toISOString(),
-    };
-    setTests((prev) =>
-      prev.map((t) => (t.id === activeTest.id ? draftVersion : t))
-    );
-    setPublishedSnapshots((prev) => {
-      const next = { ...prev };
-      delete next[activeTest.id];
-      return next;
-    });
-    setPublishModalMode(null);
-    setSaveNotice("Admission test unpublished (moved to Draft).");
-    setTimeout(() => setSaveNotice(""), 2500);
-    const facCtx = getFacultySessionContext();
-    void fetch("/api/admission-tests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        test: draftVersion,
-        createdBy: facCtx.facultyEmail || undefined,
-        forCourseFaculty: facCtx.isCourseFaculty,
-        courseId: facCtx.courseId || undefined,
-      }),
-    });
+      setTests((prev) => prev.map((test) => test.id === next.id ? next : test));
+      setPublishedSnapshots((prev) => {
+        const snapshots = { ...prev };
+        if (status === "published") snapshots[next.id] = next;
+        else delete snapshots[next.id];
+        return snapshots;
+      });
+      onTestSaved?.(next, next.id);
+      setPublishModalMode(null);
+      setSaveNotice(status === "published" ? "Admission test published to database." : "Admission test moved back to Draft.");
+      setTimeout(() => setSaveNotice(""), 2500);
+    } catch (error) {
+      setPublicationError(error instanceof Error ? error.message : "Could not save the test’s submission status.");
+    } finally {
+      setSavingPublication(false);
+    }
   };
 
   const testResponses = useMemo(
@@ -724,16 +711,21 @@ export function AdmissionTestBuilder() {
     });
   };
 
-  const handleDeleteTest = () => {
+  const handleDeleteTest = async () => {
     if (tests.length <= 1) return;
     const deletedId = activeTest.id;
+    try {
+      const response = await fetch(`/api/admission-tests?id=${encodeURIComponent(deletedId)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Could not delete the test. Try again.");
+    } catch {
+      setSaveNotice("Could not delete the test. Try again.");
+      return;
+    }
     const remaining = tests.filter((t) => t.id !== deletedId);
+    onTestSaved?.(null, deletedId);
     setTests(remaining);
     setActiveTestId(remaining[0].id);
     setActiveQuestionId(remaining[0].questions[0]?.id ?? null);
-    void fetch(`/api/admission-tests?id=${encodeURIComponent(deletedId)}`, {
-      method: "DELETE",
-    });
   };
 
   const addQuestion = (type: QuestionType = "multiple_choice") => {
@@ -1097,9 +1089,11 @@ export function AdmissionTestBuilder() {
           mode={publishModalMode}
           publishedTest={publishedSnapshot}
           draftTest={activeTest}
-          onClose={() => setPublishModalMode(null)}
-          onConfirmPublish={handleConfirmPublish}
-          onConfirmUnpublish={handleConfirmUnpublish}
+          busy={savingPublication}
+          error={publicationError}
+          onClose={() => { if (!savingPublication) setPublishModalMode(null); }}
+          onConfirmPublish={() => void savePublication("published")}
+          onConfirmUnpublish={() => void savePublication("draft")}
         />
       )}
 
@@ -1240,6 +1234,7 @@ export function AdmissionTestBuilder() {
             {saveNotice}
           </p>
         )}
+        {hydrated && missedDeadline && <p className="mt-2 text-xs font-semibold text-red-800">{MISSED_COURSE_DEADLINE}</p>}
       </section>
 
       {/* TAB 1: QUESTIONS BUILDER */}

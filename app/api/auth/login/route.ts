@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateApplicant } from "@/lib/db";
 import { getSupabaseAdmin, verifyPassword } from "@/lib/supabase-admin";
+import { clearApplicantScheduleSession, setApplicantScheduleSession } from "@/lib/applicant-schedule-session";
 
 interface LoginBody {
   email?: string;
@@ -25,7 +26,9 @@ export async function POST(req: Request) {
     if (demoUser) {
       const { password: _omit, ...safeDemo } = demoUser;
       void _omit;
-      return NextResponse.json({ user: safeDemo });
+      const response = NextResponse.json({ user: safeDemo });
+      clearApplicantScheduleSession(response);
+      return response;
     }
 
     const supabase = getSupabaseAdmin();
@@ -68,7 +71,7 @@ export async function POST(req: Request) {
       );
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       user: {
         id: row.id,
         email: row.email,
@@ -85,6 +88,8 @@ export async function POST(req: Request) {
         credentialsSubmitted: Boolean(row.credentials_submitted),
       },
     });
+    setApplicantScheduleSession(response, row.id, row.password_hash);
+    return response;
   } catch (err) {
     return NextResponse.json(
       {

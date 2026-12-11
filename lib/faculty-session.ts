@@ -56,7 +56,7 @@ export async function getFacultySession() {
 
   const { data, error } = await getSupabaseAdmin()
     .from("faculty_users")
-    .select("id, role, is_active, must_change_password, password_hash")
+    .select("id, email, role, is_active, must_change_password, password_hash, course_faculty, course_id")
     .eq("id", session.id)
     .maybeSingle();
   if (error) throw error;

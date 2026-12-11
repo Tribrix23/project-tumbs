@@ -30,6 +30,7 @@ import {
 } from "@/lib/admission-test";
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
 import { FaceEyeProctor } from "@/app/components/FaceEyeProctor";
+import { ClassSchedule } from "./ClassSchedule";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -213,7 +214,7 @@ export default function DashboardPage() {
   const [user, setUser] = useState<HardcodedUser>(HARDCODED_APPLICANTS[0]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "calendar" | "online-test" | "credentials"
+    "overview" | "calendar" | "online-test" | "credentials" | "class-schedule"
   >("overview");
   const [toolGuideSlide, setToolGuideSlide] = useState(0);
   const [publishedTests, setPublishedTests] = useState<AdmissionTest[]>([]);
@@ -964,7 +965,7 @@ export default function DashboardPage() {
     }, 180);
   };
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
     sessionOwnerRef.current = null;
     clearDisplayCache();
     setAvatar(null);
@@ -991,6 +992,7 @@ export default function DashboardPage() {
     } catch {
       // ignore storage errors
     }
+    await fetch("/api/portal/class-schedule", { method: "DELETE", keepalive: true }).catch(() => {});
     router.replace("/");
   };
 
@@ -1465,6 +1467,15 @@ export default function DashboardPage() {
               }`}
             >
               Exam Calendar
+            </button>
+            <button type="button" disabled={isExamInProgress}
+              aria-current={activeTab === "class-schedule" ? "page" : undefined}
+              onClick={() => setActiveTab("class-schedule")}
+              className={`w-full rounded-lg px-4 py-2.5 text-left font-medium transition-colors ${
+                activeTab === "class-schedule" ? "bg-[#d4a037] font-semibold text-[#0c1826]"
+                  : "text-white/80 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+              }`}>
+              Class Schedule
             </button>
             {isVerified && (
               <button
@@ -2022,6 +2033,7 @@ export default function DashboardPage() {
           {activeTab === "calendar" && (
             <div className="max-w-5xl mx-auto">{renderCalendarSection()}</div>
           )}
+          {activeTab === "class-schedule" && <ClassSchedule />}
 
           {activeTab === "online-test" && isVerified && (
             <div className="max-w-5xl mx-auto space-y-6">

@@ -378,7 +378,7 @@ export default function PortalPage() {
     saveDraft();
   }, [saveDraft]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     try {
       const prefixes = [
         "jdjs_form_completed_",
@@ -399,6 +399,7 @@ export default function PortalPage() {
     } catch {
       // ignore storage errors
     }
+    await fetch("/api/portal/class-schedule", { method: "DELETE", keepalive: true }).catch(() => {});
     router.push("/login");
   };
 

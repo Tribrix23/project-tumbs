@@ -15,6 +15,8 @@ import {
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
+import { CourseClassSchedule } from "./components/CourseClassSchedule";
+import { MISSED_COURSE_DEADLINE, useDeadlinePassed } from "./components/useDeadlinePassed";
 import { SuperAdministratorDashboard } from "./components/SuperAdministratorDashboard";
 import { clearWorkspaceSettings } from "./components/workspace-settings";
 import { clearSchoolCatalogCache } from "@/lib/school-catalog-cache";
@@ -475,7 +477,7 @@ function AdmissionsDashboard({ faculty, onLogout }: {
     faculty.courseFaculty === true || faculty.role === "Course Faculty";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "exam-dates" | "applicants" | "admission-test" | "course-exams"
+    "exam-dates" | "applicants" | "admission-test" | "course-exams" | "class-schedule"
   >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchingApplicants, setIsSearchingApplicants] = useState(false);
@@ -550,6 +552,18 @@ function AdmissionsDashboard({ faculty, onLogout }: {
   const [previewCourseTest, setPreviewCourseTest] =
     useState<AdmissionTest | null>(null);
   const [courseSubmissionDeadline, setCourseSubmissionDeadline] = useState("");
+  const [courseSubmissionState, setCourseSubmissionState] = useState<"loading" | "ready" | "error">("loading");
+  const courseSubmissionLoaded = courseSubmissionState === "ready";
+  const deadlinePassed = useDeadlinePassed(courseSubmissionDeadline);
+  const hasSubmittedCourseTest = isCourseFaculty && admissionTestsList.some((test) =>
+    test.status === "published" && test.forCourseFaculty === true &&
+    test.createdBy?.trim().toLowerCase() === faculty.email.trim().toLowerCase() &&
+    (!test.courseId || test.courseId.toLowerCase() === faculty.courseId?.toLowerCase())
+  );
+  const courseSubmissionLabel = hasSubmittedCourseTest ? "Test submitted"
+    : courseSubmissionState === "error" ? "Submission status unavailable"
+    : !courseSubmissionLoaded ? "Checking test submission"
+    : deadlinePassed ? "Test submission overdue" : "Test Submission Deadline";
   const [defaultCourseDeadline, setDefaultCourseDeadline] = useState("");
   const [isSavingCourseDeadline, setIsSavingCourseDeadline] = useState(false);
   const [courseDeadlineSaved, setCourseDeadlineSaved] = useState(false);
@@ -718,13 +732,13 @@ function AdmissionsDashboard({ faculty, onLogout }: {
         cache: "no-store",
       })
         .then(async (res) => {
-          if (!res.ok) return;
+          if (!res.ok) throw new Error("Could not load submission status.");
           const json = (await res.json()) as { tests?: AdmissionTest[] };
-          if (Array.isArray(json.tests)) {
-            setAdmissionTestsList(json.tests);
-          }
+          if (!Array.isArray(json.tests)) throw new Error("Missing submission status.");
+          setAdmissionTestsList(json.tests);
+          setCourseSubmissionState("ready");
         })
-        .catch(() => {});
+        .catch(() => setCourseSubmissionState("error"));
 
       // Hydrate from Supabase exam_settings
       const settingsParams = new URLSearchParams();
@@ -765,7 +779,7 @@ function AdmissionsDashboard({ faculty, onLogout }: {
             computeAutoReleaseDateFromMonths(loadedMonths) ?? "";
           setDefaultCourseDeadline(computedDefault);
           const resolvedDeadline =
-            json.appDates?.courseFacultyDeadline || computedDefault;
+            json.appDates?.courseFacultyDeadline || (facIsCourse ? "" : computedDefault);
 
           if (facIsCourse) {
             const dl = resolvedDeadline ? new Date(resolvedDeadline) : null;
@@ -2333,6 +2347,18 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                 Course Faculty Exams
               </button>
             )}
+            {isCourseFaculty && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("class-schedule")}
+                aria-current={activeTab === "class-schedule" ? "page" : undefined}
+                className={`w-full cursor-pointer rounded-lg px-4 py-2.5 text-left font-medium transition-colors ${
+                  activeTab === "class-schedule" ? "bg-[#d4a037] font-semibold text-[#0c1826]" : "text-white/80 hover:bg-white/10"
+                }`}
+              >
+                Room Capacity &amp; Schedule
+              </button>
+            )}
           </nav>
         </div>
 
@@ -2600,14 +2626,18 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                             onClick={() => toggleExamDay(day)}
                             title={
                               isCourseDeadlineDay
-                                ? "Test Submission Deadline"
+                                ? courseSubmissionLabel
                                 : isBlockedByDeadline
                                 ? "Cannot schedule before Test Submission Deadline"
                                 : undefined
                             }
                             className={`h-11 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
                               isCourseDeadlineDay
-                                ? "bg-red-600 text-white ring-2 ring-red-300 cursor-not-allowed opacity-90"
+                                ? hasSubmittedCourseTest
+                                  ? "bg-emerald-700 text-white ring-2 ring-emerald-300 cursor-not-allowed"
+                                  : courseSubmissionLoaded
+                                    ? "bg-red-600 text-white ring-2 ring-red-300 cursor-not-allowed"
+                                    : "bg-slate-100 text-slate-600 cursor-not-allowed"
                                 : isDisabled
                                 ? "bg-gray-100 text-gray-300 border border-transparent cursor-not-allowed"
                                 : isEnabled
@@ -2617,7 +2647,11 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                           >
                             <span>{day}</span>
                             {isCourseDeadlineDay ? (
-                              <span className="h-1 w-1 rounded-full bg-white mt-0.5" />
+                              <>
+                                <span className="sr-only">, {courseSubmissionLabel}</span>
+                                {hasSubmittedCourseTest ? <span aria-hidden="true" className="leading-none">✓</span>
+                                  : courseSubmissionLoaded && <span aria-hidden="true" className="mt-0.5 h-1 w-1 rounded-full bg-white" />}
+                              </>
                             ) : (
                               isEnabled &&
                               !isDisabled && (
@@ -2628,25 +2662,19 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                         );
                       })}
                     </div>
-                    {isCourseFaculty && courseSubmissionDeadline && (() => {
-                      const d = new Date(courseSubmissionDeadline);
-                      if (Number.isNaN(d.getTime())) return null;
-                      return (
-                        <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                          <span className="h-2.5 w-2.5 rounded-full bg-red-600 shrink-0" />
-                          <span>
-                            <strong>Test Submission Deadline:</strong>{" "}
-                            {d.toLocaleString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                              hour: "numeric",
-                              minute: "2-digit",
-                            })}
-                          </span>
-                        </div>
-                      );
-                    })()}
+                    {courseSubmissionLoaded && validCourseDeadline && !hasSubmittedCourseTest && (
+                      <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                        {deadlinePassed ? MISSED_COURSE_DEADLINE : <>
+                          <strong>Test Submission Deadline:</strong>{" "}
+                          {validCourseDeadline.toLocaleString(undefined, {
+                            month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+                          })}
+                        </>}
+                      </p>
+                    )}
+                    {courseSubmissionState === "error" && validCourseDeadline && !hasSubmittedCourseTest && (
+                      <p role="status" className="mt-3 text-xs text-slate-600">Could not check test submission status. Reload the page to try again.</p>
+                    )}
                   </div>
 
                   {/* Right Side: Active Dates + Morning / Afternoon Sessions */}
@@ -3092,7 +3120,13 @@ function AdmissionsDashboard({ faculty, onLogout }: {
             </section>
           )}
 
-          {activeTab === "admission-test" && <AdmissionTestBuilder />}
+          {isCourseFaculty && activeTab === "class-schedule" && <CourseClassSchedule />}
+          {activeTab === "admission-test" && <AdmissionTestBuilder onTestSaved={(test, id) => {
+            setAdmissionTestsList((current) => {
+              const remaining = current.filter((entry) => entry.id !== id);
+              return test ? [test, ...remaining] : remaining;
+            });
+          }} />}
 
           {activeTab === "course-exams" && !isCourseFaculty && (
             <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 space-y-6">
@@ -3175,14 +3209,7 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                           `${code}.faculty@jdjs.edu`)
                   );
                   const publishedForCourse = Boolean(publishedTest);
-                  const isDeadlinePassed = Boolean(
-                    courseSubmissionDeadline &&
-                      !Number.isNaN(
-                        new Date(courseSubmissionDeadline).getTime()
-                      ) &&
-                      Date.now() > new Date(courseSubmissionDeadline).getTime()
-                  );
-                  const isGreyedOut = isDeadlinePassed && !publishedForCourse;
+                  const isGreyedOut = deadlinePassed && !publishedForCourse;
                   return (
                     <div
                       key={course.id}

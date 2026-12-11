@@ -58,6 +58,8 @@ export function PublishModal({
   mode,
   publishedTest,
   draftTest,
+  busy,
+  error,
   onClose,
   onConfirmPublish,
   onConfirmUnpublish,
@@ -65,6 +67,8 @@ export function PublishModal({
   mode: PublishModalMode;
   publishedTest: AdmissionTest | null;
   draftTest: AdmissionTest;
+  busy: boolean;
+  error: string;
   onClose: () => void;
   onConfirmPublish: () => void;
   onConfirmUnpublish: () => void;
@@ -224,10 +228,12 @@ export function PublishModal({
             )}
           </div>
 
+          {error && <p role="alert" className="mt-4 text-sm text-red-800">{error}</p>}
           <div className="mt-6 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
+              disabled={busy}
               className="rounded-lg border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
             >
               Cancel
@@ -235,13 +241,14 @@ export function PublishModal({
             <button
               type="button"
               onClick={isPublish ? onConfirmPublish : onConfirmUnpublish}
+              disabled={busy}
               className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                 isPublish
                   ? "bg-[#132337] hover:bg-[#0c1826] text-white"
                   : "bg-amber-600 hover:bg-amber-700 text-white"
               }`}
             >
-              {isPublish ? "Confirm Publish" : "Unpublish"}
+              {busy ? "Saving…" : isPublish ? "Confirm Publish" : "Unpublish"}
             </button>
           </div>
         </div>
@@ -426,11 +433,13 @@ export function PublishModal({
           )}
         </div>
 
+        {error && <p role="alert" className="px-6 py-2 text-sm text-red-800">{error}</p>}
         {/* Lower-Right Action Footer */}
         <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-[#132337]/10 bg-[#f4f6f9]">
           <button
             type="button"
             onClick={onClose}
+            disabled={busy}
             className="rounded-lg border border-[#132337]/20 bg-white px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] cursor-pointer"
           >
             Close
@@ -438,9 +447,10 @@ export function PublishModal({
           <button
             type="button"
             onClick={onConfirmPublish}
+            disabled={busy}
             className="rounded-lg bg-[#132337] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0c1826] cursor-pointer shadow-sm"
           >
-            Publish Changes
+            {busy ? "Saving…" : "Publish Changes"}
           </button>
         </div>
       </div>
