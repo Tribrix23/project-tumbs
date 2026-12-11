@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { institutionalCalendarEvents } from "@/lib/school-calendar";
 import { SchoolCalendar, SchoolCalendarSkeleton } from "./SchoolCalendar";
 import { InstitutionalPolicies } from "./InstitutionalPolicies";
+import { BUILDING_PHOTO_LIMIT, BUILDING_PHOTO_TYPES } from "@/lib/building-photos";
 import {
   clearSchoolCatalogCache, readSchoolCatalogCache, writeSchoolCatalogCache, type DirectoryResponse,
 } from "@/lib/school-catalog-cache";
@@ -25,7 +26,25 @@ const primary = "inline-flex shrink-0 cursor-pointer items-center justify-center
 const secondary = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#132337]/20 bg-white px-4 py-2.5 text-sm font-semibold text-[#132337] hover:bg-slate-50 disabled:opacity-60";
 
 const NEW_COLLEGE = "__jdjs_new_college__";
-type Draft = { recordId?: string; createCollege?: boolean; values: Record<string, string> };
+type Draft = { recordId?: string; createCollege?: boolean; values: Record<string, string>; photo?: File };
+
+function BuildingPhoto({ record }: { record: SchoolRecord }) {
+  const [failed, setFailed] = useState(false);
+  const url = typeof record.photo_url === "string" ? record.photo_url : null;
+  if (!url || failed) {
+    return <div className="grid aspect-[3/2] w-24 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs text-slate-600">
+      {failed ? "Unavailable" : "No photo"}
+    </div>;
+  }
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="block w-24 shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186]"
+      aria-label={`Open ${record.photo_is_concept ? "concept image" : "photo"} of ${record.name} in a new tab`}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- R2 URLs are delivered directly from the configured bucket. */}
+      <img src={url} alt="" loading="lazy" decoding="async" width={96} height={64} onError={() => setFailed(true)}
+        className="aspect-[3/2] w-full rounded-lg bg-slate-100 object-cover" />
+    </a>
+  );
+}
 
 function makeDraft(fields: readonly SchoolField[], record?: SchoolRecord): Draft {
   return {
@@ -99,6 +118,7 @@ function DirectoryWorkspace({
   const config = getDirectory(resource);
   const isProfile = resource === "profile";
   const isCalendar = resource === "calendar";
+  const isBuildings = resource === "buildings";
   const endpoint = `/api/faculty/school-management?resource=${resource}`;
   const [data, setData] = useState<DirectoryResponse | null>(() => readSchoolCatalogCache(account, resource));
   const [loadError, setLoadError] = useState("");
@@ -176,10 +196,17 @@ function DirectoryWorkspace({
     setSaving(true);
     setSaveError("");
     try {
+      const { photo, ...values } = draft;
+      const payload = JSON.stringify(values);
+      const form = photo ? new FormData() : null;
+      if (form && photo) {
+        form.set("record", payload);
+        form.set("photo", photo);
+      }
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        headers: form ? undefined : { "Content-Type": "application/json" },
+        body: form ?? payload,
         signal: controller.signal,
       });
       const json = await response.json();
@@ -239,9 +266,9 @@ function DirectoryWorkspace({
           <h2 id="school-directory-title" className="font-serif text-2xl font-semibold">{config.label}</h2>
           <p className="mt-1 max-w-prose text-sm leading-6 text-slate-600">{config.description}</p>
         </div>
-        {data && !config.readOnly && !isCalendar && !draft && !needsLogin && (!isProfile || profile) && (
+        {data && !config.readOnly && !isCalendar && !draft && !needsLogin && (
           <button type="button" className={primary} onClick={() => openEditor(isProfile ? profile : undefined)}>
-            {isProfile ? "Edit profile" : `Add ${config.singular}`}
+            {isProfile ? (profile ? "Edit profile" : "Set up profile") : `Add ${config.singular}`}
           </button>
         )}
         {data && resource === "colleges" && !needsLogin && (
@@ -351,6 +378,28 @@ function DirectoryWorkspace({
                 </div>
               );
             })}
+            {isBuildings && (
+              <div className="sm:col-span-2">
+                <label htmlFor="school-building-photo" className="mb-1.5 block text-sm font-medium">Facility photo</label>
+                <input id="school-building-photo" type="file" accept={BUILDING_PHOTO_TYPES}
+                  aria-describedby="school-building-photo-hint"
+                  className={`${control} file:mr-3 file:rounded-md file:border-0 file:bg-[#132337] file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white`}
+                  onChange={(event) => {
+                    const photo = event.currentTarget.files?.[0];
+                    if (photo && photo.size > BUILDING_PHOTO_LIMIT) {
+                      event.currentTarget.value = "";
+                      setDraft((current) => current && { ...current, photo: undefined });
+                      setSaveError("Choose a photo up to 4 MB.");
+                      return;
+                    }
+                    setSaveError("");
+                    setDraft((current) => current && { ...current, photo });
+                  }} />
+                <p id="school-building-photo-hint" className="mt-1.5 text-xs text-slate-600">
+                  JPEG, PNG, or WebP up to 4 MB. Choosing a photo replaces the current image when you save.
+                </p>
+              </div>
+            )}
           </fieldset>
           {saveError && <p role="alert" className="mt-4 text-sm text-red-800">{saveError}</p>}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
@@ -374,7 +423,7 @@ function DirectoryWorkspace({
               </div>
             ))}
           </dl>
-        ) : <p className="mt-5 text-sm text-slate-600">The school profile has not been seeded. Apply the migration and retry.</p>
+        ) : <p className="mt-5 text-sm text-slate-600">Add the school’s institutional and contact details to get started.</p>
       )}
 
       {data && !isProfile && !isCalendar && !draft && (
@@ -401,7 +450,7 @@ function DirectoryWorkspace({
           {records.length > 0 ? (
             <div role="region" aria-label={`${config.label} table`} tabIndex={0}
               className="min-h-0 overflow-auto overscroll-contain rounded-lg border border-[#132337]/12 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186]">
-              <table className="w-full min-w-[30rem] text-left text-sm">
+              <table className={`w-full text-left text-sm ${isBuildings ? "min-w-[44rem]" : "min-w-[30rem]"}`}>
                 <thead className="sticky top-0 z-10 bg-[#eef2f6] text-xs text-slate-600">
                   <tr>
                     {config.columns.map((key) => (
@@ -418,7 +467,18 @@ function DirectoryWorkspace({
                       {config.columns.map((key, index) => {
                         const value = showValue(config.fields.find((field) => field.key === key), record[key], options);
                         return index === 0
-                          ? <th key={key} scope="row" className="px-3 py-3 text-left font-semibold">{value}</th>
+                          ? <th key={key} scope="row" className="px-3 py-3 text-left font-semibold">
+                              {isBuildings ? (
+                                <div className="flex items-center gap-3">
+                                  <BuildingPhoto key={String(record.photo_url)} record={record} />
+                                  <div className="w-56">
+                                    <p>{value}</p>
+                                    {record.description && <p className="mt-1 text-xs font-normal leading-5 text-slate-600">{String(record.description)}</p>}
+                                    {record.photo_is_concept === true && <p className="mt-1 text-xs font-normal text-slate-600">Concept image</p>}
+                                  </div>
+                                </div>
+                              ) : value}
+                            </th>
                           : <td key={key} className={`px-3 py-3 text-slate-700 ${["id", "code", "status", "is_active", "starts_on", "ends_on", "effective_on"].includes(key) ? "whitespace-nowrap" : ""}`}>{value}</td>;
                       })}
                       <td className="px-3 py-3 text-right">

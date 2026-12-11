@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { ExecutiveDashboard } from "./ExecutiveDashboard";
 import { SchoolManagement } from "./SchoolManagement";
+import { UserManagement } from "./UserManagement";
 
 const MODULE_GROUPS = [
   {
@@ -80,6 +81,7 @@ export function SuperAdministratorDashboard({
   onLogout: () => void;
 }) {
   const [activeModule, setActiveModule] = useState<ModuleName>("Executive Dashboard");
+  const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management";
   const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(null);
   const isDesktop = useSyncExternalStore(subscribeToDesktop, isDesktopViewport, serverDesktopSnapshot);
   const sidebarOpen = sidebarPreference ?? isDesktop;
@@ -205,10 +207,11 @@ export function SuperAdministratorDashboard({
         </header>
 
         <main aria-labelledby="super-admin-module-title"
-          className={`min-h-0 flex-1 ${activeModule === "School Management" ? "overflow-hidden" : "overflow-y-auto overscroll-contain"}`}>
-          <div className={`mx-auto max-w-[90rem] px-4 py-5 sm:px-8 sm:py-7 ${activeModule === "School Management" ? "h-full min-h-0" : ""}`}>
+          className={`min-h-0 flex-1 ${hasInternalScrolling ? "overflow-hidden" : "overflow-y-auto overscroll-contain"}`}>
+          <div className={`mx-auto max-w-[90rem] px-4 py-5 sm:px-8 sm:py-7 ${hasInternalScrolling ? "h-full min-h-0" : ""}`}>
           {activeModule === "Executive Dashboard" && <ExecutiveDashboard />}
           {activeModule === "School Management" && <SchoolManagement account={account} />}
+          {activeModule === "User Management" && <UserManagement />}
           </div>
         </main>
       </div>

@@ -5,6 +5,7 @@ import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
 import { academicPeriodEvents, examCalendarEvents, type CalendarFeed, type ExamCalendarRow } from "@/lib/school-calendar";
 import { getDirectory, isSchoolResource, type SchoolField, type SchoolRecord, type SchoolResource, type SchoolValue } from "@/lib/school-management";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { buildingPhotoUrl, uploadBuildingPhoto } from "@/lib/r2";
 import { isPolicyKey, POLICY_COLUMNS, POLICY_MAX_LENGTH, PUBLIC_POLICY_CACHE_TAG } from "@/lib/school-policy-documents";
 
 const noStore = { "Cache-Control": "no-store" };
@@ -32,11 +33,20 @@ function isMissingDirectory(error: unknown) {
 function databaseFailure(error: unknown, resource: SchoolResource | null) {
   const code = (error as { code?: string } | null)?.code;
   if (isMissingDirectory(error)) {
+    if (resource === "profile") {
+      return fail("Run the School Profile SQL (029) in Supabase, then retry.", 503);
+    }
     if (resource === "policies") {
       return fail("Run the Institutional Policies SQL in Supabase to save documents.", 503, "POLICY_SETUP_REQUIRED");
     }
     if (resource === "periods") {
       return fail("Run the Academic Periods SQL in Supabase, then retry to start adding terms.", 503, "ACADEMIC_PERIODS_SETUP_REQUIRED");
+    }
+    if (resource === "buildings") {
+      return fail("Run the Buildings and Facilities SQL (025) in Supabase, then retry.", 503);
+    }
+    if (resource === "rooms") {
+      return fail("Run the Rooms SQL (028) in Supabase, then retry.", 503);
     }
     return fail(resource === "programs" || resource === "colleges"
       ? "The existing degree catalog could not be loaded. Check the courses table in Supabase."
@@ -60,6 +70,17 @@ async function listRows<T = SchoolRecord>(table: string, columns: string, sort: 
     rows.push(...(data ?? []));
     if (!data || data.length < size) return rows as unknown as T[];
   }
+}
+
+function directoryColumns(resource: SchoolResource) {
+  const fields = getDirectory(resource).fields.map(({ key }) => key);
+  return resource === "buildings"
+    ? ["id", ...fields, "photo_key", "photo_is_concept"].join(",")
+    : [...new Set(["id", ...fields])].join(",");
+}
+
+function buildingWithPhoto(record: SchoolRecord) {
+  return { ...record, photo_url: buildingPhotoUrl(record.photo_key) };
 }
 
 async function calendarDirectory() {
@@ -186,7 +207,7 @@ export async function GET(req: Request) {
 
     const config = getDirectory(resource);
     const references = new Set(config.fields.map((field) => field.reference));
-    const columns = [...new Set(["id", ...config.fields.map(({ key }) => key)])].join(",");
+    const columns = directoryColumns(resource);
     const [records, buildings, periods, rooms] = await Promise.all([
       listRows(config.table, columns, config.orderBy),
       references.has("buildings") ? listRows("school_buildings", "id,name", "name") : [],
@@ -194,7 +215,7 @@ export async function GET(req: Request) {
       references.has("rooms") ? listRows("school_rooms", "id,name,code", "name") : [],
     ]);
     return NextResponse.json({
-      records,
+      records: resource === "buildings" ? records.map(buildingWithPhoto) : records,
       options: {
         buildings: buildings.map((row) => ({ value: row.id, label: row.name })),
         periods: periods.map((row) => ({ value: row.id, label: `${row.academic_year} · ${row.term}` })),
@@ -238,7 +259,15 @@ export async function POST(req: Request) {
     const config = getDirectory(resource);
     if (config.readOnly) return fail("Colleges are grouped from the existing degree catalog.", 405);
 
-    const body = await req.json().catch(() => null);
+    const multipart = resource === "buildings" && req.headers.get("content-type")?.startsWith("multipart/form-data");
+    let form: FormData | null = null;
+    let body;
+    try {
+      if (multipart) form = await req.formData();
+      body = form ? JSON.parse(String(form.get("record"))) : await req.json();
+    } catch {
+      return fail("Enter valid record details.", 400);
+    }
     if (!body || typeof body !== "object" || !body.values || typeof body.values !== "object" || Array.isArray(body.values)) {
       return fail("Enter valid record details.", 400);
     }
@@ -249,6 +278,8 @@ export async function POST(req: Request) {
     const payload: Record<string, SchoolValue> = {};
     try {
       for (const field of config.fields) {
+        if (resource === "buildings" && (field.key === "category" || field.key === "description") &&
+            body.values[field.key] === undefined) continue;
         if (!recordId || !field.createOnly) payload[field.key] = parseField(field, body.values[field.key]);
       }
       if (resource === "programs" && !recordId && !PROGRAM_CODE.test(String(payload.id))) {
@@ -269,6 +300,17 @@ export async function POST(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
+    const photo = form?.get("photo");
+    if (photo instanceof File) {
+      try {
+        const key = await uploadBuildingPhoto(photo);
+        if (!key) return fail("Choose a JPEG, PNG, or WebP photo up to 4 MB.", 400);
+        payload.photo_key = key;
+        payload.photo_is_concept = false;
+      } catch {
+        return fail("The photo could not be uploaded to R2. Try again.", 502);
+      }
+    }
     if (resource === "programs") {
       const normalize = (name: string) => name.trim().replace(/\s+/g, " ");
       const name = normalize(String(payload.college));
@@ -284,12 +326,14 @@ export async function POST(req: Request) {
     }
 
     const directory = supabase.from(config.table);
-    const query = recordId ? directory.update(payload).eq("id", recordId) : directory.insert(payload);
-    const fields = [...new Set(["id", ...config.fields.map(({ key }) => key)])].join(",");
-    const { data, error } = await query.select(fields).maybeSingle();
+    const query = resource === "profile"
+      ? directory.upsert({ ...payload, id: "jdjs" }, { onConflict: "id" })
+      : recordId ? directory.update(payload).eq("id", recordId) : directory.insert(payload);
+    const { data, error } = await query.select(directoryColumns(resource)).maybeSingle<SchoolRecord>();
     if (error) throw error;
     if (!data) return fail("This record no longer exists. Refresh the directory and try again.", 404);
-    return NextResponse.json({ record: data }, { status: recordId ? 200 : 201, headers: noStore });
+    return NextResponse.json({ record: resource === "buildings" ? buildingWithPhoto(data) : data },
+      { status: recordId ? 200 : 201, headers: noStore });
   } catch (error) {
     return databaseFailure(error, resource);
   }

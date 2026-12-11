@@ -1,4 +1,6 @@
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { createHash } from "node:crypto";
+import { BUILDING_PHOTO_PREFIX, BUILDING_PHOTO_LIMIT } from "@/lib/building-photos";
 
 export interface UploadedR2Document {
   key: string;
@@ -85,4 +87,31 @@ export async function uploadFileToR2(params: {
 export function getR2PublicMeta() {
   const { bucket, endpoint, publicBaseUrl } = getR2Config();
   return { bucket, endpoint, publicBaseUrl };
+}
+
+export function buildingPhotoUrl(key: unknown) {
+  if (typeof key !== "string" || !key.startsWith(BUILDING_PHOTO_PREFIX) ||
+      !/^[a-z0-9-]+\.(?:jpg|png|webp)$/.test(key.slice(BUILDING_PHOTO_PREFIX.length))) return null;
+  return `${getR2Config().publicBaseUrl}/${key}`;
+}
+
+export async function uploadBuildingPhoto(file: File) {
+  if (!file.size || file.size > BUILDING_PHOTO_LIMIT) return null;
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const isPng = buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const isJpeg = buffer.subarray(0, 3).equals(Buffer.from([255, 216, 255]));
+  const isWebp = buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP";
+  const extension = isJpeg ? "jpg" : isPng ? "png" : isWebp ? "webp" : null;
+  if (!extension) return null;
+
+  const hash = createHash("sha256").update(buffer).digest("hex");
+  const key = `${BUILDING_PHOTO_PREFIX}${hash}.${extension}`;
+  await getS3Client().send(new PutObjectCommand({
+    Bucket: getR2Config().bucket,
+    Key: key,
+    Body: buffer,
+    ContentType: `image/${isJpeg ? "jpeg" : extension}`,
+    CacheControl: "public, max-age=31536000, immutable",
+  }));
+  return key;
 }

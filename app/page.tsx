@@ -854,44 +854,29 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Full-Width Campus Showcase Banner */}
+        {/* Main campus aerial */}
         <section
           id="campus"
-          className="relative w-full min-h-[420px] lg:min-h-[480px] flex items-center overflow-hidden bg-[#132337]"
+          aria-labelledby="campus-heading"
+          className="bg-[#132337] text-white"
         >
-          <Image
-            src="/905568183_29844322288492740_1524157543482741916_n.jpg"
-            alt="JDJS University main campus entrance"
-            fill
-            className="object-cover object-center"
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0c1826]/92 via-[#132337]/65 to-[#132337]/25" />
-
-          <div className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-8 py-16">
-            <div className="max-w-xl">
-              <p className="text-xs uppercase tracking-[0.22em] text-[#d4a037] font-semibold mb-3">
-                Learn • Grow • Achieve • Together
-              </p>
-              <h2 className="font-serif text-3xl sm:text-5xl font-medium text-white tracking-tight">
-                Explore our campus
-              </h2>
-              <p className="mt-3 text-base text-white/85 leading-relaxed">
-                Step inside a purpose-built academic environment designed for
-                discovery, collaboration, and student well-being.
-              </p>
-
-              <div className="mt-7 flex flex-wrap gap-2.5 text-xs font-medium">
-                <span className="rounded-full bg-white text-[#132337] px-4 py-1.5">
-                  Main Academic Hall
-                </span>
-                <span className="rounded-full border border-white/40 bg-[#132337]/60 text-white px-4 py-1.5 backdrop-blur-sm">
-                  Robotics &amp; Tech Wing
-                </span>
-                <span className="rounded-full border border-white/40 bg-[#132337]/60 text-white px-4 py-1.5 backdrop-blur-sm">
-                  Green Quadrangle
-                </span>
-              </div>
-            </div>
+          <div className="mx-auto max-w-7xl px-4 py-10 sm:px-8 sm:py-14">
+            <h2 id="campus-heading" className="font-serif text-3xl font-medium tracking-tight sm:text-5xl">
+              Explore our campus
+            </h2>
+            <figure className="mt-5 sm:mt-7">
+              <Image
+                src="/jdjs-main-campus-aerial.webp"
+                alt="Aerial concept of JDJS University showing the main building, shaded courtyard, academic wings, robotics workshops, and athletics field"
+                width={1672}
+                height={941}
+                sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1279px) calc(100vw - 64px), 1216px"
+                className="h-auto w-full rounded-xl border border-white/15"
+              />
+              <figcaption className="mt-3 text-sm text-white/75">
+                Main campus concept. The Robotics and Engineering Workshops are in the lower left, beside the entrance.
+              </figcaption>
+            </figure>
           </div>
         </section>
 

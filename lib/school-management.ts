@@ -34,7 +34,7 @@ export const SCHOOL_RESOURCES = {
     label: "School Profile", singular: "school profile", description: "Contact details for JDJS University’s single campus.",
     table: "school_profile", orderBy: "id", columns: ["name", "email", "phone"],
     fields: [
-      { key: "name", label: "School name", required: true },
+      { key: "name", label: "School name", required: true, initial: "JDJS University" },
       { key: "address", label: "Campus address", kind: "textarea" },
       { key: "email", label: "Contact email", kind: "email" },
       { key: "phone", label: "Contact phone" },
@@ -62,11 +62,13 @@ export const SCHOOL_RESOURCES = {
     ],
   },
   buildings: {
-    label: "Buildings", singular: "building", description: "Register facilities on the single campus before assigning rooms to them.",
-    table: "school_buildings", orderBy: "name", columns: ["name", "code", "location", "is_active"],
+    label: "Buildings", singular: "facility", description: "Manage buildings and outdoor facilities on the main campus.",
+    table: "school_buildings", orderBy: "name", columns: ["name", "code", "category", "location", "is_active"],
     fields: [
       { key: "name", label: "Building name", required: true },
       { key: "code", label: "Building code", required: true },
+      { key: "category", label: "Category", kind: "choice", choices: ["Academic", "Research", "Athletics", "Administration", "Student services", "Other"], required: true, initial: "Academic" },
+      { key: "description", label: "Facility details", kind: "textarea" },
       { key: "location", label: "Campus location" }, activeField,
     ],
   },
