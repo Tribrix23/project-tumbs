@@ -3,18 +3,10 @@
 # dependencies
 /scripts
 /supabase/*
-!/supabase/migrations/
+
 /supabase/migrations/*
-!/supabase/migrations/022_school_management.sql
-!/supabase/migrations/023_academic_periods.sql
-!/supabase/migrations/024_institutional_policy_documents.sql
-!/supabase/migrations/025_buildings_and_facilities.sql
-!/supabase/migrations/026_building_photos_and_colleges.sql
-!/supabase/migrations/027_maintained_building_photos.sql
-!/supabase/migrations/028_school_rooms.sql
-!/supabase/migrations/029_school_profile.sql
-!/supabase/migrations/030_business_architecture_photo.sql
-!/supabase/migrations/031_connected_site_admins.sql
+
+
 /node_modules
 /.pnp
 .pnp.*
@@ -54,4 +46,3 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .phide/
-
