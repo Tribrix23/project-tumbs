@@ -47,6 +47,7 @@ export async function POST(req: Request) {
         updated_at: new Date().toISOString(),
       })
       .eq("id", faculty.id)
+      .eq("is_active", true)
       .eq("password_hash", faculty.password_hash)
       .eq("must_change_password", true)
       .select("id")

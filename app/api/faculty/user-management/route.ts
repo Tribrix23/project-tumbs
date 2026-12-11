@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getSupabaseAdmin, hashPassword } from "@/lib/supabase-admin";
 import { evaluatePassword } from "@/lib/password-rules";
 import { isConnectedSite, type AccountDirectory, type AccountListEntry } from "@/lib/connected-site-admins";
 
@@ -75,6 +76,10 @@ function listEntry(row: AccountRow, directory: AccountDirectory): AccountListEnt
   };
 }
 
+function canDisableFaculty(id: string, role: string, administratorId: string) {
+  return id !== administratorId && !isSuperAdministrator(role);
+}
+
 export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const requested = params.get("directory") ?? "faculty";
@@ -103,18 +108,91 @@ export async function GET(req: Request) {
     const { data, count, error } = await query.order("email").order("id").range(start, start + pageSize - 1)
       .overrideTypes<AccountRow[], { merge: false }>();
     if (error) throw error;
-    const records = (data ?? []).map((row) => listEntry(row, directory));
+    const records = (data ?? []).map((row) => {
+      const entry = listEntry(row, directory);
+      if (directory === "faculty") {
+        entry.canDisable = row.is_active === true && canDisableFaculty(row.id, row.role ?? "", allowed.id);
+      }
+      return entry;
+    });
     return NextResponse.json({ records, total: count ?? 0, pageSize }, { headers: noStore });
   } catch (error) {
     return serviceFailure(error, directory);
   }
 }
 
+async function createFaculty(body: unknown) {
+  const fields = body as Record<string, unknown> | null;
+  const name = typeof fields?.name === "string" ? fields.name.trim() : "";
+  const email = typeof fields?.email === "string" ? fields.email.trim().toLowerCase() : "";
+  const courseId = typeof fields?.courseId === "string" ? fields.courseId.trim() : "";
+  const password = typeof fields?.password === "string" ? fields.password : "";
+  if (!name || name.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !courseId || courseId.length > 150) {
+    return fail("Enter the faculty name, a valid email, and a program.", 400);
+  }
+  if (password.length < 12 || password.length > 72 || !evaluatePassword(password).isValid) {
+    return fail("Use 12 to 72 characters with uppercase, lowercase, a number, and a symbol.", 400);
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: course, error: courseError } = await supabase.from("courses")
+    .select("id").eq("id", courseId).eq("is_active", true).maybeSingle();
+  if (courseError) throw courseError;
+  if (!course) return fail("Choose an active program from the catalog.", 400);
+
+  const { error } = await supabase.from("faculty_users").insert({
+    id: randomUUID(),
+    full_name: name,
+    email,
+    role: "Course Faculty",
+    course_faculty: true,
+    course_id: course.id,
+    password_hash: hashPassword(password),
+    must_change_password: true,
+    is_active: true,
+  });
+  if (error?.code === "23505") return fail("A faculty account already uses this email.", 409);
+  if (error?.code === "42501") {
+    return fail("The database service role needs INSERT access to faculty_users.", 503);
+  }
+  if (error) throw error;
+  return NextResponse.json({ success: true }, { status: 201, headers: noStore });
+}
+
+async function disableFaculty(body: unknown, administratorId: string) {
+  const fields = body as Record<string, unknown> | null;
+  const id = fields?.id;
+  if (typeof id !== "string" || !id.trim() || id.length > 150 || fields?.isActive !== false) {
+    return fail("Choose a faculty account to disable.", 400);
+  }
+
+  const faculty = getSupabaseAdmin().from("faculty_users");
+  const { data: account, error: lookupError } = await faculty
+    .select("role,is_active").eq("id", id).maybeSingle();
+  if (lookupError) throw lookupError;
+  if (!account) return fail("That faculty account no longer exists.", 404);
+  if (!canDisableFaculty(id, account.role, administratorId)) {
+    return fail("Super Administrator accounts are protected.", 403);
+  }
+  if (account.is_active === false) return NextResponse.json({ success: true }, { headers: noStore });
+
+  const { data: updated, error } = await faculty
+    .update({ is_active: false, updated_at: new Date().toISOString() })
+    .eq("id", id).eq("role", account.role).select("id").maybeSingle();
+  if (error) throw error;
+  if (!updated) return fail("That faculty account changed. Refresh the directory and try again.", 409);
+  return NextResponse.json({ success: true }, { headers: noStore });
+}
+
 export async function POST(req: Request) {
+  const directory = new URL(req.url).searchParams.get("directory") ?? "sites";
+  if (directory !== "faculty" && directory !== "sites") return fail("Choose a writable account directory.", 400);
   try {
     const allowed = await access();
     if (allowed instanceof NextResponse) return allowed;
     const body = await req.json().catch(() => null);
+    if (directory === "faculty") return await createFaculty(body);
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const site = body?.site;
@@ -159,15 +237,18 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ success: true }, { status: 201, headers: noStore });
   } catch (error) {
-    return serviceFailure(error, "sites");
+    return serviceFailure(error, directory);
   }
 }
 
 export async function PATCH(req: Request) {
+  const directory = new URL(req.url).searchParams.get("directory") ?? "sites";
+  if (directory !== "faculty" && directory !== "sites") return fail("Choose a writable account directory.", 400);
   try {
     const allowed = await access();
     if (allowed instanceof NextResponse) return allowed;
     const body = await req.json().catch(() => null);
+    if (directory === "faculty") return await disableFaculty(body, allowed.id);
     if (typeof body?.id !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.id) ||
         typeof body.isActive !== "boolean") return fail("Choose an assignment and access status.", 400);
     const { data, error } = await getSupabaseAdmin().from("connected_site_admins")
@@ -176,6 +257,6 @@ export async function PATCH(req: Request) {
     if (!data) return fail("That site assignment no longer exists.", 404);
     return NextResponse.json({ success: true }, { headers: noStore });
   } catch (error) {
-    return serviceFailure(error, "sites");
+    return serviceFailure(error, directory);
   }
 }

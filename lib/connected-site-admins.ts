@@ -12,6 +12,7 @@ export interface AccountListEntry {
   name: string;
   email: string;
   role: string;
+  canDisable?: boolean;
   status: "Active" | "Inactive" | "Pending confirmation" | "Password change required";
 }
 

@@ -858,25 +858,23 @@ export default function Home() {
         <section
           id="campus"
           aria-labelledby="campus-heading"
-          className="bg-[#132337] text-white"
+          className="relative isolate flex min-h-[clamp(25rem,46vw,52rem)] scroll-mt-17 items-end overflow-hidden bg-[#132337] text-white"
         >
-          <div className="mx-auto max-w-7xl px-4 py-10 sm:px-8 sm:py-14">
-            <h2 id="campus-heading" className="font-serif text-3xl font-medium tracking-tight sm:text-5xl">
+          <Image
+            src="/jdjs-main-campus-aerial.webp"
+            alt="Aerial view of JDJS University with the main building, central courtyard, academic wings, and athletics field"
+            fill
+            sizes="100vw"
+            className="-z-20 object-cover object-[50%_44%]"
+          />
+          <div aria-hidden="true" className="absolute inset-0 -z-10 bg-linear-to-t from-[#0a1420]/95 via-[#0a1420]/35 via-45% to-transparent to-75%" />
+          <div className="mx-auto w-full max-w-7xl px-4 pt-32 pb-9 sm:px-8 sm:pb-12 lg:pb-14">
+            <h2 id="campus-heading" className="font-serif text-3xl leading-tight font-medium tracking-tight sm:text-5xl">
               Explore our campus
             </h2>
-            <figure className="mt-5 sm:mt-7">
-              <Image
-                src="/jdjs-main-campus-aerial.webp"
-                alt="Aerial concept of JDJS University showing the main building, shaded courtyard, academic wings, robotics workshops, and athletics field"
-                width={1672}
-                height={941}
-                sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1279px) calc(100vw - 64px), 1216px"
-                className="h-auto w-full rounded-xl border border-white/15"
-              />
-              <figcaption className="mt-3 text-sm text-white/75">
-                Main campus concept. The Robotics and Engineering Workshops are in the lower left, beside the entrance.
-              </figcaption>
-            </figure>
+            <p className="mt-3 max-w-lg text-sm leading-relaxed text-white sm:text-base">
+              See JDJS Main Campus from above, from the central courtyard to the athletics field.
+            </p>
           </div>
         </section>
 

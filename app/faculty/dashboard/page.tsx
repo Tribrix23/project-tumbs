@@ -16,6 +16,7 @@ import {
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
 import { SuperAdministratorDashboard } from "./components/SuperAdministratorDashboard";
+import { clearWorkspaceSettings } from "./components/workspace-settings";
 import { clearSchoolCatalogCache } from "@/lib/school-catalog-cache";
 import { TestPreviewRunner } from "./components/TestPreviewRunner";
 import {
@@ -167,6 +168,7 @@ export default function FacultyDashboardPage() {
 
   const confirmLogout = async () => {
     setShowLogoutConfirm(false);
+    if (isSuperAdministrator) clearWorkspaceSettings(faculty.id || faculty.email);
     sessionStorage.removeItem("jdjs_faculty");
     clearSchoolCatalogCache();
     setFaculty(null);
@@ -427,7 +429,8 @@ export default function FacultyDashboardPage() {
       )}
       {!faculty.mustChangePassword &&
         (isSuperAdministrator ? (
-          <SuperAdministratorDashboard name={displayName} account={faculty.id || faculty.email} onLogout={requestLogout} />
+          <SuperAdministratorDashboard name={displayName} account={faculty.id || faculty.email}
+            onLogout={(confirm) => confirm ? requestLogout() : void confirmLogout()} />
         ) : (
           <AdmissionsDashboard faculty={faculty} onLogout={requestLogout} />
         ))}

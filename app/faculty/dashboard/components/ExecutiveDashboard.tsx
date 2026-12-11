@@ -7,12 +7,7 @@ import {
   REPORTING_YEAR,
   type OperationsMonth,
 } from "./testdata";
-
-const PERIODS = [
-  { label: "Last 3 months", months: 3 },
-  { label: "Last 6 months", months: 6 },
-  { label: "Full year", months: 12 },
-] as const;
+import { SETTING_CHOICES, type WorkspaceSettings } from "./workspace-settings";
 
 const STATUS = [
   { key: "repairsCompleted", label: "Completed", color: "#126d61", side: "#094b44" },
@@ -38,7 +33,7 @@ const selectStyle = "h-10 w-full rounded-lg border border-[#132337]/20 bg-white 
 const sliceMotion = "motion-safe:transition-[transform,opacity] motion-safe:duration-[180ms] motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:data-[raised=true]:[transform:translateY(-7px)]";
 
 type StatusKey = (typeof STATUS)[number]["key"];
-type Period = (typeof PERIODS)[number]["months"];
+type Period = WorkspaceSettings["executivePeriod"];
 type SeriesKey = (typeof SERIES)[number]["key"];
 
 function summarize(rows: OperationsMonth[]) {
@@ -77,7 +72,7 @@ function donutPath(start: number, end: number) {
     L ${point(end, 0.63)} A 60.48 45.36 0 ${largeArc} 0 ${point(start, 0.63)} Z`;
 }
 
-function RepairStatus({ totals }: { totals: Totals }) {
+function RepairStatus({ totals, reduceMotion }: { totals: Totals; reduceMotion: boolean }) {
   const [hovered, setHovered] = useState<StatusKey | null>(null);
   const [focused, setFocused] = useState<StatusKey | null>(null);
   const [selected, setSelected] = useState<StatusKey | null>(null);
@@ -117,13 +112,13 @@ function RepairStatus({ totals }: { totals: Totals }) {
           )}
           <g pointerEvents="none">
             {slices.map(({ key, path, side }) => (
-              <g key={key} className={sliceMotion} data-raised={active === key}
+              <g key={key} className={reduceMotion ? undefined : sliceMotion} data-raised={active === key}
                 opacity={active && active !== key ? 0.28 : 1}>
                 <path d={path} fill={side} transform="translate(0 9)" />
               </g>
             ))}
             {slices.map(({ key, path, color }) => (
-              <g key={key} className={sliceMotion} data-raised={active === key}
+              <g key={key} className={reduceMotion ? undefined : sliceMotion} data-raised={active === key}
                 opacity={active && active !== key ? 0.28 : 1}>
                 <path d={path} fill={color} />
               </g>
@@ -167,8 +162,13 @@ function RepairStatus({ totals }: { totals: Totals }) {
   );
 }
 
-function OperationsTrend({ months, totals }: { months: number[]; totals: Totals[] }) {
-  const [seriesKey, setSeriesKey] = useState<SeriesKey>("requests");
+function OperationsTrend({ months, totals, initialMetric, reduceMotion }: {
+  months: number[];
+  totals: Totals[];
+  initialMetric: SeriesKey;
+  reduceMotion: boolean;
+}) {
+  const [seriesKey, setSeriesKey] = useState(initialMetric);
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
   const [focusedMonth, setFocusedMonth] = useState<number | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
@@ -233,7 +233,9 @@ function OperationsTrend({ months, totals }: { months: number[]; totals: Totals[
                   <span className="relative flex h-44 items-end justify-center px-px sm:h-48 sm:px-1">
                     {amount > 0 && (
                       <span aria-hidden="true"
-                        className={`h-full w-full max-w-10 origin-bottom rounded-t-[5px] motion-safe:transition-[transform,opacity] motion-safe:duration-[250ms] motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:starting:opacity-45 ${activeIndex >= 0 && activeIndex !== index ? "opacity-35" : "opacity-100"}`}
+                        className={`h-full w-full max-w-10 origin-bottom rounded-t-[5px]
+                          ${reduceMotion ? "" : "motion-safe:transition-[transform,opacity] motion-safe:duration-[250ms] motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:starting:opacity-45"}
+                          ${activeIndex >= 0 && activeIndex !== index ? "opacity-35" : "opacity-100"}`}
                         style={{ transform: `scaleY(${amount / axisMax})`, backgroundColor: series.color }}
                       />
                     )}
@@ -251,8 +253,11 @@ function OperationsTrend({ months, totals }: { months: number[]; totals: Totals[
   );
 }
 
-export function ExecutiveDashboard() {
-  const [period, setPeriod] = useState<Period>(6);
+export function ExecutiveDashboard({ settings }: {
+  settings: Pick<WorkspaceSettings, "executivePeriod" | "executiveMetric" | "reduceMotion" | "showRepairSpend">;
+}) {
+  const [reportingPeriod, setReportingPeriod] = useState(settings.executivePeriod);
+  const period = Number(reportingPeriod);
   const end = REPORTING_MONTHS.length;
   const start = end - period;
   const months = Array.from({ length: period }, (_, index) => start + index);
@@ -267,8 +272,10 @@ export function ExecutiveDashboard() {
     { name: "Repair requests", value: number.format(totals.requests), detail: `${rate(totals.repairsCompleted, totals.requests)}% completed` },
     { name: "Equipment loans", value: number.format(totals.equipmentLoans), detail: change(totals.equipmentLoans, previous?.equipmentLoans) },
     { name: "Club event attendance", value: number.format(totals.eventAttendance), detail: change(totals.eventAttendance, previous?.eventAttendance) },
-    { name: "Repair spending", value: money.format(totals.repairSpend), detail: change(totals.repairSpend, previous?.repairSpend) },
   ];
+  if (settings.showRepairSpend) {
+    metrics.push({ name: "Repair spending", value: money.format(totals.repairSpend), detail: change(totals.repairSpend, previous?.repairSpend) });
+  }
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -280,12 +287,12 @@ export function ExecutiveDashboard() {
         <div className="grid w-full gap-3 sm:grid-cols-[minmax(10rem,1fr)_auto] xl:w-auto">
           <div className="space-y-1.5">
             <label htmlFor="executive-period" className="block text-xs font-semibold text-[#e0eaf3]">Reporting period</label>
-            <select id="executive-period" value={period} onChange={(event) => setPeriod(Number(event.target.value) as Period)} className={selectStyle}>
-              {PERIODS.map(({ label, months }) => <option key={months} value={months}>{label}</option>)}
+            <select id="executive-period" value={reportingPeriod} onChange={(event) => setReportingPeriod(event.target.value as Period)} className={selectStyle}>
+              {Object.entries(SETTING_CHOICES.executivePeriod).map(([months, label]) => <option key={months} value={months}>{label}</option>)}
             </select>
           </div>
-          <button type="button" onClick={() => setPeriod(6)}
-            disabled={period === 6}
+          <button type="button" onClick={() => setReportingPeriod(settings.executivePeriod)}
+            disabled={reportingPeriod === settings.executivePeriod}
             className="h-10 cursor-pointer self-end rounded-lg border border-white/30 px-4 text-sm font-semibold hover:bg-white/10 disabled:cursor-default disabled:opacity-50"
           >
             Reset period
@@ -293,7 +300,7 @@ export function ExecutiveDashboard() {
         </div>
       </section>
 
-      <dl aria-label="Key operating metrics" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 sm:gap-4">
+      <dl aria-label="Key operating metrics" className={`grid gap-3 sm:grid-cols-2 sm:gap-4 ${settings.showRepairSpend ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
         {metrics.map(({ name, value, detail }) => (
           <div key={name} className={`${panel} px-4 py-4 sm:px-5`}>
             <dt className="text-sm font-medium text-slate-600">{name}</dt>
@@ -304,8 +311,8 @@ export function ExecutiveDashboard() {
       </dl>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(19rem,1fr)]">
-        <OperationsTrend months={months} totals={monthlyTotals} />
-        <RepairStatus totals={totals} />
+        <OperationsTrend months={months} totals={monthlyTotals} initialMetric={settings.executiveMetric} reduceMotion={settings.reduceMotion} />
+        <RepairStatus totals={totals} reduceMotion={settings.reduceMotion} />
       </div>
 
     </div>

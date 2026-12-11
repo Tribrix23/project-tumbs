@@ -1,0 +1,74 @@
+export const SETTING_CHOICES = {
+  startPage: {
+    "Executive Dashboard": "Executive Dashboard",
+    "School Management": "School Management",
+    "User Management": "User Management",
+    "Audit Logs": "Audit Logs",
+    "System Settings": "System Settings",
+  },
+  sidebar: { responsive: "Automatic", collapsed: "Collapsed", expanded: "Expanded" },
+  directory: { faculty: "Faculty", applicants: "Non-faculty", sites: "Connected site admins" },
+  density: { comfortable: "Comfortable", compact: "Compact" },
+  executivePeriod: { "3": "Last 3 months", "6": "Last 6 months", "12": "Full year" },
+  executiveMetric: { requests: "Repairs", equipmentLoans: "Equipment", eventAttendance: "Club events" },
+  auditTimeZone: { "Asia/Manila": "Philippine Time (UTC+8)", UTC: "Coordinated Universal Time (UTC)" },
+  auditOrder: { newest: "Newest first", oldest: "Oldest first" },
+  auditClock: { "12h": "12-hour (AM/PM)", "24h": "24-hour" },
+  auditOutcome: { all: "All outcomes", Success: "Success", Denied: "Denied", Failed: "Failed" },
+} as const;
+
+export type ChoiceSetting = keyof typeof SETTING_CHOICES;
+export type ToggleSetting = "reduceMotion" | "confirmLogout" | "showRepairSpend" | "showAuditIds";
+export type WorkspaceSettings = {
+  [Key in ChoiceSetting]: Extract<keyof (typeof SETTING_CHOICES)[Key], string>;
+} & Record<ToggleSetting, boolean>;
+
+export const DEFAULT_SETTINGS: WorkspaceSettings = {
+  startPage: "Executive Dashboard",
+  sidebar: "responsive",
+  directory: "faculty",
+  density: "comfortable",
+  executivePeriod: "6",
+  executiveMetric: "requests",
+  auditTimeZone: "Asia/Manila",
+  auditOrder: "newest",
+  auditClock: "12h",
+  auditOutcome: "all",
+  reduceMotion: false,
+  confirmLogout: true,
+  showRepairSpend: true,
+  showAuditIds: true,
+};
+
+function storageKey(account: string) {
+  return `jdjs_super_admin_test_settings:${account.trim().toLowerCase()}`;
+}
+
+export function readWorkspaceSettings(account: string): WorkspaceSettings {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(storageKey(account)) ?? "null") as Record<string, unknown> | null;
+    const settings = { ...DEFAULT_SETTINGS };
+    for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof WorkspaceSettings)[]) {
+      const value = saved?.[key];
+      const valid = key in SETTING_CHOICES
+        ? typeof value === "string" && Object.hasOwn(SETTING_CHOICES[key as ChoiceSetting], value)
+        : typeof value === "boolean";
+      if (valid) Object.assign(settings, { [key]: value });
+    }
+    return settings;
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveWorkspaceSettings(account: string, settings: WorkspaceSettings) {
+  window.sessionStorage.setItem(storageKey(account), JSON.stringify(settings));
+}
+
+export function clearWorkspaceSettings(account: string) {
+  try {
+    window.sessionStorage.removeItem(storageKey(account));
+  } catch {
+    // Logout can still complete when browser storage is unavailable.
+  }
+}

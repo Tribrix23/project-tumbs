@@ -5,6 +5,11 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { ExecutiveDashboard } from "./ExecutiveDashboard";
 import { SchoolManagement } from "./SchoolManagement";
 import { UserManagement } from "./UserManagement";
+import { RolesAndPermissions } from "./RolesAndPermissions";
+import { AuditLogs } from "./AuditLogs";
+import { SystemSettings } from "./SystemSettings";
+import { readWorkspaceSettings, type WorkspaceSettings } from "./workspace-settings";
+import type { AccountDirectory } from "@/lib/connected-site-admins";
 
 const MODULE_GROUPS = [
   {
@@ -78,24 +83,37 @@ export function SuperAdministratorDashboard({
 }: {
   name: string;
   account: string;
-  onLogout: () => void;
+  onLogout: (confirm: boolean) => void;
 }) {
-  const [activeModule, setActiveModule] = useState<ModuleName>("Executive Dashboard");
-  const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management";
+  const [settings, setSettings] = useState(() => readWorkspaceSettings(account));
+  const [activeModule, setActiveModule] = useState<ModuleName>(settings.startPage);
+  const [accountDirectory, setAccountDirectory] = useState<AccountDirectory>(settings.directory);
+  const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management" ||
+    activeModule === "Roles and Permissions" || activeModule === "Audit Logs" || activeModule === "System Settings";
   const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(null);
   const isDesktop = useSyncExternalStore(subscribeToDesktop, isDesktopViewport, serverDesktopSnapshot);
-  const sidebarOpen = sidebarPreference ?? isDesktop;
+  const defaultSidebarOpen = settings.sidebar === "responsive" ? isDesktop : settings.sidebar === "expanded";
+  const sidebarOpen = sidebarPreference ?? defaultSidebarOpen;
+  const animateSidebar = sidebarPreference !== null && !settings.reduceMotion;
   const sidebarToggle = useRef<HTMLButtonElement>(null);
+
+  function applySettings(next: WorkspaceSettings) {
+    if (next.sidebar !== settings.sidebar) {
+      if (next.sidebar === "collapsed") sidebarToggle.current?.focus({ preventScroll: true });
+      setSidebarPreference(null);
+    }
+    setSettings(next);
+  }
 
   return (
     <div className={`flex h-dvh flex-col overflow-hidden bg-[#f4f6f9] text-[#132337] lg:grid
-      ${sidebarPreference !== null ? `motion-safe:lg:transition-[grid-template-columns] ${sidebarMotion}` : ""}
+      ${animateSidebar ? `motion-safe:lg:transition-[grid-template-columns] ${sidebarMotion}` : ""}
       ${sidebarOpen ? "lg:grid-cols-[18rem_minmax(0,1fr)]" : "lg:grid-cols-[0rem_minmax(0,1fr)]"}`}>
       <aside
         id="super-admin-sidebar"
         inert={!sidebarOpen}
         className={`fixed inset-x-0 top-16 z-30 flex max-h-[calc(100dvh-4rem)] flex-col bg-[#132337] text-white shadow-lg lg:relative lg:inset-auto lg:h-dvh lg:max-h-none lg:w-72 lg:shadow-none
-          ${sidebarPreference !== null ? `motion-safe:transition-transform ${sidebarMotion}` : ""}
+          ${animateSidebar ? `motion-safe:transition-transform ${sidebarMotion}` : ""}
           ${sidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"}`}
       >
         <div className="flex shrink-0 items-center gap-3 border-b border-white/10 p-6">
@@ -136,6 +154,7 @@ export function SuperAdministratorDashboard({
                       aria-current={label === activeModule ? "page" : undefined}
                       onClick={() => {
                         setActiveModule(label);
+                        if (label === "User Management") setAccountDirectory(settings.directory);
                         if (!isDesktop) {
                           setSidebarPreference(false);
                           sidebarToggle.current?.focus({ preventScroll: true });
@@ -170,7 +189,7 @@ export function SuperAdministratorDashboard({
         <div className="shrink-0 border-t border-white/10 p-4">
           <button
             type="button"
-            onClick={onLogout}
+            onClick={() => onLogout(settings.confirmLogout)}
             className="w-full cursor-pointer rounded-lg border border-white/20 py-2 text-xs font-semibold hover:bg-white hover:text-[#132337]"
           >
             Log Out
@@ -187,7 +206,7 @@ export function SuperAdministratorDashboard({
               aria-label="Toggle sidebar"
               aria-controls="super-admin-sidebar"
               aria-expanded={sidebarOpen}
-              onClick={() => setSidebarPreference((current) => !(current ?? isDesktop))}
+              onClick={() => setSidebarPreference((current) => !(current ?? defaultSidebarOpen))}
               className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#132337]/15 text-[#132337] transition-colors hover:bg-[#132337] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186]"
             >
               <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -209,9 +228,15 @@ export function SuperAdministratorDashboard({
         <main aria-labelledby="super-admin-module-title"
           className={`min-h-0 flex-1 ${hasInternalScrolling ? "overflow-hidden" : "overflow-y-auto overscroll-contain"}`}>
           <div className={`mx-auto max-w-[90rem] px-4 py-5 sm:px-8 sm:py-7 ${hasInternalScrolling ? "h-full min-h-0" : ""}`}>
-          {activeModule === "Executive Dashboard" && <ExecutiveDashboard />}
+          {activeModule === "Executive Dashboard" && <ExecutiveDashboard settings={settings} />}
           {activeModule === "School Management" && <SchoolManagement account={account} />}
-          {activeModule === "User Management" && <UserManagement />}
+          {activeModule === "User Management" && <UserManagement key={accountDirectory} initialDirectory={accountDirectory} />}
+          {activeModule === "Roles and Permissions" && <RolesAndPermissions onViewAccounts={(directory) => {
+            setAccountDirectory(directory);
+            setActiveModule("User Management");
+          }} />}
+          {activeModule === "Audit Logs" && <AuditLogs settings={settings} />}
+          {activeModule === "System Settings" && <SystemSettings account={account} settings={settings} onSave={applySettings} />}
           </div>
         </main>
       </div>

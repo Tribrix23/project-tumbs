@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { CONNECTED_SITES, isConnectedSite, type AccountDirectory, type AccountListEntry } from "@/lib/connected-site-admins";
+import { CONNECTED_SITES, isConnectedSite, type AccountDirectory, type AccountListEntry, type ConnectedSite } from "@/lib/connected-site-admins";
 
 const directories: { id: AccountDirectory; label: string; column: string; description: string }[] = [
   { id: "faculty", label: "Faculty", column: "Role", description: "Faculty and administrator accounts in the university portal." },
@@ -14,9 +14,49 @@ const secondary = "shrink-0 cursor-pointer rounded-lg border border-[#132337]/20
 const primary = "shrink-0 cursor-pointer rounded-lg bg-[#132337] px-4 py-2 text-sm font-semibold text-white hover:bg-[#233e58] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186] disabled:cursor-default disabled:opacity-50";
 type DirectoryResult = { records: AccountListEntry[]; total: number; pageSize: number };
 type Loaded = { key: string; result?: DirectoryResult; error?: string };
+type Program = { id: string; name: string; college: string | null };
 
-export function UserManagement() {
-  const [directory, setDirectory] = useState<AccountDirectory>("faculty");
+function FacultyProgramField() {
+  const [attempt, setAttempt] = useState(0);
+  const [programs, setPrograms] = useState<Program[]>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadPrograms() {
+      try {
+        const response = await fetch("/api/courses", { signal: controller.signal });
+        if (!response.ok) throw new Error("Could not load programs.");
+        const { courses } = (await response.json()) as { courses: Program[] };
+        if (!controller.signal.aborted) setPrograms(courses);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+    void loadPrograms();
+    return () => controller.abort();
+  }, [attempt]);
+
+  return (
+    <div className="space-y-1 text-sm sm:col-span-2">
+      <label htmlFor="faculty-program">Program</label>
+      <select id="faculty-program" name="courseId" className={control} defaultValue="" required>
+        <option value="">{failed ? "Programs unavailable" : !programs ? "Loading programs…" : programs.length ? "Choose a program" : "No active programs"}</option>
+        {programs?.map(({ id, name, college }) => <option key={id} value={id}>{college ? `${name} · ${college}` : name}</option>)}
+      </select>
+      {failed && <button className={secondary} type="button" onClick={() => {
+        setFailed(false);
+        setAttempt((value) => value + 1);
+      }}>Retry loading programs</button>}
+    </div>
+  );
+}
+
+export function UserManagement({ initialDirectory = "faculty", connectedSite }: {
+  initialDirectory?: AccountDirectory;
+  connectedSite?: ConnectedSite;
+}) {
+  const [directory, setDirectory] = useState<AccountDirectory>(connectedSite ? "sites" : initialDirectory);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [site, setSite] = useState("");
@@ -30,9 +70,12 @@ export function UserManagement() {
   const [notice, setNotice] = useState("");
   const section = directories.find(({ id }) => id === directory)!;
   const isSites = directory === "sites";
+  const isFaculty = directory === "faculty";
+  const mutationUrl = isFaculty ? `${endpoint}?directory=faculty` : endpoint;
+  const selectedSite = connectedSite ?? site;
   const params = new URLSearchParams({ directory, page: String(page) });
   if (query) params.set("q", query);
-  if (isSites && site) params.set("site", site);
+  if (isSites && selectedSite) params.set("site", selectedSite);
   const url = `${endpoint}?${params}`;
   const key = `${url}&revision=${revision}`;
   const current = loaded?.key === key ? loaded : undefined;
@@ -67,32 +110,39 @@ export function UserManagement() {
     setNotice("");
   }
 
-  async function saveAssignment(event: FormEvent<HTMLFormElement>) {
+  async function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const values = new FormData(event.currentTarget);
     const email = String(values.get("email") ?? "").trim().toLowerCase();
-    const targetSite = String(values.get("site") ?? "");
+    const targetSite = connectedSite ?? String(values.get("site") ?? "");
+    const credentials = { email, name: values.get("name"), password: values.get("password") };
+    const account = isFaculty
+      ? { ...credentials, courseId: values.get("courseId") }
+      : { ...credentials, mode, site: targetSite };
+    const failure = isFaculty ? "Could not create the faculty account." : "Could not save site access.";
     setBusy(true);
     setActionError("");
     setNotice("");
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch(mutationUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, email, site: targetSite, name: values.get("name"), password: values.get("password") }),
+        body: JSON.stringify(account),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Could not save site access.");
+      if (!response.ok) throw new Error(payload.error ?? failure);
       setFormOpen(false);
       setSearchInput(email);
       setQuery(email);
-      setSite(targetSite);
+      if (isSites) setSite(targetSite);
       setPage(1);
       setRevision((value) => value + 1);
-      setNotice("Site administrator access saved.");
+      setNotice(isFaculty
+        ? "Faculty account created. The faculty member will set a new password at first sign-in."
+        : "Site administrator access saved.");
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not save site access.");
+      setActionError(error instanceof Error ? error.message : failure);
     } finally {
       setBusy(false);
     }
@@ -100,22 +150,24 @@ export function UserManagement() {
 
   async function changeAccess(entry: AccountListEntry) {
     if (busy) return;
-    const isActive = entry.status === "Inactive";
+    if (isFaculty && (!entry.canDisable || !window.confirm(`Disable faculty sign-in for ${entry.name}?`))) return;
+    const isActive = isSites && entry.status === "Inactive";
+    const failure = isFaculty ? "Could not disable the faculty account." : "Could not update site access.";
     setBusy(true);
     setActionError("");
     setNotice("");
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch(mutationUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: entry.id, isActive }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Could not update site access.");
+      if (!response.ok) throw new Error(payload.error ?? failure);
       setRevision((value) => value + 1);
-      setNotice(isActive ? "Site access enabled." : "Site access disabled.");
+      setNotice(isFaculty ? "Faculty account disabled." : isActive ? "Site access enabled." : "Site access disabled.");
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not update site access.");
+      setActionError(error instanceof Error ? error.message : failure);
     } finally {
       setBusy(false);
     }
@@ -123,66 +175,69 @@ export function UserManagement() {
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-[#132337]/12 bg-white p-4 text-[#132337] sm:p-6">
-      <nav aria-label="Account directories" className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 pb-4">
+      {!connectedSite && <nav aria-label="Account directories" className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 pb-4">
         {directories.map(({ id, label }) => (
           <button key={id} type="button" aria-pressed={id === directory} disabled={busy}
             className={`${secondary} aria-pressed:border-[#9aacbc] aria-pressed:bg-[#eaf0f6]`}
             onClick={() => openDirectory(id)}>{label}</button>
         ))}
-      </nav>
-      <div className="mt-4 flex min-h-0 flex-1 flex-col">
+      </nav>}
+      <div className={`flex min-h-0 flex-1 flex-col ${connectedSite ? "" : "mt-4"}`}>
         <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-serif text-2xl font-bold">{section.label}</h2>
-            <p className="mt-1 text-sm text-slate-600">{section.description}</p>
+            <h2 className="font-serif text-2xl font-bold">{connectedSite ? CONNECTED_SITES[connectedSite] : section.label}</h2>
+            <p className="mt-1 text-sm text-slate-600">{connectedSite
+              ? "An active assignment grants administrator access for this website."
+              : section.description}</p>
           </div>
-          {isSites && result && !formOpen && (
+          {(isSites || isFaculty) && result && !formOpen && (
             <button type="button" className={primary} disabled={busy}
               onClick={() => { setFormOpen(true); setMode("create"); setActionError(""); setNotice(""); }}>
-              Add site administrator
+              {isFaculty ? "Add faculty" : "Add site administrator"}
             </button>
           )}
         </header>
         {notice && <p role="status" className="mb-3 shrink-0 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{notice}</p>}
         {actionError && <p role="alert" className="mb-3 shrink-0 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-900">{actionError}</p>}
         {formOpen ? (
-          <form onSubmit={saveAssignment} className="min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <form onSubmit={saveAccount} className="min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-4">
             <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
-              <legend className="mb-4 font-semibold">Site administrator access</legend>
-              <label className="space-y-1 text-sm">
+              <legend className="mb-4 font-semibold">{isFaculty ? "Course faculty account" : "Site administrator access"}</legend>
+              {isSites && <label className="space-y-1 text-sm">
                 <span>Account setup</span>
                 <select className={control} value={mode} onChange={(event) => setMode(event.target.value === "assign" ? "assign" : "create")}>
                   <option value="create">Create sign-in account</option>
                   <option value="assign">Assign existing account</option>
                 </select>
-              </label>
-              <label className="space-y-1 text-sm">
+              </label>}
+              {isSites && !connectedSite && <label className="space-y-1 text-sm">
                 <span>Connected website</span>
                 <select name="site" className={control} defaultValue={site} required>
                   <option value="">Choose a website</option>
                   {Object.entries(CONNECTED_SITES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
-              </label>
+              </label>}
               <label className="space-y-1 text-sm">
-                <span>Display name</span>
+                <span>{isFaculty ? "Full name" : "Display name"}</span>
                 <input name="name" className={control} autoComplete="off" maxLength={120} required />
               </label>
               <label className="space-y-1 text-sm">
                 <span>Email</span>
                 <input name="email" type="email" className={control} autoComplete="off" maxLength={254} required />
               </label>
-              {mode === "create" ? (
+              {isFaculty && <FacultyProgramField />}
+              {isFaculty || mode === "create" ? (
                 <label className="space-y-1 text-sm sm:col-span-2">
-                  <span>Initial password</span>
+                  <span>{isFaculty ? "Temporary password" : "Initial password"}</span>
                   <input name="password" type="password" className={control} autoComplete="new-password"
-                    minLength={12} maxLength={72} aria-describedby="connected-admin-password" required />
-                  <span id="connected-admin-password" className="block text-xs text-slate-600">At least 12 characters with uppercase, lowercase, a number, and a symbol.</span>
+                    minLength={12} maxLength={72} aria-describedby="managed-account-password" required />
+                  <span id="managed-account-password" className="block text-xs text-slate-600">At least 12 characters with uppercase, lowercase, a number, and a symbol.</span>
                 </label>
               ) : <p className="text-sm text-slate-600 sm:col-span-2">Use the email of a confirmed account in the shared Supabase project.</p>}
             </fieldset>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button type="button" className={secondary} disabled={busy} onClick={() => { setFormOpen(false); setActionError(""); }}>Cancel</button>
-              <button type="submit" className={primary} disabled={busy}>{busy ? "Saving…" : "Grant access"}</button>
+              <button type="submit" className={primary} disabled={busy}>{busy ? "Saving…" : isFaculty ? "Create faculty account" : "Grant access"}</button>
             </div>
           </form>
         ) : (
@@ -197,7 +252,7 @@ export function UserManagement() {
                   value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search by name or email" />
                 <button type="submit" className={secondary}>Search</button>
               </form>
-              {isSites && <select aria-label="Filter by website" className={`${control} sm:w-auto`} value={site}
+              {isSites && !connectedSite && <select aria-label="Filter by website" className={`${control} sm:w-auto`} value={site}
                 onChange={(event) => { setSite(event.target.value); setPage(1); }}>
                 <option value="">All websites</option>
                 {Object.entries(CONNECTED_SITES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -222,9 +277,9 @@ export function UserManagement() {
                       <thead className="sticky top-0 bg-[#eef2f6] text-xs text-slate-700">
                         <tr>
                           <th scope="col" className="px-3 py-3">Name and email</th>
-                          <th scope="col" className="px-3 py-3">{section.column}</th>
+                          {!connectedSite && <th scope="col" className="px-3 py-3">{section.column}</th>}
                           <th scope="col" className="px-3 py-3">Status</th>
-                          {isSites && <th scope="col" className="px-3 py-3 text-right">Access</th>}
+                          {(isSites || isFaculty) && <th scope="col" className="px-3 py-3 text-right">Access</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
@@ -234,12 +289,19 @@ export function UserManagement() {
                               {entry.name}
                               <span className="block text-xs font-normal text-slate-600 wrap-anywhere">{entry.email}</span>
                             </th>
-                            <td className="px-3 py-3">{isSites && isConnectedSite(entry.role) ? CONNECTED_SITES[entry.role] : entry.role}</td>
+                            {!connectedSite && <td className="px-3 py-3">{isSites && isConnectedSite(entry.role) ? CONNECTED_SITES[entry.role] : entry.role}</td>}
                             <td className="px-3 py-3">{entry.status}</td>
                             {isSites && <td className="px-3 py-3 text-right">
                               <button type="button" disabled={busy} className={secondary}
                                 aria-label={`${entry.status === "Active" ? "Disable" : "Enable"} site access for ${entry.name}`}
                                 onClick={() => void changeAccess(entry)}>{entry.status === "Active" ? "Disable" : "Enable"}</button>
+                            </td>}
+                            {isFaculty && <td className="px-3 py-3 text-right">
+                              {entry.canDisable ? (
+                                <button type="button" disabled={busy} className={secondary}
+                                  aria-label={`Disable faculty account for ${entry.name}`}
+                                  onClick={() => void changeAccess(entry)}>Disable</button>
+                              ) : "—"}
                             </td>}
                           </tr>
                         ))}
