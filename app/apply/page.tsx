@@ -7,6 +7,7 @@ import { evaluatePassword } from "@/lib/password-rules";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
 import { PasswordInput } from "@/app/components/PasswordInput";
+import { ApplicationSteps } from "./ApplicationSteps";
 
 function SignupChevron() {
   return <span aria-hidden="true" className="size-1.5 -translate-y-px rotate-45 border-r-2 border-b-2 border-current" />;
@@ -61,30 +62,6 @@ const ACTIVE_APPLICATIONS = [
     level: "College of Health & Liberal Arts",
     tracks: "1. BS Nursing • 2. BS Psychology • 3. AB Communication",
     dates: "10/01/2026 – 04/30/2027",
-  },
-];
-
-const APPLICATION_STEPS = [
-  {
-    step: "1",
-    title: "Register for an online admissions account",
-    description: "Sign up with your name, email, and preferred college course.",
-  },
-  {
-    step: "2",
-    title: "Log in & upload Philippine admission requirements",
-    description:
-      "Submit Form 138, Form 137, PSA Birth Certificate, Good Moral, and family details.",
-  },
-  {
-    step: "3",
-    title: "Pay the application fee & schedule test",
-    description: "Settle the processing fee and download your entrance test permit.",
-  },
-  {
-    step: "4",
-    title: "Submit the application",
-    description: "Finalize your submission and await your official admission result.",
   },
 ];
 
@@ -1156,44 +1133,7 @@ export default function ApplyPage() {
           </div>
         </section>
 
-        {/* Application Steps Section */}
-        <section id="steps" className="py-12 px-4 sm:px-8 bg-[#f4f6f9] border-t border-[#132337]/10">
-          <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-5 rounded-3xl bg-gradient-to-br from-[#0c1826] to-[#1d3552] text-white p-10 sm:p-12 shadow-lg">
-              <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold mb-2">
-                Admissions Guide
-              </p>
-              <h2 className="font-serif text-3xl sm:text-4xl font-semibold">
-                Application Steps
-              </h2>
-              <p className="mt-3 text-sm text-white/80 leading-relaxed">
-                Ensure the completion of your JDJS University college admission
-                application by following steps 1–4.
-              </p>
-            </div>
-
-            <div className="lg:col-span-7 space-y-4">
-              {APPLICATION_STEPS.map((item) => (
-                <div
-                  key={item.step}
-                  className="rounded-xl bg-white p-5 border border-[#132337]/10 shadow-xs flex items-start gap-4"
-                >
-                  <span className="h-9 w-9 shrink-0 rounded-lg bg-[#132337] text-[#d4a037] font-serif text-lg font-bold flex items-center justify-center">
-                    {item.step}
-                  </span>
-                  <div>
-                    <h3 className="text-sm sm:text-base font-bold text-[#132337]">
-                      {item.step}. {item.title}
-                    </h3>
-                    <p className="mt-1 text-xs sm:text-sm text-[#132337]/70">
-                      {item.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+        <ApplicationSteps />
       </main>
 
       {/* Footer */}
