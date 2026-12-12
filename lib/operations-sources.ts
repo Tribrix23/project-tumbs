@@ -1,10 +1,12 @@
 import { getClubDatabase, readClubAnalyticsData } from "@/lib/club-events-data";
 import { CONNECTED_SITES, type ConnectedSite } from "@/lib/connected-site-admins";
+import { loadEquipmentOperations } from "@/lib/equipment-borrowing-data";
 import type { EtlSourceCheck, OperationRecord, OperationSource } from "@/lib/operations-data";
 
 type SourceLoader = (signal: AbortSignal) => Promise<Omit<OperationRecord, "system">[] | null>;
 
 const sourceLoaders: Partial<Record<ConnectedSite, SourceLoader>> = {
+  equipment: loadEquipmentOperations,
   clubs: async (signal) => {
     const database = getClubDatabase();
     if (!database) return null;

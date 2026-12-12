@@ -2,15 +2,23 @@
 
 import { useEffect, useState } from "react";
 import type { ClubAnalytics } from "@/lib/club-events";
+import type { EquipmentAnalytics, EquipmentAnalyticsPeriod } from "@/lib/equipment-borrowing";
 
 type Scope = "all" | "upcoming" | "past";
 type Breakdown = { label: string; count: number };
-type AnalyticsResult = { data: ClubAnalytics } | { error: string };
+type AnalyticsResult<Data> = { data: Data } | { error: string };
+type Metric = { label: string; value: number | undefined; detail?: string | null };
+
+const sources = [
+  ["club", "Club Event Facilitation"],
+  ["equipment", "Equipment Borrowing"],
+] as const;
 
 const numbers = new Intl.NumberFormat("en-PH");
 const months = new Intl.DateTimeFormat("en-PH", { month: "short", year: "numeric", timeZone: "UTC" });
 const panel = "min-w-0 rounded-xl border border-[#132337]/10 bg-white";
 const control = "h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#132337] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186]";
+const refreshButton = `${control} cursor-pointer font-semibold hover:bg-slate-100 disabled:cursor-default disabled:opacity-50`;
 
 function ActivityBreakdown({ items, scale, accent, emptyMessage = "No records match this date range." }: {
   items: Breakdown[]; scale: number; accent: string; emptyMessage?: string;
@@ -42,10 +50,11 @@ function ChartSkeleton() {
   );
 }
 
-export function PerformanceAnalytics() {
-  const [query, setQuery] = useState<{ scope: Scope }>({ scope: "all" });
-  const [result, setResult] = useState<{ query: typeof query; value: AnalyticsResult } | null>(null);
-  const current = result?.query === query ? result.value : null;
+function useAnalytics<Data>(url: string, fallback: string) {
+  const [revision, setRevision] = useState(0);
+  const key = `${url}:${revision}`;
+  const [result, setResult] = useState<{ key: string; value: AnalyticsResult<Data> } | null>(null);
+  const current = result?.key === key ? result.value : null;
   const data = current && "data" in current ? current.data : null;
   const error = current && "error" in current ? current.error : null;
 
@@ -53,23 +62,57 @@ export function PerformanceAnalytics() {
     const controller = new AbortController();
     async function loadAnalytics() {
       try {
-        const response = await fetch(`/api/faculty/club-events?view=analytics&scope=${query.scope}`, {
+        const response = await fetch(url, {
           cache: "no-store",
           signal: controller.signal,
         });
         const payload = await response.json();
-        const value = response.ok ? { data: payload as ClubAnalytics }
-          : { error: typeof payload?.error === "string" ? payload.error : "Club analytics are unavailable." };
-        if (!controller.signal.aborted) setResult({ query, value });
+        const value = response.ok ? { data: payload as Data }
+          : { error: typeof payload?.error === "string" ? payload.error : fallback };
+        if (!controller.signal.aborted) setResult({ key, value });
       } catch {
         if (!controller.signal.aborted) {
-          setResult({ query, value: { error: "Club analytics could not be loaded. Try refreshing." } });
+          setResult({ key, value: { error: fallback } });
         }
       }
     }
     void loadAnalytics();
     return () => controller.abort();
-  }, [query]);
+  }, [fallback, key, url]);
+
+  return { data, error, loading: !current, refresh: () => setRevision((value) => value + 1) };
+}
+
+function AnalyticsMetrics({ metrics, loading }: { metrics: Metric[]; loading: boolean }) {
+  return (
+    <dl aria-busy={loading} className={`${panel} grid divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0`}>
+      {metrics.map(({ label, value, detail }) => (
+        <div key={label} className="min-w-0 px-4 py-3.5 sm:px-5">
+          <dt className="text-sm font-medium text-slate-600">{label}</dt>
+          <dd className="mt-1 flex h-8 items-center text-2xl font-semibold tabular-nums">
+            {loading ? (
+              <span aria-hidden="true" className="h-5 w-12 rounded bg-slate-200 motion-safe:animate-pulse" />
+            ) : value === undefined ? <span aria-label="Unavailable">—</span> : numbers.format(value)}
+          </dd>
+          <dd className="mt-1 min-h-4 text-xs text-slate-600">{detail}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function monthlyBreakdown(entries: { month: string; count: number }[]): Breakdown[] {
+  return entries.map(({ month, count }) => ({
+    label: months.format(new Date(`${month}-01T00:00:00Z`)),
+    count,
+  }));
+}
+
+function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scope: Scope) => void }) {
+  const { data, error, loading, refresh } = useAnalytics<ClubAnalytics>(
+    `/api/faculty/club-events?view=analytics&scope=${scope}`,
+    "Club analytics could not be loaded. Try refreshing.",
+  );
 
   const targetReports = data?.eventsWithTarget ?? 0;
   const metrics = [
@@ -81,10 +124,7 @@ export function PerformanceAnalytics() {
         : data && "No targets reported",
     },
   ];
-  const monthlyActivity = data?.months.map(({ month, count }) => ({
-    label: months.format(new Date(`${month}-01T00:00:00Z`)),
-    count,
-  })) ?? [];
+  const monthlyActivity = monthlyBreakdown(data?.months ?? []);
 
   return (
     <section aria-labelledby="performance-content-heading" className="space-y-5">
@@ -98,38 +138,21 @@ export function PerformanceAnalytics() {
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Event date
-            <select className={control} value={query.scope} onChange={(event) => setQuery({ scope: event.currentTarget.value as Scope })}>
+            <select className={control} value={scope} onChange={(event) => setScope(event.currentTarget.value as Scope)}>
               <option value="all">All dates</option>
               <option value="upcoming">Today and later</option>
               <option value="past">Past dates</option>
             </select>
           </label>
-          <button
-            type="button"
-            onClick={() => setQuery({ scope: query.scope })}
-            disabled={!current}
-            className={`${control} cursor-pointer font-semibold hover:bg-slate-100 disabled:cursor-default disabled:opacity-50`}
-          >
+          <button type="button" onClick={refresh} disabled={loading} className={refreshButton}>
             Refresh analytics
           </button>
         </div>
       </div>
 
-      <dl aria-busy={!current} className={`${panel} grid divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0`}>
-        {metrics.map(({ label, value, detail }) => (
-          <div key={label} className="min-w-0 px-4 py-3.5 sm:px-5">
-            <dt className="text-sm font-medium text-slate-600">{label}</dt>
-            <dd className="mt-1 flex h-8 items-center text-2xl font-semibold tabular-nums">
-              {current ? value === undefined ? <span aria-label="Unavailable">—</span> : numbers.format(value) : (
-                <span aria-hidden="true" className="h-5 w-12 rounded bg-slate-200 motion-safe:animate-pulse" />
-              )}
-            </dd>
-            <dd className="mt-1 min-h-4 text-xs text-slate-600">{detail}</dd>
-          </div>
-        ))}
-      </dl>
+      <AnalyticsMetrics metrics={metrics} loading={loading} />
 
-      {!current && <p role="status" className="sr-only">Loading club analytics…</p>}
+      {loading && <p role="status" className="sr-only">Loading club analytics…</p>}
       {error && <p role="alert" className={`${panel} px-4 py-4 text-sm text-slate-700`}>{error}</p>}
       {!error && (
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -161,5 +184,96 @@ export function PerformanceAnalytics() {
         </div>
       )}
     </section>
+  );
+}
+
+function EquipmentBorrowingAnalytics({ period, setPeriod }: {
+  period: EquipmentAnalyticsPeriod; setPeriod: (period: EquipmentAnalyticsPeriod) => void;
+}) {
+  const { data, error, loading, refresh } = useAnalytics<EquipmentAnalytics>(
+    `/api/faculty/equipment-borrowing?view=analytics&period=${period}`,
+    "Equipment analytics could not be loaded. Try refreshing.",
+  );
+  const monthlyActivity = monthlyBreakdown(data?.months ?? []);
+  const charts = [
+    { id: "equipment-request-month", title: "Requests by month", detail: "Grouped by submission date",
+      items: monthlyActivity, scale: monthlyActivity.reduce((max, entry) => Math.max(max, entry.count), 1) },
+    { id: "equipment-request-status", title: "Request status", items: data?.statuses ?? [],
+      scale: data?.requestCount ?? 0, accent: "bg-[#a87823]" },
+    { id: "equipment-inventory-category", title: "Inventory by category", detail: "Current inventory entries",
+      items: data?.inventoryCategories ?? [], scale: data?.inventoryCount ?? 0,
+      emptyMessage: "No equipment has been added to the inventory yet." },
+    { id: "equipment-request-type", title: "Request type", items: data?.requestTypes ?? [], scale: data?.requestCount ?? 0 },
+  ];
+
+  return (
+    <section aria-labelledby="equipment-analytics-heading" className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <h2 id="equipment-analytics-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
+          Equipment borrowing activity
+        </h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Request submission date
+            <select className={control} value={period} onChange={(event) => setPeriod(event.currentTarget.value as EquipmentAnalyticsPeriod)}>
+              <option value="all">All dates</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option>
+            </select>
+          </label>
+          <button type="button" onClick={refresh} disabled={loading} className={refreshButton}>
+            Refresh analytics
+          </button>
+        </div>
+      </div>
+
+      <AnalyticsMetrics loading={loading} metrics={[
+        { label: "Requests", value: data?.requestCount, detail: data && `${numbers.format(data.pendingCount)} pending` },
+        { label: "Inventory entries", value: data?.inventoryCount, detail: "Current inventory" },
+        { label: "Available units", value: data?.availableUnits, detail: data && `Of ${numbers.format(data.totalUnits)} total units` },
+      ]} />
+
+      {loading && <p role="status" className="sr-only">Loading equipment analytics…</p>}
+      {error ? <p role="alert" className={`${panel} px-4 py-4 text-sm text-slate-700`}>{error}</p> : (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          {charts.map(({ id, title, detail, items, scale, accent = "bg-[#376186]", emptyMessage }) => (
+            <section key={id} aria-labelledby={id} className={`${panel} px-4 py-5 sm:px-6`}>
+              <h3 id={id} className="font-serif text-xl font-semibold">{title}</h3>
+              {detail && <p className="mt-1 text-sm text-slate-600">{detail}</p>}
+              <div className="mt-4">
+                {data ? <ActivityBreakdown items={items} scale={scale} accent={accent} emptyMessage={emptyMessage} /> : <ChartSkeleton />}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function PerformanceAnalytics() {
+  const [source, setSource] = useState<(typeof sources)[number][0]>("club");
+  const [scope, setScope] = useState<Scope>("all");
+  const [period, setPeriod] = useState<EquipmentAnalyticsPeriod>("all");
+
+  return (
+    <div className="space-y-5">
+      <div role="group" aria-label="Analytics source" className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-[#132337]/10 bg-white p-1">
+        {sources.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={source === value}
+            onClick={() => setSource(value)}
+            className={`min-h-10 cursor-pointer rounded-md px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#376186] ${source === value ? "bg-[#132337] text-white" : "text-slate-700 hover:bg-slate-100"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {source === "club"
+        ? <ClubEventAnalytics scope={scope} setScope={setScope} />
+        : <EquipmentBorrowingAnalytics period={period} setPeriod={setPeriod} />}
+    </div>
   );
 }

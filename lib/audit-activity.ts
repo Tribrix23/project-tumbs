@@ -1,4 +1,4 @@
-export const AUDIT_MODULES = ["Enrollment", "Administration", "Applications", "Course Faculty", "Club Event Facilitation"] as const;
+export const AUDIT_MODULES = ["Enrollment", "Administration", "Applications", "Course Faculty", "Club Event Facilitation", "Equipment Borrowing"] as const;
 export const AUDIT_ACTIVITY_LIMIT = 100;
 
 export type AuditModule = typeof AUDIT_MODULES[number];

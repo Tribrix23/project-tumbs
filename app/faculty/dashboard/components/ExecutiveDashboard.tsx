@@ -6,7 +6,7 @@ import { SETTING_CHOICES, type WorkspaceSettings } from "./workspace-settings";
 
 const seriesOptions = [
   { key: "requests", system: "maintenance", label: "Repairs", unit: "repair requests", statusTitle: "Repair status", color: "#244a70" },
-  { key: "equipmentLoans", system: "equipment", label: "Equipment", unit: "equipment loans", statusTitle: "Equipment loan status", color: "#126d61" },
+  { key: "equipmentLoans", system: "equipment", label: "Equipment", unit: "equipment requests", statusTitle: "Equipment request status", color: "#126d61" },
   { key: "eventAttendance", system: "clubs", label: "Club events", unit: "club events", statusTitle: "Club event review status", color: "#a6711b" },
 ] as const;
 
@@ -226,7 +226,7 @@ export function ExecutiveDashboard({ settings }: {
     : `${formatMonth(data.months[0].key)} through ${dateFormat.format(new Date(`${data.asOf}T00:00:00Z`))}`);
   const metrics = [
     { name: "Repair requests", value: data?.activity.maintenance?.count, detail: data?.activity.maintenance ? "In this reporting period" : coverage("maintenance") },
-    { name: "Equipment loans", value: data?.activity.equipment?.count, detail: data?.activity.equipment ? "In this reporting period" : coverage("equipment") },
+    { name: "Equipment requests", value: data?.activity.equipment?.count, detail: data?.activity.equipment ? "In this reporting period" : coverage("equipment") },
     {
       name: "Club events", value: data?.activity.clubs?.count,
       detail: data?.upcomingClubEvents == null ? coverage("clubs")
@@ -254,10 +254,15 @@ export function ExecutiveDashboard({ settings }: {
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-w-40 flex-col gap-1.5 text-xs font-semibold text-[#e0eaf3]">
             Reporting period
-            <select value={query.period} onChange={(event) => setQuery({ period: event.currentTarget.value as ExecutivePeriod })}
-              className={`h-10 rounded-lg border border-white/20 bg-white px-3 text-sm font-normal text-[#132337] ${outline}`}>
-              {Object.entries(SETTING_CHOICES.executivePeriod).map(([period, label]) => <option key={period} value={period}>{label}</option>)}
-            </select>
+            <span className="relative">
+              <select value={query.period} onChange={(event) => setQuery({ period: event.currentTarget.value as ExecutivePeriod })}
+                className={`h-10 w-full appearance-none rounded-lg border border-white/20 bg-white ps-3 pe-9 text-sm font-normal text-[#132337] forced-colors:appearance-auto forced-colors:pe-3 ${outline}`}>
+                {Object.entries(SETTING_CHOICES.executivePeriod).map(([period, label]) => <option key={period} value={period}>{label}</option>)}
+              </select>
+              <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 end-3 flex w-3 items-center justify-center text-[#132337] forced-colors:hidden">
+                <span className="size-1.5 -translate-y-px rotate-45 border-e-2 border-b-2 border-current" />
+              </span>
+            </span>
           </label>
           <button type="button" onClick={() => setQuery({ period: settings.executivePeriod })} disabled={query.period === settings.executivePeriod}
             className={`h-10 cursor-pointer rounded-lg border border-white/30 px-4 text-sm font-semibold hover:bg-white/10 disabled:cursor-default disabled:opacity-50 ${outline}`}>

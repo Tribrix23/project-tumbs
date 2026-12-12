@@ -8,6 +8,7 @@ import { UserManagement } from "./UserManagement";
 import { RolesAndPermissions } from "./RolesAndPermissions";
 import { AuditLogs } from "./AuditLogs";
 import { ClubEventFacilitation } from "./ClubEventFacilitation";
+import { EquipmentBorrowing } from "./EquipmentBorrowing";
 import { PerformanceAnalytics } from "./PerformanceAnalytics";
 import { OlapExplorer } from "./OlapExplorer";
 import { DataWarehouse } from "./DataWarehouse";
@@ -95,7 +96,7 @@ export function SuperAdministratorDashboard({
   const [activeModule, setActiveModule] = useState<ModuleName>(settings.startPage);
   const [accountDirectory, setAccountDirectory] = useState<AccountDirectory>(settings.directory);
   const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management" ||
-    activeModule === "Roles and Permissions" || activeModule === "Club Event Facilitation" ||
+    activeModule === "Roles and Permissions" || activeModule === "Equipment Borrowing" || activeModule === "Club Event Facilitation" ||
     activeModule === "OLAP Explorer" || activeModule === "Data Warehouse" || activeModule === "Reports and Exports" ||
     activeModule === "Audit Logs" || activeModule === "System Settings";
   const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(null);
@@ -244,6 +245,7 @@ export function SuperAdministratorDashboard({
             setActiveModule("User Management");
           }} />}
           {activeModule === "Audit Logs" && <AuditLogs settings={settings} />}
+          {activeModule === "Equipment Borrowing" && <EquipmentBorrowing />}
           {activeModule === "Club Event Facilitation" && <ClubEventFacilitation />}
           {activeModule === "Performance Analytics" && <PerformanceAnalytics />}
           {activeModule === "OLAP Explorer" && <OlapExplorer />}

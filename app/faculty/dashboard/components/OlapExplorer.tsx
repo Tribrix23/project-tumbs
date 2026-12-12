@@ -78,7 +78,9 @@ export function OlapExplorer() {
       className="flex h-full min-h-0 flex-col gap-5 [@media(max-height:46rem)]:overflow-y-auto [@media(max-height:46rem)]:overscroll-contain max-md:overflow-y-auto max-md:overscroll-contain">
       <div className="shrink-0">
         <h2 id="operations-pivot-title" className="font-serif text-2xl font-semibold sm:text-3xl">Operations pivot</h2>
-        <p className="mt-1 text-sm text-slate-600">Compare records across systems, months, categories, and statuses.</p>
+        <p className="mt-1 text-sm text-slate-600">
+          Compare records across systems, months, categories, and statuses. Equipment requests use their submission date.
+        </p>
       </div>
 
       <ul aria-label="System connections" className={`${panel} grid shrink-0 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0`}>

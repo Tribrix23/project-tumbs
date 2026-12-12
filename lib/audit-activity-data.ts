@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES, type AuditEvent, type AuditFeed, type AuditModule } from "@/lib/audit-activity";
 import { countClubEvents, getClubDatabase, readCampusClubs } from "@/lib/club-events-data";
 import { CONNECTED_SITES, isConnectedSite } from "@/lib/connected-site-admins";
+import { getEquipmentDatabase } from "@/lib/equipment-borrowing-data";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 type Entry = Omit<AuditEvent, "id" | "timestamp" | "actor" | "module"> & {
@@ -83,6 +84,26 @@ async function readClubActivity(signal: AbortSignal) {
   return [...latest("submitted"), ...latest("decided")];
 }
 
+async function readEquipmentActivity(signal: AbortSignal) {
+  const database = getEquipmentDatabase();
+  if (!database) return null;
+
+  const rows = await recent<{
+    id: string;
+    timestamp: string;
+    actor_name: string;
+    action: string;
+    target: string;
+    category: string;
+  }>(database, signal, "audit_logs", "id::text,timestamp,actor_name,action,target,category", "timestamp", "id");
+  return rows.map((row) => milestone(
+    `equipment-audit:${row.id}`, row.timestamp,
+    text(row.action) ?? "Recorded equipment activity",
+    summary(row.target, row.category),
+    { actor: text(row.actor_name) ?? undefined, outcome: "Recorded" },
+  ));
+}
+
 async function facultyNames(database: SupabaseClient, ids: string[], signal: AbortSignal) {
   const names = new Map<string, string>();
   const batchSize = 50;
@@ -152,6 +173,7 @@ export async function loadAuditActivity(requestSignal: AbortSignal): Promise<Aud
       return rows.map((row) => milestone(`schedule:${row.course_id}`, row.updated_at, "Saved course class plan", row.course_id, { facultyId: row.updated_by }));
     } },
     { module: "Club Event Facilitation", read: () => readClubActivity(signal) },
+    { module: "Equipment Borrowing", read: () => readEquipmentActivity(signal) },
   ];
 
   const settled = await Promise.allSettled(streams.map(({ read }) => read()));
