@@ -164,3 +164,14 @@ async function getClubAdmin(accessToken: string) {
 ```
 
 Treat a `null` result, timeout, network failure, or malformed response as denied access.
+
+## Equipment Borrowing admin API
+
+Equipment Borrowing keeps its own login page and session. In JDJS, go to **Super Admin → User Management → Connected site admins** and create or assign the account under **Equipment Borrowing**. The assignment must be active. A Club assignment alone does not grant Equipment access.
+
+1. Set `JDJS_BASE_URL` on the Equipment backend to the HTTPS origin of the JDJS portal. The Equipment system needs no Supabase project URL, API key, service-role key, or database credentials.
+2. From the Equipment login handler, send the administrator's email and password as JSON to `POST /api/connected-sites/equipment/auth`. The request and response match the Club sign-in examples, with `admin.site` set to `equipment`.
+3. On `200 OK`, check that `admin.role === "admin"` and `admin.site === "equipment"`, then create an Equipment session. Keep the returned `accessToken` on the Equipment backend.
+4. Before each protected server operation, send `Authorization: Bearer <accessToken>` to `GET /api/connected-sites/equipment/auth` and require a successful response for `equipment`. Prompt the administrator to sign in again when the token expires.
+
+`403 SITE_ACCESS_DENIED` means the signed-in account lacks access to Equipment Borrowing. In JDJS, check that the account is confirmed and its Equipment assignment is active.

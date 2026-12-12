@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
 
 export interface NotificationItem {
@@ -73,6 +73,7 @@ export function NotificationBell({
   onMarkAllRead?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
   const [open, setOpen] = useState(false);
   const [localOverrides, setLocalOverrides] = useState<
     Record<string, boolean>
@@ -120,11 +121,13 @@ export function NotificationBell({
   };
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="shrink-0">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         className="relative inline-flex items-center justify-center h-9 w-9 rounded-full border border-[#132337]/15 bg-white text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
       >
         <svg
@@ -144,8 +147,9 @@ export function NotificationBell({
       </button>
 
       {open && (
-        <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] rounded-2xl bg-white shadow-2xl border border-[#132337]/15 z-50 overflow-hidden">
-          <div className="px-4 py-3 bg-[#132337] text-white flex items-center justify-between">
+        // Both dashboard headers are positioned and provide the panel's containing block.
+        <div id={panelId} className="absolute inset-x-3 top-full z-50 mt-2 flex max-h-[calc(100dvh-5.25rem)] flex-col overflow-hidden rounded-2xl border border-[#132337]/15 bg-white shadow-2xl sm:left-auto sm:right-8 sm:w-96">
+          <div className="flex shrink-0 items-center justify-between gap-3 bg-[#132337] px-4 py-3 text-white">
             <span className="text-xs font-semibold uppercase tracking-wider">
               Notifications ({unreadCount} unread)
             </span>
@@ -153,14 +157,14 @@ export function NotificationBell({
               <button
                 type="button"
                 onClick={markAllRead}
-                className="text-[11px] text-[#d4a037] hover:underline font-semibold cursor-pointer"
+                className="shrink-0 cursor-pointer text-[11px] font-semibold text-[#d4a037] hover:underline"
               >
                 Mark all read
               </button>
             )}
           </div>
 
-          <div className="max-h-72 overflow-y-auto divide-y divide-[#132337]/10">
+          <div className="min-h-0 max-h-72 divide-y divide-[#132337]/10 overflow-y-auto overscroll-contain">
             {loading ? (
               <div className="p-4 space-y-2.5 animate-pulse">
                 <div className="h-3 w-40 rounded bg-[#132337]/10" />
@@ -179,11 +183,11 @@ export function NotificationBell({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p className="font-semibold text-[#132337] flex items-center gap-1.5">
+                    <p className="flex min-w-0 items-center gap-1.5 font-semibold text-[#132337]">
                       {item.unread && (
                         <span className="h-2 w-2 rounded-full bg-[#d4a037] shrink-0" />
                       )}
-                      <span>{item.title}</span>
+                      <span className="min-w-0 wrap-anywhere">{item.title}</span>
                     </p>
                     <span className="shrink-0 text-[10px] text-[#132337]/50">
                       {item.timeAgo}

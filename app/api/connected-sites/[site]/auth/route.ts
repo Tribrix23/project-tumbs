@@ -65,7 +65,9 @@ export async function GET(request: Request, { params }: RouteContext) {
 
 export async function POST(request: Request, { params }: RouteContext) {
   const { site } = await params;
-  if (site !== "clubs") return failure(404, "Connected site sign-in not found.", "UNKNOWN_SITE");
+  if (site !== "clubs" && site !== "equipment") {
+    return failure(404, "Connected site sign-in not found.", "UNKNOWN_SITE");
+  }
 
   const body = await request.json().catch(() => null);
   const email = typeof body?.email === "string" ? body.email.trim() : "";
