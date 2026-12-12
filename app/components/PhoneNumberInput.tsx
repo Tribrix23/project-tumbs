@@ -200,12 +200,14 @@ function CountryFlag({ iso }: { iso: string }) {
 }
 
 export function PhoneNumberInput({
+  id,
   name,
   required = true,
   defaultCountryIso = "PH",
   value,
   onValueChange,
 }: {
+  id?: string;
   name: string;
   required?: boolean;
   defaultCountryIso?: string;
@@ -296,6 +298,7 @@ export function PhoneNumberInput({
         </button>
 
         <input
+          id={id}
           required={required}
           type="tel"
           inputMode="numeric"

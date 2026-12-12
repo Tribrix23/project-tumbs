@@ -92,9 +92,9 @@ export default function FacultyLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f4f6f9] text-[#132337]">
-      <header className="bg-white border-b border-[#132337]/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
+    <div className="flex min-h-svh flex-col bg-white text-[#132337] sm:bg-[#f4f6f9]">
+      <header className="bg-white sm:border-b sm:border-[#132337]/10">
+        <div className="mx-auto flex h-16 max-w-md items-center px-6 sm:max-w-7xl sm:px-8">
           <Link href="/" className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-lg bg-[#162638] p-1 flex items-center justify-center">
               <Image
@@ -109,24 +109,18 @@ export default function FacultyLoginPage() {
               JDJS University
             </span>
           </Link>
-          <Link
-            href="/"
-            className="text-sm font-semibold text-[#132337] border border-[#132337]/20 rounded-md px-3.5 py-1.5 hover:bg-[#132337] hover:text-white transition-colors"
-          >
-            Back to Home
-          </Link>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-xl border border-[#132337]/10">
+      <main className="flex flex-1 justify-center px-6 pb-8 pt-10 sm:items-center sm:py-12">
+        <div className="w-full max-w-md sm:rounded-2xl sm:border sm:border-[#132337]/10 sm:bg-white sm:p-8 sm:shadow-xl">
           <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
             Admissions &amp; Testing Administration
           </p>
           <h1 className="mt-1 font-serif text-3xl font-semibold text-[#132337]">
             Admission Faculty Login
           </h1>
-          <p className="mt-2 text-xs text-[#132337]/70">
+          <p className="mt-2 text-sm leading-relaxed text-[#132337]/75">
             Sign in with your university faculty account to configure official
             entrance exam schedules, admission tests, and verify applicant
             records.
@@ -147,10 +141,11 @@ export default function FacultyLoginPage() {
             className="mt-6 space-y-4"
           >
             <div>
-              <label className="block text-xs font-semibold text-[#132337] mb-1">
+              <label htmlFor="faculty-email" className="mb-1 block text-sm font-semibold">
                 Faculty Email
               </label>
               <input
+                id="faculty-email"
                 required
                 type="email"
                 name="faculty_login_email"
@@ -158,39 +153,61 @@ export default function FacultyLoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="admin@jdjs.edu"
-                className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                className="min-h-11 w-full rounded-md border border-[#132337]/20 px-3 py-2 text-base focus:border-[#132337] focus:outline-none sm:text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#132337] mb-1">
-                Password
-              </label>
+              <div className="mb-1 flex items-baseline justify-between gap-3">
+                <label htmlFor="faculty-password" className="text-sm font-semibold">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  className="cursor-pointer py-2 text-sm font-medium text-neutral-700 no-underline hover:text-neutral-950 disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={() => {
+                    setPassword("");
+                    setError("");
+                    setResetOpen(true);
+                  }}
+                >
+                  Forgot password?
+                </button>
+              </div>
               <PasswordInput
+                id="faculty-password"
                 required
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
+                className="min-h-11 w-full rounded-md border border-[#132337]/20 px-3 py-2 text-base focus:border-[#132337] focus:outline-none sm:text-sm"
               />
             </div>
 
-            <div className="text-right">
-              <button type="button" disabled={isLoading} className="cursor-pointer text-xs font-semibold text-[#244a70] underline underline-offset-2"
-                onClick={() => { setPassword(""); setError(""); setResetOpen(true); }}>
-                Forgot password?
-              </button>
-            </div>
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-60 text-white font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+              className="min-h-11 w-full cursor-pointer rounded-md bg-[#132337] py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0c1826] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isLoading ? "Signing In..." : "Sign In to Faculty Admin ›"}
             </button>
           </form>}
         </div>
       </main>
+      <footer className="px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <p className="mx-auto max-w-md text-center text-xs leading-relaxed text-slate-700">
+          By continuing, you agree to JDJS University&apos;s{" "}
+          <Link href="/terms" className="whitespace-nowrap font-semibold underline underline-offset-2 hover:text-slate-950">
+            Terms of Service
+          </Link>
+          {" "}and{" "}
+          <Link href="/privacy" className="whitespace-nowrap font-semibold underline underline-offset-2 hover:text-slate-950">
+            Privacy Policy
+          </Link>
+          .
+        </p>
+      </footer>
     </div>
   );
 }

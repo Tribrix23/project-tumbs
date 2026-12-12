@@ -69,7 +69,9 @@ export default function ApplyPage() {
   const { navigateTo } = useNavigationLoader();
   const formRef = useRef<HTMLFormElement>(null);
   const emailField = useRef<HTMLInputElement>(null);
+  const activationPanel = useRef<HTMLDivElement>(null);
   const [slideIndex, setSlideIndex] = useState(0);
+  const [announcementInteracted, setAnnouncementInteracted] = useState(false);
   const [activationStage, setActivationStage] = useState<
     "idle" | "sent" | "activated" | "redirecting"
   >("idle");
@@ -90,6 +92,12 @@ export default function ApplyPage() {
   const programBoxRef = useRef<HTMLDivElement>(null);
   const submitLockRef = useRef(false);
   const idempotencyKeyRef = useRef("");
+
+  useEffect(() => {
+    if (activationStage === "sent") {
+      activationPanel.current?.focus();
+    }
+  }, [activationStage]);
 
   useEffect(() => {
     idempotencyKeyRef.current =
@@ -150,13 +158,16 @@ export default function ApplyPage() {
   };
 
   useEffect(() => {
+    if (announcementInteracted) return;
+    const autoplay = window.matchMedia("(min-width: 64rem) and (prefers-reduced-motion: no-preference)");
     const timer = setInterval(() => {
+      if (!autoplay.matches) return;
       setSlideIndex((prev) =>
         prev === ANNOUNCEMENT_SLIDES.length - 1 ? 0 : prev + 1
       );
     }, 4500);
     return () => clearInterval(timer);
-  }, []);
+  }, [announcementInteracted]);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -273,47 +284,51 @@ export default function ApplyPage() {
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#132337]">
 
-      {/* Flowing Right-to-Left Marquee Banner Above Navbar */}
-      <div className="bg-[#132337] text-white h-9 overflow-hidden flex items-center border-b border-white/10">
-        <div className="animate-marquee items-center text-xs tracking-wide whitespace-nowrap">
-          {[0, 1, 2, 3].map((dup) => (
-            <div key={dup} className="flex shrink-0 items-center gap-8 pr-8">
-              <span className="inline-flex items-center gap-2 font-serif font-semibold text-white">
-                <Image
-                  src="/902388482_2035060637139785_7112406203382343773_n.png"
-                  alt="JDJS University Crest"
-                  width={18}
-                  height={18}
-                  className="h-4 w-4 object-contain"
-                />
-                JDJS University
-              </span>
-              <span className="text-[#d4a037]">•</span>
-              <span className="text-white/90">
-                <strong className="text-[#d4a037]">
-                  Learn, Grow, and Achieve
-                </strong>
-              </span>
-              <span className="text-[#d4a037]">•</span>
-              <span className="font-semibold text-white">
-                Admissions for Academic Year 2027–2028 Now Open
-              </span>
-              <span className="text-[#d4a037]">•</span>
-              <span className="text-white/80">
-                Shaping Future Leaders in Computing, Engineering, Business &amp;
-                Health Sciences
-              </span>
-              <span className="text-[#d4a037]">•</span>
-            </div>
-          ))}
+      <div className="flex min-h-9 items-center overflow-hidden border-b border-white/10 bg-[#132337] text-white motion-reduce:justify-center">
+        <p className="hidden px-4 py-2 text-center text-xs font-semibold motion-reduce:block">
+          Admissions open <span className="mx-1.5 text-[#d4a037]" aria-hidden="true">•</span> AY 2027–2028
+        </p>
+        <div className="w-full motion-reduce:hidden">
+          <div className="animate-marquee items-center whitespace-nowrap text-xs tracking-wide">
+            {[0, 1, 2, 3].map((dup) => (
+              <div key={dup} aria-hidden={dup > 0} className="flex shrink-0 items-center gap-4 pr-4 sm:gap-8 sm:pr-8">
+                <span className="inline-flex items-center gap-2 font-serif font-semibold text-white">
+                  <Image
+                    src="/902388482_2035060637139785_7112406203382343773_n.png"
+                    alt="JDJS University Crest"
+                    width={18}
+                    height={18}
+                    className="h-4 w-4 object-contain"
+                  />
+                  JDJS University
+                </span>
+                <span className="text-[#d4a037]">•</span>
+                <span className="text-white/90">
+                  <strong className="text-[#d4a037]">
+                    Learn, Grow, and Achieve
+                  </strong>
+                </span>
+                <span className="text-[#d4a037]">•</span>
+                <span className="font-semibold text-white">
+                  Admissions for Academic Year 2027–2028 Now Open
+                </span>
+                <span className="text-[#d4a037]">•</span>
+                <span className="text-white/80">
+                  Shaping Future Leaders in Computing, Engineering, Business &amp;
+                  Health Sciences
+                </span>
+                <span className="text-[#d4a037]">•</span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#132337]/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-5 sm:px-8">
           <Link href="/" className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-[#162638] p-1 flex items-center justify-center ring-1 ring-[#132337]/15">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#162638] p-1 ring-1 ring-[#132337]/15 sm:size-10">
               <Image
                 src="/902388482_2035060637139785_7112406203382343773_n.png"
                 alt="JDJS University Crest Logo"
@@ -355,7 +370,7 @@ export default function ApplyPage() {
               e.preventDefault();
               navigateWithLoader("/login", "Opening Student Login...");
             }}
-            className="text-sm font-semibold text-[#132337] border border-[#132337]/20 rounded-md px-4 py-1.5 hover:bg-[#132337] hover:text-white transition-colors"
+            className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-[#132337]/20 px-3 text-sm font-semibold transition-colors hover:bg-[#132337] hover:text-white sm:min-h-0 sm:px-4 sm:py-1.5"
           >
             Login ›
           </Link>
@@ -363,14 +378,9 @@ export default function ApplyPage() {
       </header>
 
       <main className="flex-1">
-        {/* Admissions Hub Hero + Overlapping Sign Up Card */}
-        <section
-          id="announcements"
-          className="relative bg-gradient-to-br from-[#0c1826] via-[#132337] to-[#1d3552] pt-12 pb-20 px-4 sm:px-8"
-        >
-          <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            {/* Left Column: Title + Smooth Auto-Sliding Carousel (No < or > buttons) */}
-            <div className="lg:col-span-6 text-white pt-4">
+        <div className="lg:bg-linear-to-br lg:from-[#0c1826] lg:via-[#132337] lg:to-[#1d3552] lg:px-8 lg:pb-20 lg:pt-12">
+          <div className="mx-auto grid max-w-7xl grid-cols-1 items-start lg:grid-cols-12 lg:grid-rows-[auto_1fr] lg:gap-x-10">
+            <div className="bg-linear-to-br from-[#0c1826] to-[#1d3552] px-5 py-8 text-white sm:px-8 lg:col-span-6 lg:bg-none lg:px-0 lg:pb-0 lg:pt-4">
               <p className="text-xs uppercase tracking-[0.22em] text-[#d4a037] font-semibold mb-2">
                 Student Life Cycle Management
               </p>
@@ -378,87 +388,24 @@ export default function ApplyPage() {
                 JDJS Hub Admissions
               </h1>
               <p className="mt-4 text-sm sm:text-base text-white/80 leading-relaxed max-w-lg">
-                Welcome to JDJS Hub, JDJS University&apos;s official online
-                college admissions portal. Begin your academic journey and
-                discover a community built to learn, grow, and achieve together.
+                Apply for college at JDJS University. Create an account to start
+                your application, submit requirements, and schedule your entrance exam.
               </p>
-
-              {/* Smooth Sliding Carousel Track */}
-              <div className="mt-10 overflow-hidden">
-                <div
-                  className="flex transition-transform duration-700 ease-in-out"
-                  style={{ transform: `translateX(-${slideIndex * 100}%)` }}
-                >
-                  {ANNOUNCEMENT_SLIDES.map((slideGroup, gIdx) => (
-                    <div
-                      key={gIdx}
-                      className="w-full shrink-0 grid grid-cols-1 sm:grid-cols-2 gap-4 pr-0.5"
-                    >
-                      {slideGroup.map((card) => (
-                        <div
-                          key={card.number}
-                          onClick={() =>
-                            setSlideIndex(
-                              slideIndex === ANNOUNCEMENT_SLIDES.length - 1
-                                ? 0
-                                : slideIndex + 1
-                            )
-                          }
-                          className="rounded-xl bg-white text-[#132337] p-5 shadow-lg flex flex-col justify-between min-h-[185px] cursor-pointer hover:ring-2 hover:ring-[#d4a037] transition-shadow"
-                        >
-                          <div>
-                            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#132337]/10 text-xs font-bold text-[#132337]">
-                              {card.number}
-                            </span>
-                            <h2 className="mt-3 text-sm font-bold text-[#132337]">
-                              {card.title}
-                            </h2>
-                            <p className="mt-1.5 text-xs text-[#132337]/75 leading-relaxed">
-                              {card.body}
-                            </p>
-                          </div>
-                          <p className="mt-4 text-[11px] text-[#132337]/55 font-medium">
-                            {card.date}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Clickable Dots Only (No < or >) */}
-                <div className="mt-5 flex items-center justify-center gap-2.5">
-                  {ANNOUNCEMENT_SLIDES.map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setSlideIndex(idx)}
-                      aria-label={`Slide ${idx + 1}`}
-                      className={`h-2.5 rounded-full cursor-pointer transition-all duration-300 ${
-                        slideIndex === idx
-                          ? "w-7 bg-[#d4a037]"
-                          : "w-2.5 bg-white/35 hover:bg-white/60"
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
             </div>
 
-            {/* Right Column: White Sign Up Card */}
-            <div className="lg:col-span-6">
-              <div className="rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#132337]/10 min-h-[470px] flex flex-col">
+            <section aria-labelledby="registration-title" className="min-w-0 lg:col-span-6 lg:col-start-7 lg:row-span-2 lg:row-start-1">
+              <div className="flex flex-col bg-white px-5 py-8 sm:px-8 lg:min-h-[470px] lg:rounded-2xl lg:border lg:border-[#132337]/10 lg:shadow-2xl">
                 <div>
-                  <h2 className="font-serif text-2xl font-semibold text-[#132337]">
+                  <h2 id="registration-title" className="font-serif text-3xl font-semibold">
                     Sign up
                   </h2>
-                  <p className="mt-1 text-xs text-[#132337]/65">
+                  <p className="mt-1 text-sm leading-relaxed text-[#132337]/70">
                     College Applicant Registration — AY 2027–2028
                   </p>
                 </div>
 
                 {activationStage !== "idle" ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-10">
+                  <div ref={activationPanel} tabIndex={-1} className="flex flex-1 scroll-mt-16 flex-col items-center justify-center px-4 py-10 text-center">
                     {activationStage === "sent" && (
                       <>
                         <div className="h-16 w-16 rounded-full bg-[#132337] text-[#d4a037] flex items-center justify-center shadow-md">
@@ -610,7 +557,7 @@ export default function ApplyPage() {
                     )}
                   </div>
                 ) : (
-                  <form ref={formRef} onSubmit={handleSubmit} className="mt-6 space-y-4">
+                  <form ref={formRef} onSubmit={handleSubmit} className="mt-6 space-y-4 max-sm:[&_input:not([type=checkbox]):not([type=hidden])]:min-h-11 max-sm:[&_input:not([type=checkbox]):not([type=hidden])]:text-base max-sm:[&_select]:min-h-11 max-sm:[&_select]:text-base">
                     {submitError && (
                       <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
                         {submitError}
@@ -618,25 +565,29 @@ export default function ApplyPage() {
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-last-name" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Last Name
                         </label>
                         <input
+                          id="application-last-name"
                           required
                           name="lastName"
                           type="text"
+                          autoComplete="family-name"
                           placeholder="e.g. Dela Cruz"
                           className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-first-name" className="block text-xs font-semibold text-[#132337] mb-1">
                           * First Name
                         </label>
                         <input
+                          id="application-first-name"
                           required
                           name="firstName"
                           type="text"
+                          autoComplete="given-name"
                           placeholder="e.g. Juan"
                           className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                         />
@@ -645,12 +596,14 @@ export default function ApplyPage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-middle-name" className="block text-xs font-semibold text-[#132337] mb-1">
                           Middle Name
                         </label>
                         <input
+                          id="application-middle-name"
                           name="middleName"
                           type="text"
+                          autoComplete="additional-name"
                           placeholder="e.g. Santos"
                           className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
                         />
@@ -665,6 +618,7 @@ export default function ApplyPage() {
                           required
                           name="email"
                           type="email"
+                          autoComplete="email"
                           aria-invalid={emailTaken || undefined}
                           aria-describedby={emailTaken ? "application-email-error" : undefined}
                           onChange={() => setEmailTaken(false)}
@@ -680,19 +634,21 @@ export default function ApplyPage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-mobile" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Mobile No
                         </label>
-                        <PhoneNumberInput name="mobile" required />
+                        <PhoneNumberInput id="application-mobile" name="mobile" required />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-dob" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Date of Birth
                         </label>
                         <input
+                          id="application-dob"
                           required
                           name="dob"
                           type="date"
+                          autoComplete="bday"
                           min="1940-01-01"
                           max={`${new Date().getFullYear() - 15}-12-31`}
                           className="w-full rounded-md border border-[#132337]/20 px-3 py-2 text-sm focus:border-[#132337] focus:outline-none"
@@ -788,13 +744,15 @@ export default function ApplyPage() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-password" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Password
                         </label>
                         <PasswordInput
+                          id="application-password"
                           required
                           minLength={8}
                           name="password"
+                          autoComplete="new-password"
                           value={passwordValue}
                           onChange={(e) => setPasswordValue(e.target.value)}
                           placeholder="8+ chars, A-z, 0-9, symbol"
@@ -915,13 +873,15 @@ export default function ApplyPage() {
                         })()}
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#132337] mb-1">
+                        <label htmlFor="application-confirm-password" className="block text-xs font-semibold text-[#132337] mb-1">
                           * Confirm Password
                         </label>
                         <PasswordInput
+                          id="application-confirm-password"
                           required
                           minLength={8}
                           name="confirmPassword"
+                          autoComplete="new-password"
                           value={confirmPasswordValue}
                           onChange={(e) =>
                             setConfirmPasswordValue(e.target.value)
@@ -951,11 +911,11 @@ export default function ApplyPage() {
                       </div>
                     </div>
 
-                    <label className="flex items-start gap-2 text-xs text-[#132337]/75 pt-1 cursor-pointer">
+                    <label className="flex cursor-pointer items-start gap-3 pt-1 text-sm leading-relaxed text-[#132337]/75">
                       <input
                         required
                         type="checkbox"
-                        className="mt-0.5 rounded border-[#132337]/30"
+                        className="mt-0.5 size-5 shrink-0 accent-[#132337]"
                       />
                       <span>
                         I hereby agree to the{" "}
@@ -979,19 +939,75 @@ export default function ApplyPage() {
                     <button
                       type="submit"
                       disabled={isSubmitting || activationStage !== "idle"}
-                      className="rounded-md bg-[#132337] hover:bg-[#0c1826] disabled:opacity-50 text-white font-semibold text-sm px-6 py-2.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      className="min-h-11 w-full cursor-pointer rounded-md bg-[#132337] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0c1826] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                     >
                       {isSubmitting ? "Registering..." : "Register ›"}
                     </button>
                   </form>
                 )}
               </div>
-            </div>
+            </section>
+            <section aria-label="Announcements" id="announcements" className="min-w-0 scroll-mt-16 bg-[#f4f6f9] px-5 py-8 sm:px-8 lg:col-span-6 lg:col-start-1 lg:row-start-2 lg:bg-transparent lg:px-0 lg:pb-0 lg:pt-8">
+              <h2 className="font-serif text-2xl font-semibold lg:text-white">Announcements</h2>
+              <div className="mt-4 overflow-hidden rounded-xl">
+                <div
+                  className="flex transition-transform duration-500 ease-in-out motion-reduce:transition-none"
+                  style={{ transform: `translateX(-${slideIndex * 100}%)` }}
+                >
+                  {ANNOUNCEMENT_SLIDES.map((slideGroup, gIdx) => (
+                    <div
+                      key={gIdx}
+                      aria-hidden={slideIndex !== gIdx}
+                      className="grid w-full shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:gap-4"
+                    >
+                      {slideGroup.map((card) => (
+                        <article
+                          key={card.number}
+                          className="flex flex-col justify-between rounded-xl border border-[#132337]/10 bg-white p-4 lg:min-h-[185px] lg:p-5"
+                        >
+                          <div>
+                            <h3 className="text-sm font-bold">
+                              {card.title}
+                            </h3>
+                            <p className="mt-1.5 text-xs text-[#132337]/75 leading-relaxed">
+                              {card.body}
+                            </p>
+                          </div>
+                          <p className="mt-4 text-[11px] text-[#132337]/55 font-medium">
+                            {card.date}
+                          </p>
+                        </article>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-1 flex items-center justify-center" role="group" aria-label="Announcement pages">
+                  {ANNOUNCEMENT_SLIDES.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setAnnouncementInteracted(true);
+                        setSlideIndex(idx);
+                      }}
+                      aria-label={`Announcement page ${idx + 1}`}
+                      aria-pressed={slideIndex === idx}
+                      className="grid size-11 cursor-pointer place-items-center rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#d4a037]"
+                    >
+                      <span aria-hidden="true" className={`h-2.5 rounded-full ${
+                        slideIndex === idx ? "w-7 bg-[#ae7415] lg:bg-[#d4a037]" : "w-2.5 bg-[#132337]/35 lg:bg-white/45"
+                      }`} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
           </div>
-        </section>
+        </div>
 
         {/* Active Applications Section */}
-        <section id="applications" className="py-16 px-4 sm:px-8 bg-white">
+        <section id="applications" className="scroll-mt-16 bg-white px-5 py-10 sm:px-8 sm:py-16">
           <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <div className="lg:col-span-3">
               <h2 className="font-serif text-3xl font-semibold text-[#132337]">
