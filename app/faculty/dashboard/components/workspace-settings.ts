@@ -1,3 +1,5 @@
+import { EXECUTIVE_PERIODS } from "@/lib/executive-overview";
+
 export const SETTING_CHOICES = {
   startPage: {
     "Executive Dashboard": "Executive Dashboard",
@@ -9,12 +11,12 @@ export const SETTING_CHOICES = {
   sidebar: { responsive: "Automatic", collapsed: "Collapsed", expanded: "Expanded" },
   directory: { faculty: "Faculty", applicants: "Non-faculty", sites: "Connected site admins" },
   density: { comfortable: "Comfortable", compact: "Compact" },
-  executivePeriod: { "3": "Last 3 months", "6": "Last 6 months", "12": "Full year" },
+  executivePeriod: EXECUTIVE_PERIODS,
   executiveMetric: { requests: "Repairs", equipmentLoans: "Equipment", eventAttendance: "Club events" },
   auditTimeZone: { "Asia/Manila": "Philippine Time (UTC+8)", UTC: "Coordinated Universal Time (UTC)" },
   auditOrder: { newest: "Newest first", oldest: "Oldest first" },
   auditClock: { "12h": "12-hour (AM/PM)", "24h": "24-hour" },
-  auditOutcome: { all: "All outcomes", Success: "Success", Denied: "Denied", Failed: "Failed" },
+  auditOutcome: { all: "All outcomes", Success: "Success", Denied: "Denied", Failed: "Failed", Recorded: "Recorded" },
 } as const;
 
 export type ChoiceSetting = keyof typeof SETTING_CHOICES;

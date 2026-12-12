@@ -7,6 +7,12 @@ import { SchoolManagement } from "./SchoolManagement";
 import { UserManagement } from "./UserManagement";
 import { RolesAndPermissions } from "./RolesAndPermissions";
 import { AuditLogs } from "./AuditLogs";
+import { ClubEventFacilitation } from "./ClubEventFacilitation";
+import { PerformanceAnalytics } from "./PerformanceAnalytics";
+import { OlapExplorer } from "./OlapExplorer";
+import { DataWarehouse } from "./DataWarehouse";
+import { EtlMonitoring } from "./EtlMonitoring";
+import { ReportsAndExports } from "./ReportsAndExports";
 import { SystemSettings } from "./SystemSettings";
 import { readWorkspaceSettings, type WorkspaceSettings } from "./workspace-settings";
 import type { AccountDirectory } from "@/lib/connected-site-admins";
@@ -89,7 +95,9 @@ export function SuperAdministratorDashboard({
   const [activeModule, setActiveModule] = useState<ModuleName>(settings.startPage);
   const [accountDirectory, setAccountDirectory] = useState<AccountDirectory>(settings.directory);
   const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management" ||
-    activeModule === "Roles and Permissions" || activeModule === "Audit Logs" || activeModule === "System Settings";
+    activeModule === "Roles and Permissions" || activeModule === "Club Event Facilitation" ||
+    activeModule === "OLAP Explorer" || activeModule === "Data Warehouse" || activeModule === "Reports and Exports" ||
+    activeModule === "Audit Logs" || activeModule === "System Settings";
   const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(null);
   const isDesktop = useSyncExternalStore(subscribeToDesktop, isDesktopViewport, serverDesktopSnapshot);
   const defaultSidebarOpen = settings.sidebar === "responsive" ? isDesktop : settings.sidebar === "expanded";
@@ -106,7 +114,7 @@ export function SuperAdministratorDashboard({
   }
 
   return (
-    <div className={`flex h-dvh flex-col overflow-hidden bg-[#f4f6f9] text-[#132337] lg:grid
+    <div data-super-admin-viewport className={`fixed inset-0 flex flex-col overflow-hidden bg-[#f4f6f9] text-[#132337] lg:grid
       ${animateSidebar ? `motion-safe:lg:transition-[grid-template-columns] ${sidebarMotion}` : ""}
       ${sidebarOpen ? "lg:grid-cols-[18rem_minmax(0,1fr)]" : "lg:grid-cols-[0rem_minmax(0,1fr)]"}`}>
       <aside
@@ -236,6 +244,12 @@ export function SuperAdministratorDashboard({
             setActiveModule("User Management");
           }} />}
           {activeModule === "Audit Logs" && <AuditLogs settings={settings} />}
+          {activeModule === "Club Event Facilitation" && <ClubEventFacilitation />}
+          {activeModule === "Performance Analytics" && <PerformanceAnalytics />}
+          {activeModule === "OLAP Explorer" && <OlapExplorer />}
+          {activeModule === "Data Warehouse" && <DataWarehouse />}
+          {activeModule === "ETL Monitoring" && <EtlMonitoring />}
+          {activeModule === "Reports and Exports" && <ReportsAndExports />}
           {activeModule === "System Settings" && <SystemSettings account={account} settings={settings} onSave={applySettings} />}
           </div>
         </main>

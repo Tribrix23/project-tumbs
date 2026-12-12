@@ -59,6 +59,7 @@ Prospective students can explore undergraduate programs and apply online. Applic
 | Service | Variables | Used for |
 | --- | --- | --- |
 | Supabase | `SUPABASE_URL`, `SUPABASE_SECRET_APIKEY` | Authentication, applicant records, admissions, and catalog data. |
+| Club database | `CLUB_URL`, `CLUB_SECRET_KEY` | Server-side Supabase connection for the Super Administrator’s Club Event Facilitation register. The register reads `club_events` and `clubs`, and uses club entries in `campus_records` when those tables are empty. |
 | Cloudflare R2 | `S3_CLOUDFLARE_API`, `ACCESS_ID`, `S3_SECRET_ACCESS_KEY`, `CLOUDFLARE_DEVELOPMENT_URL` | File uploads. Use the S3 API URL with the bucket path and configure the development URL for serving uploaded files. |
 | SMTP | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` with optional `SMTP_PORT` and `SMTP_SECURE` | Outbound email, including account confirmation and exam reminders. |
 | Exam reminders | `CRON_SECRET` | Authorizes scheduled reminder requests. Set the same value in the deployed app and the GitHub Actions secret, and set `APP_URL` in Actions to the deployed app origin. |

@@ -19,6 +19,10 @@ html {
   scroll-behavior: smooth;
 }
 
+html:has([data-super-admin-viewport]) {
+  overflow: hidden;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
