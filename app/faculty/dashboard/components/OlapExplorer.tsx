@@ -79,7 +79,7 @@ export function OlapExplorer() {
       <div className="shrink-0">
         <h2 id="operations-pivot-title" className="font-serif text-2xl font-semibold sm:text-3xl">Operations pivot</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Compare records across systems, months, categories, and statuses. Equipment requests use their submission date.
+          Compare records across systems, months, categories, and statuses. Repair reports and equipment requests use their submission dates.
         </p>
       </div>
 

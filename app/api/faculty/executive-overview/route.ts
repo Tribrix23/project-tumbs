@@ -40,7 +40,7 @@ export async function GET(request: Request) {
     const reads = await loadOperationSources(request.signal);
     const activity: ExecutiveOverview["activity"] = {};
     let upcomingClubEvents: number | null = null;
-    let repairSpending: number | null = null;
+    let repairsCompleted: number | null = null;
 
     for (const { source, records } of reads) {
       if (source.status !== "connected") continue;
@@ -49,6 +49,10 @@ export async function GET(request: Request) {
       let count = 0;
       let undated = 0;
       if (system === "clubs") upcomingClubEvents = 0;
+      if (system === "maintenance") {
+        repairsCompleted = records.filter(({ completedDate }) => completedDate &&
+          isOperationDate(completedDate) && completedDate <= asOf && (!startDate || completedDate >= startDate)).length;
+      }
 
       for (const record of records) {
         const date = record.date && isOperationDate(record.date) ? record.date : null;
@@ -68,10 +72,6 @@ export async function GET(request: Request) {
         const words = record.status?.trim().replace(/[_-]+/g, " ").toLowerCase() || "unspecified";
         const label = words.charAt(0).toUpperCase() + words.slice(1);
         statuses.set(label, (statuses.get(label) ?? 0) + 1);
-        if (system === "maintenance" && typeof record.repairCost === "number" &&
-          Number.isFinite(record.repairCost) && record.repairCost >= 0) {
-          repairSpending = (repairSpending ?? 0) + record.repairCost;
-        }
       }
 
       activity[system] = {
@@ -82,7 +82,7 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({
-      asOf, activity, upcomingClubEvents, repairSpending,
+      asOf, activity, upcomingClubEvents, repairsCompleted,
       sources: reads.map(({ source }) => source),
       months: [...months].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ key, counts })),
     } satisfies ExecutiveOverview, { headers });

@@ -3,15 +3,18 @@
 import { useEffect, useState } from "react";
 import type { ClubAnalytics } from "@/lib/club-events";
 import type { EquipmentAnalytics, EquipmentAnalyticsPeriod } from "@/lib/equipment-borrowing";
+import type { RepairAnalytics, RepairAnalyticsPeriod } from "@/lib/maintenance-repairs";
 
 type Scope = "all" | "upcoming" | "past";
 type Breakdown = { label: string; count: number };
 type AnalyticsResult<Data> = { data: Data } | { error: string };
 type Metric = { label: string; value: number | undefined; detail?: string | null };
+type Chart = { id: string; title: string; items: Breakdown[]; scale: number; detail?: string; accent?: string; emptyMessage?: string };
 
 const sources = [
   ["club", "Club Event Facilitation"],
   ["equipment", "Equipment Borrowing"],
+  ["maintenance", "Maintenance and Repairs"],
 ] as const;
 
 const numbers = new Intl.NumberFormat("en-PH");
@@ -106,6 +109,22 @@ function monthlyBreakdown(entries: { month: string; count: number }[]): Breakdow
     label: months.format(new Date(`${month}-01T00:00:00Z`)),
     count,
   }));
+}
+
+function AnalyticsCharts({ charts, loading }: { charts: Chart[]; loading: boolean }) {
+  return (
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      {charts.map(({ id, title, detail, items, scale, accent = "bg-[#376186]", emptyMessage }) => (
+        <section key={id} aria-labelledby={id} className={`${panel} px-4 py-5 sm:px-6`}>
+          <h3 id={id} className="font-serif text-xl font-semibold">{title}</h3>
+          {detail && <p className="mt-1 text-sm text-slate-600">{detail}</p>}
+          <div className="mt-4">
+            {loading ? <ChartSkeleton /> : <ActivityBreakdown items={items} scale={scale} accent={accent} emptyMessage={emptyMessage} />}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
 }
 
 function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scope: Scope) => void }) {
@@ -234,19 +253,59 @@ function EquipmentBorrowingAnalytics({ period, setPeriod }: {
       ]} />
 
       {loading && <p role="status" className="sr-only">Loading equipment analytics…</p>}
-      {error ? <p role="alert" className={`${panel} px-4 py-4 text-sm text-slate-700`}>{error}</p> : (
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          {charts.map(({ id, title, detail, items, scale, accent = "bg-[#376186]", emptyMessage }) => (
-            <section key={id} aria-labelledby={id} className={`${panel} px-4 py-5 sm:px-6`}>
-              <h3 id={id} className="font-serif text-xl font-semibold">{title}</h3>
-              {detail && <p className="mt-1 text-sm text-slate-600">{detail}</p>}
-              <div className="mt-4">
-                {data ? <ActivityBreakdown items={items} scale={scale} accent={accent} emptyMessage={emptyMessage} /> : <ChartSkeleton />}
-              </div>
-            </section>
-          ))}
+      {error ? <p role="alert" className={`${panel} px-4 py-4 text-sm text-slate-700`}>{error}</p>
+        : <AnalyticsCharts charts={charts} loading={loading} />}
+    </section>
+  );
+}
+
+function RepairAnalyticsView({ period, setPeriod }: {
+  period: RepairAnalyticsPeriod; setPeriod: (period: RepairAnalyticsPeriod) => void;
+}) {
+  const { data, error, loading, refresh } = useAnalytics<RepairAnalytics>(
+    `/api/faculty/maintenance-repairs?view=analytics&period=${period}`,
+    "Repair analytics could not be loaded. Try refreshing.",
+  );
+  const monthlyActivity = monthlyBreakdown(data?.months ?? []);
+  const total = data?.total ?? 0;
+  const charts = [
+    { id: "repair-month", title: "Reports by month", detail: "Grouped by submission date",
+      items: monthlyActivity, scale: monthlyActivity.reduce((max, entry) => Math.max(max, entry.count), 1) },
+    { id: "repair-status", title: "Report status", items: data?.statuses ?? [], scale: total, accent: "bg-[#a87823]" },
+    { id: "repair-category", title: "Reports by category", items: data?.categories ?? [], scale: total },
+    { id: "repair-priority", title: "Report priority", items: data?.priorities ?? [], scale: total },
+  ];
+
+  return (
+    <section aria-labelledby="repair-analytics-heading" className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <h2 id="repair-analytics-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
+          Maintenance and repair activity
+        </h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Report submission date
+            <select className={control} value={period} onChange={(event) => setPeriod(event.currentTarget.value as RepairAnalyticsPeriod)}>
+              <option value="all">All dates</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option>
+            </select>
+          </label>
+          <button type="button" onClick={refresh} disabled={loading} className={refreshButton}>
+            Refresh analytics
+          </button>
         </div>
-      )}
+      </div>
+
+      <AnalyticsMetrics loading={loading} metrics={[
+        { label: "Total reports", value: data?.total },
+        { label: "Pending", value: data?.pending },
+        { label: "Completed", value: data?.completed },
+      ]} />
+
+      {loading && <p role="status" className="sr-only">Loading repair analytics…</p>}
+      {error ? <p role="alert" className={`${panel} px-4 py-4 text-sm text-slate-700`}>{error}</p>
+        : <AnalyticsCharts charts={charts} loading={loading} />}
     </section>
   );
 }
@@ -255,6 +314,7 @@ export function PerformanceAnalytics() {
   const [source, setSource] = useState<(typeof sources)[number][0]>("club");
   const [scope, setScope] = useState<Scope>("all");
   const [period, setPeriod] = useState<EquipmentAnalyticsPeriod>("all");
+  const [repairPeriod, setRepairPeriod] = useState<RepairAnalyticsPeriod>("all");
 
   return (
     <div className="space-y-5">
@@ -271,9 +331,9 @@ export function PerformanceAnalytics() {
           </button>
         ))}
       </div>
-      {source === "club"
-        ? <ClubEventAnalytics scope={scope} setScope={setScope} />
-        : <EquipmentBorrowingAnalytics period={period} setPeriod={setPeriod} />}
+      {source === "club" && <ClubEventAnalytics scope={scope} setScope={setScope} />}
+      {source === "equipment" && <EquipmentBorrowingAnalytics period={period} setPeriod={setPeriod} />}
+      {source === "maintenance" && <RepairAnalyticsView period={repairPeriod} setPeriod={setRepairPeriod} />}
     </div>
   );
 }

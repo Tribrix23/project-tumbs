@@ -22,5 +22,5 @@ export type ExecutiveOverview = {
   sources: OperationSource[];
   activity: Partial<Record<ConnectedSite, ExecutiveActivity>>;
   upcomingClubEvents: number | null;
-  repairSpending: number | null;
+  repairsCompleted: number | null;
 };

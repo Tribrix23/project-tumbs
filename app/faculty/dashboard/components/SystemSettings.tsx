@@ -94,7 +94,7 @@ export function SystemSettings({ account, settings, onSave }: {
               <legend className={heading}>Executive Dashboard</legend>
               {select("executivePeriod", "Default reporting period")}
               {select("executiveMetric", "Default activity metric")}
-              {toggle("showRepairSpend", "Show repair spending")}
+              {toggle("showCompletedRepairs", "Show completed repairs")}
             </fieldset>
             <fieldset className={group}>
               <legend className={heading}>Audit Logs</legend>

@@ -18,7 +18,6 @@ const statusColors = [
 ] as const;
 
 const number = new Intl.NumberFormat("en-PH");
-const money = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 });
 const longMonth = new Intl.DateTimeFormat("en-PH", { month: "long", year: "numeric", timeZone: "UTC" });
 const shortMonth = new Intl.DateTimeFormat("en-PH", { month: "short", timeZone: "UTC" });
 const shortMonthWithYear = new Intl.DateTimeFormat("en-PH", { month: "short", year: "2-digit", timeZone: "UTC" });
@@ -186,7 +185,7 @@ function ActivityChart({ data, series, reduceMotion }: {
 }
 
 export function ExecutiveDashboard({ settings }: {
-  settings: Pick<WorkspaceSettings, "executivePeriod" | "executiveMetric" | "reduceMotion" | "showRepairSpend">;
+  settings: Pick<WorkspaceSettings, "executivePeriod" | "executiveMetric" | "reduceMotion" | "showCompletedRepairs">;
 }) {
   const [query, setQuery] = useState<Query>({ period: settings.executivePeriod });
   const [metric, setMetric] = useState(settings.executiveMetric);
@@ -234,11 +233,11 @@ export function ExecutiveDashboard({ settings }: {
     },
   ].map(({ name, value, detail }) => ({ name, value: value === undefined ? null : number.format(value), detail }));
 
-  if (settings.showRepairSpend) {
+  if (settings.showCompletedRepairs) {
     metrics.push({
-      name: "Repair spending",
-      value: data?.repairSpending == null ? null : money.format(data.repairSpending),
-      detail: data?.activity.maintenance ? data.repairSpending == null ? "No reported costs in this period" : "Reported costs in this period" : coverage("maintenance"),
+      name: "Repairs completed",
+      value: data?.repairsCompleted == null ? null : number.format(data.repairsCompleted),
+      detail: data?.repairsCompleted == null ? coverage("maintenance") : "By completion date",
     });
   }
 
@@ -276,7 +275,7 @@ export function ExecutiveDashboard({ settings }: {
       </section>
 
       {error && <p role="alert" className="rounded-lg border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">{error}</p>}
-      <dl aria-label="Key operating metrics" aria-busy={!current} className={`grid gap-3 sm:grid-cols-2 sm:gap-4 ${settings.showRepairSpend ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+      <dl aria-label="Key operating metrics" aria-busy={!current} className={`grid gap-3 sm:grid-cols-2 sm:gap-4 ${settings.showCompletedRepairs ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
         {metrics.map(({ name, value, detail }) => (
           <div key={name} className={`${panel} px-4 py-4 sm:px-5`}>
             <dt className="text-sm font-medium text-slate-600">{name}</dt>

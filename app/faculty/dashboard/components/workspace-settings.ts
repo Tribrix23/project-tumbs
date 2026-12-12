@@ -20,7 +20,7 @@ export const SETTING_CHOICES = {
 } as const;
 
 export type ChoiceSetting = keyof typeof SETTING_CHOICES;
-export type ToggleSetting = "reduceMotion" | "confirmLogout" | "showRepairSpend" | "showAuditIds";
+export type ToggleSetting = "reduceMotion" | "confirmLogout" | "showCompletedRepairs" | "showAuditIds";
 export type WorkspaceSettings = {
   [Key in ChoiceSetting]: Extract<keyof (typeof SETTING_CHOICES)[Key], string>;
 } & Record<ToggleSetting, boolean>;
@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   auditOutcome: "all",
   reduceMotion: false,
   confirmLogout: true,
-  showRepairSpend: true,
+  showCompletedRepairs: true,
   showAuditIds: true,
 };
 
@@ -51,7 +51,7 @@ export function readWorkspaceSettings(account: string): WorkspaceSettings {
     const saved = JSON.parse(window.sessionStorage.getItem(storageKey(account)) ?? "null") as Record<string, unknown> | null;
     const settings = { ...DEFAULT_SETTINGS };
     for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof WorkspaceSettings)[]) {
-      const value = saved?.[key];
+      const value = saved?.[key] ?? (key === "showCompletedRepairs" ? saved?.showRepairSpend : undefined);
       const valid = key in SETTING_CHOICES
         ? typeof value === "string" && Object.hasOwn(SETTING_CHOICES[key as ChoiceSetting], value)
         : typeof value === "boolean";

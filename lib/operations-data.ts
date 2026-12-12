@@ -6,13 +6,13 @@ export type OperationFact = {
   category: string | null;
   status: string | null;
   participantTarget?: number | null;
-  repairCost?: number | null;
 };
 
 export type OperationRecord = OperationFact & {
   id: string;
   title: string;
   group: string | null;
+  completedDate?: string | null;
 };
 
 export type OperationSource = {

@@ -4,6 +4,7 @@ import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES, type AuditEvent, type AuditFeed, t
 import { countClubEvents, getClubDatabase, readCampusClubs } from "@/lib/club-events-data";
 import { CONNECTED_SITES, isConnectedSite } from "@/lib/connected-site-admins";
 import { getEquipmentDatabase } from "@/lib/equipment-borrowing-data";
+import { getRepairDatabase } from "@/lib/maintenance-repairs-data";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 type Entry = Omit<AuditEvent, "id" | "timestamp" | "actor" | "module"> & {
@@ -104,6 +105,26 @@ async function readEquipmentActivity(signal: AbortSignal) {
   ));
 }
 
+async function readRepairActivity(signal: AbortSignal) {
+  const database = getRepairDatabase();
+  if (!database) return null;
+
+  const rows = await recent<{
+    id: number;
+    created_at: string;
+    title: string | null;
+    actor: string | null;
+    related_request_id: string | null;
+    category: string | null;
+  }>(database, signal, "activity_logs", "id,created_at,title,actor,related_request_id,category", "created_at", "id");
+  return rows.map((row) => milestone(
+    `repair-activity:${row.id}`, row.created_at,
+    text(row.title) ?? "Recorded repair activity",
+    summary(row.related_request_id, row.category),
+    { actor: text(row.actor) ?? undefined, outcome: "Recorded" },
+  ));
+}
+
 async function facultyNames(database: SupabaseClient, ids: string[], signal: AbortSignal) {
   const names = new Map<string, string>();
   const batchSize = 50;
@@ -174,6 +195,7 @@ export async function loadAuditActivity(requestSignal: AbortSignal): Promise<Aud
     } },
     { module: "Club Event Facilitation", read: () => readClubActivity(signal) },
     { module: "Equipment Borrowing", read: () => readEquipmentActivity(signal) },
+    { module: "Maintenance and Repairs", read: () => readRepairActivity(signal) },
   ];
 
   const settled = await Promise.allSettled(streams.map(({ read }) => read()));
