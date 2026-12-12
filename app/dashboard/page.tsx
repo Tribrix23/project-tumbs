@@ -208,6 +208,7 @@ function formatAddressPart(addr?: AddressPart, fallback?: string): string {
 export default function DashboardPage() {
   const router = useRouter();
   const credentialsFormRef = useRef<HTMLFormElement>(null);
+  const mobileNavigationRef = useRef<HTMLDialogElement>(null);
   const sessionOwnerRef = useRef<string | null>(null);
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [avatar, setAvatar] = useState<DashboardDisplayCache["avatar"]>(null);
@@ -217,6 +218,16 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<
     "overview" | "calendar" | "online-test" | "credentials" | "class-schedule"
   >("overview");
+
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const closeOnDesktop = () => {
+      if (desktop.matches) mobileNavigationRef.current?.close();
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, []);
+
   const [toolGuideSlide, setToolGuideSlide] = useState(0);
   const [publishedTests, setPublishedTests] = useState<AdmissionTest[]>([]);
   const [selectedOnlineTest, setSelectedOnlineTest] =
@@ -1138,8 +1149,8 @@ export default function DashboardPage() {
       : selectedDateObj.toLocaleDateString("en-US", { weekday: "long" });
 
     return (
-      <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#132337]/10">
+      <section className="min-w-0 bg-white sm:rounded-2xl sm:border sm:border-[#132337]/10 sm:p-8 sm:shadow-sm">
+        <div className="flex flex-col gap-4 border-b border-[#132337]/10 pb-4 sm:flex-row sm:items-center sm:justify-between sm:pb-6">
           <div>
             <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
               Official Examination Schedule
@@ -1147,7 +1158,7 @@ export default function DashboardPage() {
             <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
               Entrance Examination Dates &amp; Times
             </h2>
-            <p className="mt-1 text-xs text-[#132337]/65">
+            <p className="mt-1 text-sm leading-relaxed text-[#132337]/70 sm:text-xs">
               Highlighted dates are official JDJS University examination dates.
               Click any highlighted date to view when and what time the exam
               will take place.
@@ -1158,22 +1169,23 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => setShowDatePanel((prev) => !prev)}
-              className="rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+              aria-expanded={showDatePanel}
+              className="min-h-11 cursor-pointer rounded-md border border-[#132337]/20 px-4 py-2 text-xs font-semibold text-[#132337] transition-colors hover:bg-[#f4f6f9] sm:min-h-0"
             >
               {showDatePanel ? "Hide Date Details" : "Show Date Details"}
             </button>
           </div>
         </div>
 
-      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 rounded-xl border border-[#132337]/15 p-5 bg-[#f9fafb]">
+      <div className="mt-4 grid grid-cols-1 items-start gap-5 sm:mt-6 sm:gap-6 lg:grid-cols-12">
+        <div className="min-w-0 rounded-xl border border-[#132337]/15 bg-white p-2 sm:bg-[#f9fafb] sm:p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="font-serif text-xl font-semibold text-[#132337]">
               {currentMonth.label}
             </h3>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {chosenCourse && (
-                <div className="mb-3 rounded-lg border border-[#d4a037]/40 bg-[#d4a037]/10 px-3.5 py-2 text-xs text-[#132337]">
+                <div className="mb-1 w-full rounded-lg border border-[#d4a037]/40 bg-[#d4a037]/10 px-3 py-2 text-xs leading-relaxed text-[#132337] sm:mb-3">
                   Showing Exam Calendar for your chosen course:{" "}
                   <strong>{chosenCourse}</strong>
                   {!chosenCourseSchedule && (
@@ -1189,7 +1201,8 @@ export default function DashboardPage() {
                   key={m.label}
                   type="button"
                   onClick={() => handleMonthChange(idx)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  aria-pressed={monthIdx === idx}
+                  className={`min-h-11 cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 ${
                     monthIdx === idx
                       ? "bg-[#132337] text-white"
                       : "bg-white text-[#132337] border border-[#132337]/15 hover:bg-[#132337]/5"
@@ -1201,7 +1214,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase tracking-wider text-[#132337]/55 mb-2">
+          <div className="mb-2 grid grid-cols-7 gap-x-0.5 text-center text-[11px] font-bold uppercase text-[#132337]/65 sm:gap-x-1.5 sm:tracking-wider">
             {WEEKDAYS.map((day) => (
               <div key={day} className="py-1.5">
                 {day}
@@ -1209,7 +1222,7 @@ export default function DashboardPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-7 gap-x-0.5 gap-y-1.5 sm:gap-x-1.5">
             {leadingBlanks.map((_, i) => (
               <div key={`blank-${i}`} className="h-11 rounded-lg" />
             ))}
@@ -1228,13 +1241,14 @@ export default function DashboardPage() {
                   key={day}
                   type="button"
                   disabled={!isAvailable}
+                  aria-pressed={isAvailable ? isSelected : undefined}
                   onClick={() => setSelectedDay(day)}
-                  className={`h-11 rounded-lg text-xs font-semibold flex flex-col items-center justify-center transition-all ${
+                  className={`flex h-11 flex-col items-center justify-center rounded-md text-sm font-semibold transition-colors sm:rounded-lg sm:text-xs ${
                     isSelected
                       ? "bg-[#132337] text-white ring-2 ring-[#d4a037] shadow-sm cursor-pointer"
                       : isAvailable
                       ? "bg-[#d4a037]/20 text-[#132337] border border-[#d4a037] hover:bg-[#d4a037] hover:text-[#0c1826] cursor-pointer"
-                      : "bg-white text-[#132337]/35 border border-transparent cursor-not-allowed"
+                      : "cursor-not-allowed border border-transparent bg-[#f4f6f9] text-[#132337]/60 sm:bg-white sm:text-[#132337]/35"
                   }`}
                 >
                   <span>{day}</span>
@@ -1351,8 +1365,160 @@ export default function DashboardPage() {
 
   if (!isSignedIn) return null;
 
+  const selectSidebarTab = (tab: typeof activeTab) => {
+    if (isExamInProgress && tab !== "online-test") return;
+    setActiveTab(tab);
+    if (tab === "calendar") setShowDatePanel(true);
+    mobileNavigationRef.current?.close();
+  };
+
+  const sidebarContent = (
+    <>
+      <div className="w-full lg:w-72">
+        <div className="flex items-center gap-3 border-b border-white/10 p-6 max-lg:pr-14">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#162638] p-1 ring-1 ring-white/15">
+            <Image
+              src="/902388482_2035060637139785_7112406203382343773_n.png"
+              alt="JDJS University Crest"
+              width={36}
+              height={36}
+              className="h-full w-full object-contain"
+            />
+          </div>
+          <div>
+            <p className="font-serif text-lg font-semibold leading-none">
+              JDJS University
+            </p>
+            <p className="text-[10px] uppercase tracking-[0.18em] text-[#d4a037] mt-1">
+              Student Portal
+            </p>
+          </div>
+        </div>
+
+        <div className="p-6 border-b border-white/10 bg-[#0c1826]/60">
+          <p className="text-[10px] uppercase tracking-[0.18em] text-white/50">
+            Applicant
+          </p>
+          <p className="mt-1 font-serif text-lg font-semibold text-white">
+            {user.firstName} {user.middleName} {user.lastName}
+          </p>
+          <p className="mt-1 text-xs text-[#d4a037]">{user.program}</p>
+        </div>
+
+        <nav aria-label="Student portal" className="p-4 space-y-1.5 text-sm">
+          <button
+            type="button"
+            disabled={isExamInProgress}
+            title={
+              isExamInProgress
+                ? "Navigation locked while examination is in progress"
+                : undefined
+            }
+            aria-current={activeTab === "overview" ? "page" : undefined}
+            onClick={() => selectSidebarTab("overview")}
+            className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+              isExamInProgress
+                ? "opacity-40 cursor-not-allowed text-white/60"
+                : activeTab === "overview"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                  : "text-white/80 hover:bg-white/10 cursor-pointer"
+            }`}
+          >
+            Student Homepage
+          </button>
+          <button
+            type="button"
+            disabled={isExamInProgress}
+            title={
+              isExamInProgress
+                ? "Navigation locked while examination is in progress"
+                : undefined
+            }
+            aria-current={activeTab === "calendar" ? "page" : undefined}
+            onClick={() => selectSidebarTab("calendar")}
+            className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+              isExamInProgress
+                ? "opacity-40 cursor-not-allowed text-white/60"
+                : activeTab === "calendar"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                  : "text-white/80 hover:bg-white/10 cursor-pointer"
+            }`}
+          >
+            Exam Calendar
+          </button>
+          <button type="button" disabled={isExamInProgress}
+            aria-current={activeTab === "class-schedule" ? "page" : undefined}
+            onClick={() => selectSidebarTab("class-schedule")}
+            className={`w-full rounded-lg px-4 py-2.5 text-left font-medium transition-colors ${
+              activeTab === "class-schedule" ? "bg-[#d4a037] font-semibold text-[#0c1826]"
+                : "text-white/80 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+            }`}>
+            Class Schedule
+          </button>
+          {isVerified && (
+            <button
+              type="button"
+              aria-current={activeTab === "online-test" ? "page" : undefined}
+              onClick={() => selectSidebarTab("online-test")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "online-test"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Online Examination
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isExamInProgress}
+            title={
+              isExamInProgress
+                ? "Navigation locked while examination is in progress"
+                : undefined
+            }
+            aria-current={activeTab === "credentials" ? "page" : undefined}
+            onClick={() => selectSidebarTab("credentials")}
+            className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+              isExamInProgress
+                ? "opacity-40 cursor-not-allowed text-white/60"
+                : activeTab === "credentials"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                  : "text-white/80 hover:bg-white/10 cursor-pointer"
+            }`}
+          >
+            Credentials &amp; Docs
+          </button>
+          {isExamInProgress && (
+            <p className="px-4 pt-2 text-[10px] uppercase tracking-[0.14em] text-[#d4a037]/80 font-semibold">
+              Sidebar locked during active exam
+            </p>
+          )}
+        </nav>
+      </div>
+
+      <div className="p-4 border-t border-white/10 w-full lg:w-72">
+        <button
+          type="button"
+          onClick={() => {
+            mobileNavigationRef.current?.close();
+            setShowLogoutConfirm(true);
+          }}
+          className="w-full rounded-lg border border-white/20 py-2 text-xs font-semibold text-white hover:bg-white hover:text-[#132337] transition-colors cursor-pointer"
+        >
+          Log Out
+        </button>
+      </div>
+    </>
+  );
+  const menuIcon = (
+    <svg aria-hidden="true" className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+    </svg>
+  );
+
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#f4f6f9] text-[#132337]">
+    <div className="flex min-h-screen flex-col bg-white text-[#132337] sm:bg-[#f4f6f9] lg:flex-row">
       {/* Confirm Logout Modal */}
       {showLogoutConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c1826]/70 backdrop-blur-xs px-4">
@@ -1384,179 +1550,66 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Collapsible Fixed-Height Sidebar */}
       <aside
-        className={`bg-[#132337] text-white flex flex-col justify-between lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto transition-all duration-300 ease-in-out shrink-0 ${
-          sidebarOpen
-            ? "w-full lg:w-72 opacity-100"
-            : "hidden lg:flex lg:w-0 lg:overflow-hidden lg:opacity-0"
+        id="student-desktop-sidebar"
+        inert={!sidebarOpen}
+        className={`sticky top-0 hidden h-dvh shrink-0 flex-col justify-between overflow-y-auto bg-[#132337] text-white transition-[width,opacity] duration-300 motion-reduce:transition-none lg:flex ${
+          sidebarOpen ? "w-72 opacity-100" : "w-0 overflow-hidden opacity-0"
         }`}
       >
-        <div className="w-full lg:w-72">
-          <div className="p-6 border-b border-white/10 flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-[#162638] p-1 flex items-center justify-center ring-1 ring-white/15">
-              <Image
-                src="/902388482_2035060637139785_7112406203382343773_n.png"
-                alt="JDJS University Crest"
-                width={36}
-                height={36}
-                className="h-full w-full object-contain"
-              />
-            </div>
-            <div>
-              <p className="font-serif text-lg font-semibold leading-none">
-                JDJS University
-              </p>
-              <p className="text-[10px] uppercase tracking-[0.18em] text-[#d4a037] mt-1">
-                Student Portal
-              </p>
-            </div>
-          </div>
+        {sidebarContent}
+      </aside>
 
-          <div className="p-6 border-b border-white/10 bg-[#0c1826]/60">
-            <p className="text-[10px] uppercase tracking-[0.18em] text-white/50">
-              Applicant
-            </p>
-            <p className="mt-1 font-serif text-lg font-semibold text-white">
-              {user.firstName} {user.middleName} {user.lastName}
-            </p>
-            <p className="mt-1 text-xs text-[#d4a037]">{user.program}</p>
-          </div>
-
-          <nav className="p-4 space-y-1.5 text-sm">
-            <button
-              type="button"
-              disabled={isExamInProgress}
-              title={
-                isExamInProgress
-                  ? "Navigation locked while examination is in progress"
-                  : undefined
-              }
-              onClick={() => {
-                if (!isExamInProgress) setActiveTab("overview");
-              }}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
-                isExamInProgress
-                  ? "opacity-40 cursor-not-allowed text-white/60"
-                  : activeTab === "overview"
-                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
-                    : "text-white/80 hover:bg-white/10 cursor-pointer"
-              }`}
-            >
-              Student Homepage
-            </button>
-            <button
-              type="button"
-              disabled={isExamInProgress}
-              title={
-                isExamInProgress
-                  ? "Navigation locked while examination is in progress"
-                  : undefined
-              }
-              onClick={() => {
-                if (!isExamInProgress) {
-                  setActiveTab("calendar");
-                  setShowDatePanel(true);
-                }
-              }}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
-                isExamInProgress
-                  ? "opacity-40 cursor-not-allowed text-white/60"
-                  : activeTab === "calendar"
-                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
-                    : "text-white/80 hover:bg-white/10 cursor-pointer"
-              }`}
-            >
-              Exam Calendar
-            </button>
-            <button type="button" disabled={isExamInProgress}
-              aria-current={activeTab === "class-schedule" ? "page" : undefined}
-              onClick={() => setActiveTab("class-schedule")}
-              className={`w-full rounded-lg px-4 py-2.5 text-left font-medium transition-colors ${
-                activeTab === "class-schedule" ? "bg-[#d4a037] font-semibold text-[#0c1826]"
-                  : "text-white/80 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-              }`}>
-              Class Schedule
-            </button>
-            {isVerified && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("online-test")}
-                className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
-                  activeTab === "online-test"
-                    ? "bg-[#d4a037] text-[#0c1826] font-semibold"
-                    : "text-white/80 hover:bg-white/10"
-                }`}
-              >
-                Online Examination
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={isExamInProgress}
-              title={
-                isExamInProgress
-                  ? "Navigation locked while examination is in progress"
-                  : undefined
-              }
-              onClick={() => {
-                if (!isExamInProgress) setActiveTab("credentials");
-              }}
-              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
-                isExamInProgress
-                  ? "opacity-40 cursor-not-allowed text-white/60"
-                  : activeTab === "credentials"
-                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
-                    : "text-white/80 hover:bg-white/10 cursor-pointer"
-              }`}
-            >
-              Credentials &amp; Docs
-            </button>
-            {isExamInProgress && (
-              <p className="px-4 pt-2 text-[10px] uppercase tracking-[0.14em] text-[#d4a037]/80 font-semibold">
-                Sidebar locked during active exam
-              </p>
-            )}
-          </nav>
-        </div>
-
-        <div className="p-4 border-t border-white/10 w-full lg:w-72">
+      <dialog
+        id="student-mobile-navigation"
+        ref={mobileNavigationRef}
+        aria-label="Student navigation"
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(20rem,calc(100vw-2.75rem))] max-w-none overflow-y-auto overscroll-contain bg-[#132337] text-white shadow-xl backdrop:bg-[#0c1826]/65 lg:hidden"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <div className="relative flex min-h-full flex-col justify-between">
           <button
             type="button"
-            onClick={() => setShowLogoutConfirm(true)}
-            className="w-full rounded-lg border border-white/20 py-2 text-xs font-semibold text-white hover:bg-white hover:text-[#132337] transition-colors cursor-pointer"
+            aria-label="Close navigation"
+            className="absolute right-2 top-2 grid size-11 cursor-pointer place-items-center rounded-lg text-white hover:bg-white/10"
+            onClick={() => mobileNavigationRef.current?.close()}
           >
-            Log Out
+            <svg aria-hidden="true" className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" d="m6 6 12 12M18 6 6 18" />
+            </svg>
           </button>
+          {sidebarContent}
         </div>
-      </aside>
+      </dialog>
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 bg-white border-b border-[#132337]/10 px-6 sm:px-8 h-16 flex items-center justify-between">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-[#132337]/10 bg-white px-4 sm:px-8">
+          <button
+            type="button"
+            onClick={() => mobileNavigationRef.current?.showModal()}
+            aria-label="Open student navigation"
+            aria-haspopup="dialog"
+            aria-controls="student-mobile-navigation"
+            className="inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg border border-[#132337]/15 text-[#132337] active:bg-[#132337]/10 lg:hidden"
+          >
+            {menuIcon}
+          </button>
           <button
             type="button"
             onClick={() => setSidebarOpen((prev) => !prev)}
             aria-label="Toggle sidebar"
-            className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-[#132337]/15 text-[#132337] hover:bg-[#132337] hover:text-white transition-colors cursor-pointer"
+            aria-controls="student-desktop-sidebar"
+            aria-expanded={sidebarOpen}
+            className="hidden size-9 cursor-pointer place-items-center rounded-lg border border-[#132337]/15 text-[#132337] transition-colors hover:bg-[#132337] hover:text-white lg:inline-grid"
           >
-            <svg
-              className="h-5 w-5"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M4 6h16M4 12h16M4 18h16"
-              />
-            </svg>
+            {menuIcon}
           </button>
 
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <NotificationBell
               items={notifications}
               loading={isLoadingNotifications}
@@ -1581,7 +1634,7 @@ export default function DashboardPage() {
                 }).catch(() => {});
               }}
             />
-            <span className="text-xs sm:text-sm font-medium text-[#132337]">
+            <span className="truncate text-xs font-medium text-[#132337] sm:text-sm">
               Welcome,{" "}
               <span className="font-semibold">
                 {user.firstName} {user.lastName}
@@ -1591,10 +1644,10 @@ export default function DashboardPage() {
               <img
                 src={avatar.dataUrl ?? avatar.url}
                 alt={`${user.firstName} ${user.lastName}`}
-                className="h-9 w-9 rounded-full object-cover ring-2 ring-[#d4a037]/50"
+                className="size-9 shrink-0 rounded-full object-cover ring-2 ring-[#d4a037]/50"
               />
             ) : (
-              <div className="h-9 w-9 rounded-full bg-[#132337] text-[#d4a037] font-serif text-base font-bold flex items-center justify-center ring-2 ring-[#d4a037]/50">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#132337] font-serif text-base font-bold text-[#d4a037] ring-2 ring-[#d4a037]/50">
                 {user.firstName.charAt(0).toUpperCase()}
               </div>
             )}
@@ -1637,7 +1690,7 @@ export default function DashboardPage() {
         )}
 
         {/* Tab-Specific Content */}
-        <main className="flex-1 p-6 sm:p-8 max-w-7xl mx-auto w-full space-y-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-5 sm:p-8">
           {activeTab === "overview" && (() => {
             const dqRecords = Object.values(disqualifiedTestMap);
             const isDisqualified =

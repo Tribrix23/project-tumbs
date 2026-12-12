@@ -3,8 +3,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 let cachedClient: SupabaseClient | null = null;
 
-export function getSupabaseAdmin(): SupabaseClient {
-  if (cachedClient) return cachedClient;
+export function createSupabaseAdmin(): SupabaseClient {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_APIKEY;
   if (!url || !key) {
@@ -12,12 +11,16 @@ export function getSupabaseAdmin(): SupabaseClient {
       "Missing SUPABASE_URL or SUPABASE_SECRET_APIKEY environment variables."
     );
   }
-  cachedClient = createClient(url, key, {
+  return createClient(url, key, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
     },
   });
+}
+
+export function getSupabaseAdmin(): SupabaseClient {
+  cachedClient ??= createSupabaseAdmin();
   return cachedClient;
 }
 
