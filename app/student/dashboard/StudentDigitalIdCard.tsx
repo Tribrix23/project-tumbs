@@ -143,15 +143,15 @@ export function StudentDigitalIdCard({
         >
           {/* FRONT SIDE */}
           <div
-            className="col-start-1 row-start-1 relative overflow-hidden rounded-2xl border border-[#132337]/15 bg-gradient-to-b from-[#d8dce3] via-[#f5f6f8] to-white shadow-xl"
+            className="col-start-1 row-start-1 relative overflow-hidden rounded-xl sm:rounded-2xl border border-[#132337]/15 bg-gradient-to-b from-[#d8dce3] via-[#f5f6f8] to-white shadow-xl"
             style={{ backfaceVisibility: "hidden", WebkitBackfaceVisibility: "hidden" }}
           >
             {/* Centered Shining Crest Watermark */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none pb-8"
+              className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none pb-5 sm:pb-8"
             >
-              <div className="relative h-60 w-60 sm:h-72 sm:w-72">
+              <div className="relative h-36 w-36 sm:h-72 sm:w-72">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/jdjs-crest-icon.png"
@@ -174,10 +174,10 @@ export function StudentDigitalIdCard({
             </div>
 
             <div className="relative z-10 flex h-full flex-col justify-between">
-              <div className="px-5 pt-5 pb-4 sm:px-8 sm:pt-6 sm:pb-5">
+              <div className="px-3.5 pt-3 pb-2 sm:px-8 sm:pt-6 sm:pb-5">
                 {/* Top Header */}
-                <div className="flex items-center gap-3.5 sm:gap-4">
-                  <div className="h-14 w-14 shrink-0 sm:h-16 sm:w-16">
+                <div className="flex items-center gap-2 sm:gap-4">
+                  <div className="h-8 w-8 shrink-0 sm:h-16 sm:w-16">
                     <Image
                       src="/902388482_2035060637139785_7112406203382343773_n.png"
                       alt="JDJS University Crest"
@@ -187,20 +187,20 @@ export function StudentDigitalIdCard({
                     />
                   </div>
                   <div className="min-w-0">
-                    <h2 className="text-2xl font-black uppercase tracking-tight text-[#131c3a] sm:text-[34px] sm:leading-none">
+                    <h2 className="text-[15px] font-black uppercase leading-none tracking-tight text-[#131c3a] sm:text-[34px]">
                       JDJS UNIVERSITY
                     </h2>
-                    <p className="mt-1 text-sm font-medium tracking-tight text-[#1e293b] sm:text-xl">
+                    <p className="mt-0.5 text-[10px] font-medium tracking-tight text-[#1e293b] sm:mt-1 sm:text-xl">
                       Learn Grow Achieve Together
                     </p>
                   </div>
                 </div>
 
-                {/* Body Columns */}
-                <div className="mt-5 grid grid-cols-1 items-start gap-6 sm:mt-6 sm:grid-cols-[1fr_210px] sm:gap-6">
+                {/* Body Columns (Always 2-column landscape ID layout) */}
+                <div className="mt-2.5 grid grid-cols-[1fr_98px] items-start gap-2.5 sm:mt-6 sm:grid-cols-[1fr_210px] sm:gap-6">
                   {/* Left Column */}
-                  <div className="flex flex-col items-start">
-                    <div className="relative ml-2 h-28 w-28 sm:ml-6 sm:h-36 sm:w-36">
+                  <div className="flex min-w-0 flex-col items-start">
+                    <div className="relative ml-1 h-16 w-16 sm:ml-6 sm:h-36 sm:w-36">
                       <svg
                         viewBox="0 0 25 25"
                         className="h-full w-full"
@@ -231,7 +231,7 @@ export function StudentDigitalIdCard({
                         )}
                       </svg>
                       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                        <div className="h-8 w-8 rounded-md bg-white/95 p-0.5 shadow-sm sm:h-10 sm:w-10">
+                        <div className="h-4.5 w-4.5 rounded-sm bg-white/95 p-0.5 shadow-sm sm:h-10 sm:w-10 sm:rounded-md">
                           <Image
                             src="/902388482_2035060637139785_7112406203382343773_n.png"
                             alt=""
@@ -243,16 +243,16 @@ export function StudentDigitalIdCard({
                       </div>
                     </div>
 
-                    <div className="mt-4 space-y-0.5">
-                      <p className="text-xl font-extrabold uppercase leading-tight tracking-tight text-[#131c3a] sm:text-2xl">
+                    <div className="mt-2 space-y-0.5 sm:mt-4">
+                      <p className="text-[11px] font-extrabold uppercase leading-tight tracking-tight text-[#131c3a] sm:text-2xl">
                         {fullName}
                       </p>
                       {collegeName && (
-                        <p className="text-sm font-medium leading-snug text-[#1e293b] sm:text-[15px]">
+                        <p className="text-[9px] font-medium leading-tight text-[#1e293b] sm:text-[15px] sm:leading-snug">
                           {collegeName}
                         </p>
                       )}
-                      <p className="text-sm font-medium leading-snug text-[#1e293b] sm:text-[15px]">
+                      <p className="text-[9px] font-medium leading-tight text-[#1e293b] sm:text-[15px] sm:leading-snug">
                         {courseName || "Bachelor of Science in Computer Science"}
                       </p>
                     </div>
@@ -260,8 +260,8 @@ export function StudentDigitalIdCard({
 
                   {/* Right Column */}
                   <div className="flex flex-col items-center">
-                    <div className="w-44 rounded-xl bg-[#131c3a] p-[3px] shadow-md sm:w-[205px]">
-                      <div className="aspect-square w-full overflow-hidden rounded-[9px] border-2 border-[#c9973f] bg-slate-200">
+                    <div className="w-[94px] rounded-lg bg-[#131c3a] p-[2px] shadow-md sm:w-[205px] sm:rounded-xl sm:p-[3px]">
+                      <div className="aspect-square w-full overflow-hidden rounded-[6px] border border-[#c9973f] bg-slate-200 sm:rounded-[9px] sm:border-2">
                         {showPhoto ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -271,18 +271,18 @@ export function StudentDigitalIdCard({
                             className="h-full w-full object-cover object-top"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-[#132337] font-serif text-5xl font-bold text-[#d4a037]">
+                          <div className="flex h-full w-full items-center justify-center bg-[#132337] font-serif text-2xl font-bold text-[#d4a037] sm:text-5xl">
                             {initial}
                           </div>
                         )}
                       </div>
                     </div>
 
-                    <div className="mt-3 text-center">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#131c3a]/80">
+                    <div className="mt-1.5 text-center sm:mt-3">
+                      <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-[#131c3a]/80 sm:text-[11px] sm:tracking-[0.14em]">
                         ID NUMBER
                       </p>
-                      <p className="mt-0.5 text-xl font-extrabold tracking-wide text-[#131c3a] sm:text-2xl">
+                      <p className="text-xs font-extrabold tracking-wide text-[#131c3a] sm:mt-0.5 sm:text-2xl">
                         {studentNumber}
                       </p>
                     </div>
@@ -291,7 +291,7 @@ export function StudentDigitalIdCard({
               </div>
 
               {/* Front Bottom Geometric Ribbon */}
-              <div className="relative h-16 w-full sm:h-20">
+              <div className="relative h-9 w-full sm:h-20">
                 <svg
                   viewBox="0 0 1000 130"
                   preserveAspectRatio="none"
@@ -305,7 +305,7 @@ export function StudentDigitalIdCard({
                   <polygon points="898,130 960,24 984,24 922,130" fill="#c59038" />
                   <polygon points="942,130 1000,31 1000,71 966,130" fill="#131c3a" />
                 </svg>
-                <span className="absolute bottom-2.5 left-5 text-2xl font-black uppercase tracking-[0.06em] text-[#d4a037] sm:bottom-3.5 sm:left-8 sm:text-4xl">
+                <span className="absolute bottom-1.5 left-3.5 text-sm font-black uppercase tracking-[0.06em] text-[#d4a037] sm:bottom-3.5 sm:left-8 sm:text-4xl">
                   STUDENT
                 </span>
               </div>
@@ -314,7 +314,7 @@ export function StudentDigitalIdCard({
 
           {/* BACK SIDE */}
           <div
-            className="col-start-1 row-start-1 relative overflow-hidden rounded-2xl border border-[#132337]/15 bg-gradient-to-b from-[#d8dce3] via-[#f5f6f8] to-white shadow-xl"
+            className="col-start-1 row-start-1 relative overflow-hidden rounded-xl sm:rounded-2xl border border-[#132337]/15 bg-gradient-to-b from-[#d8dce3] via-[#f5f6f8] to-white shadow-xl"
             style={{
               backfaceVisibility: "hidden",
               WebkitBackfaceVisibility: "hidden",
@@ -324,9 +324,9 @@ export function StudentDigitalIdCard({
             {/* Subtle Centered Crest Watermark on Back */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none pb-8"
+              className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none pb-5 sm:pb-8"
             >
-              <div className="relative h-56 w-56 sm:h-64 sm:w-64">
+              <div className="relative h-32 w-32 sm:h-64 sm:w-64">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/jdjs-crest-icon.png"
@@ -337,11 +337,11 @@ export function StudentDigitalIdCard({
             </div>
 
             <div className="relative z-10 flex h-full flex-col justify-between">
-              <div className="px-5 pt-5 pb-4 sm:px-8 sm:pt-6 sm:pb-4">
-                {/* Back Top Header: Logo + Motto on Left, Shining Valid Tag on Right */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#131c3a]/15 pb-3.5">
-                  <div className="flex items-center gap-3">
-                    <div className="h-12 w-12 shrink-0 sm:h-14 sm:w-14">
+              <div className="px-3.5 pt-3 pb-2 sm:px-8 sm:pt-6 sm:pb-4">
+                {/* Back Top Header */}
+                <div className="flex items-center justify-between gap-2 border-b border-[#131c3a]/15 pb-2 sm:gap-3 sm:pb-3.5">
+                  <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                    <div className="h-7 w-7 shrink-0 sm:h-14 sm:w-14">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src="/jdjs-crest-icon.png"
@@ -349,19 +349,19 @@ export function StudentDigitalIdCard({
                         className="h-full w-full object-contain mix-blend-multiply"
                       />
                     </div>
-                    <div>
-                      <p className="text-base font-black uppercase tracking-tight text-[#131c3a] sm:text-lg">
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-black uppercase tracking-tight text-[#131c3a] sm:text-lg">
                         JDJS UNIVERSITY
                       </p>
-                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9c6e12] sm:text-xs">
+                      <p className="truncate text-[7px] font-semibold uppercase tracking-[0.1em] text-[#9c6e12] sm:text-xs sm:tracking-[0.14em]">
                         Learn • Grow • Achieve Together
                       </p>
                     </div>
                   </div>
 
                   {/* Shining Valid For 2026-2027 Tag */}
-                  <div className="relative overflow-hidden rounded-full border border-[#c59038] bg-[#131c3a] px-3.5 py-1.5 text-center shadow-sm">
-                    <span className="relative z-10 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#f1bb56]">
+                  <div className="relative shrink-0 overflow-hidden rounded-full border border-[#c59038] bg-[#131c3a] px-2 py-0.5 text-center shadow-sm sm:px-3.5 sm:py-1.5">
+                    <span className="relative z-10 text-[8px] font-extrabold uppercase tracking-[0.08em] text-[#f1bb56] sm:text-[11px] sm:tracking-[0.12em]">
                       VALID FOR 2026–2027
                     </span>
                     <div
@@ -376,53 +376,53 @@ export function StudentDigitalIdCard({
                 </div>
 
                 {/* Emergency Contact & Student Information */}
-                <div className="mt-4 space-y-3 text-left">
+                <div className="mt-2 space-y-1.5 text-left sm:mt-4 sm:space-y-3">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#9c6e12]">
+                    <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-[#9c6e12] sm:text-[11px] sm:tracking-[0.12em]">
                       In case of emergency, please contact:
                     </p>
-                    <div className="mt-1.5 grid gap-x-6 gap-y-2 sm:grid-cols-2">
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#131c3a]/60">
+                    <div className="mt-0.5 grid grid-cols-2 gap-x-3 gap-y-1 sm:mt-1.5 sm:gap-x-6 sm:gap-y-2">
+                      <div className="min-w-0">
+                        <p className="text-[7px] font-semibold uppercase tracking-[0.1em] text-[#131c3a]/60 sm:text-[10px] sm:tracking-[0.14em]">
                           Legal Guardian Name
                         </p>
-                        <p className="mt-0.5 text-sm font-bold text-[#131c3a]">
+                        <p className="truncate text-[10px] font-bold text-[#131c3a] sm:mt-0.5 sm:text-sm">
                           {guardianName || "On file with Registrar"}
                         </p>
                       </div>
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#131c3a]/60">
+                      <div className="min-w-0">
+                        <p className="text-[7px] font-semibold uppercase tracking-[0.1em] text-[#131c3a]/60 sm:text-[10px] sm:tracking-[0.14em]">
                           Guardian Contact Number
                         </p>
-                        <p className="mt-0.5 text-sm font-bold text-[#131c3a]">
+                        <p className="truncate text-[10px] font-bold text-[#131c3a] sm:mt-0.5 sm:text-sm">
                           {guardianContact || "On file with Registrar"}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="grid gap-x-6 gap-y-2.5 border-t border-[#131c3a]/10 pt-2.5 sm:grid-cols-2">
-                    <div className="sm:col-span-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#131c3a]/60">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[#131c3a]/10 pt-1.5 sm:gap-x-6 sm:gap-y-2.5 sm:pt-2.5">
+                    <div className="col-span-2 min-w-0">
+                      <p className="text-[7px] font-semibold uppercase tracking-[0.1em] text-[#131c3a]/60 sm:text-[10px] sm:tracking-[0.14em]">
                         Student Address
                       </p>
-                      <p className="mt-0.5 text-xs font-semibold leading-snug text-[#131c3a] sm:text-sm">
+                      <p className="line-clamp-1 text-[9px] font-semibold leading-tight text-[#131c3a] sm:line-clamp-none sm:mt-0.5 sm:text-sm sm:leading-snug">
                         {studentAddress || "On file with Registrar"}
                       </p>
                     </div>
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#131c3a]/60">
+                    <div className="min-w-0">
+                      <p className="text-[7px] font-semibold uppercase tracking-[0.1em] text-[#131c3a]/60 sm:text-[10px] sm:tracking-[0.14em]">
                         Student Contact Number
                       </p>
-                      <p className="mt-0.5 text-sm font-bold text-[#131c3a]">
+                      <p className="truncate text-[10px] font-bold text-[#131c3a] sm:mt-0.5 sm:text-sm">
                         {studentContact || "On file with Registrar"}
                       </p>
                     </div>
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#131c3a]/60">
+                    <div className="min-w-0">
+                      <p className="text-[7px] font-semibold uppercase tracking-[0.1em] text-[#131c3a]/60 sm:text-[10px] sm:tracking-[0.14em]">
                         Student Email
                       </p>
-                      <p className="mt-0.5 truncate text-xs font-bold text-[#131c3a] sm:text-sm">
+                      <p className="truncate text-[10px] font-bold text-[#131c3a] sm:mt-0.5 sm:text-sm">
                         {email}
                       </p>
                     </div>
@@ -430,20 +430,19 @@ export function StudentDigitalIdCard({
                 </div>
 
                 {/* Official Digital ID Disclaimer */}
-                <p className="mt-3 text-[11px] leading-relaxed text-[#1e293b]/85">
+                <p className="mt-1.5 text-[7.5px] leading-tight text-[#1e293b]/85 sm:mt-3 sm:text-[11px] sm:leading-relaxed">
                   <strong>Disclaimer:</strong> This is an official Digital ID issued by JDJS University and is non-transferable. It is valid for campus verification and official student transactions for S.Y. 2026–2027. Unauthorized duplication or misuse is strictly prohibited; if compromised, please report immediately to the Office of Student Affairs.
                 </p>
               </div>
 
-              {/* Back Bottom Geometric Ribbon (Mirrored seamlessly to connect from Front to Back) */}
-              <div className="relative h-16 w-full sm:h-20">
+              {/* Back Bottom Geometric Ribbon */}
+              <div className="relative h-9 w-full sm:h-20">
                 <svg
                   viewBox="0 0 1000 130"
                   preserveAspectRatio="none"
                   className="h-full w-full"
                   aria-hidden="true"
                 >
-                  {/* Mirrored so the right edge of Front connects seamlessly to the left edge of Back */}
                   <polygon points="0,31 58,130 34,130 0,71" fill="#131c3a" />
                   <polygon points="16,24 40,24 102,130 78,130" fill="#c59038" />
                   <polygon points="80,94 455,94 443,114 92,114" fill="#c59038" />
@@ -451,7 +450,7 @@ export function StudentDigitalIdCard({
                   <polygon points="497,130 565,12 700,12 688,30 600,30 542,130" fill="#c59038" />
                   <polygon points="542,130 600,30 688,30 700,12 1000,12 1000,130" fill="#131c3a" />
                 </svg>
-                <span className="absolute right-5 bottom-2.5 text-sm font-bold uppercase tracking-[0.14em] text-[#d4a037] sm:right-8 sm:bottom-3.5 sm:text-base">
+                <span className="absolute right-3.5 bottom-1.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[#d4a037] sm:right-8 sm:bottom-3.5 sm:text-base sm:tracking-[0.14em]">
                   OFFICIAL ID • {studentNumber}
                 </span>
               </div>
