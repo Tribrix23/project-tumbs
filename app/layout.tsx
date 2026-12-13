@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Newsreader, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { NavigationProvider } from "@/app/components/NavigationProvider";
@@ -19,6 +19,13 @@ export const metadata: Metadata = {
   title: "JDJS University | Learn. Grow. Achieve. Together.",
   description:
     "Official landing page of JDJS University — Ongoing applications for Academic Year 2027–2028. Discover our campus, research labs, and student life.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

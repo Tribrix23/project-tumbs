@@ -8,6 +8,7 @@ import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
 import { PasswordInput } from "@/app/components/PasswordInput";
 import { ApplicationSteps } from "./ApplicationSteps";
+import AdmissionsAssistant from "@/assistant/components/AdmissionsAssistant";
 
 function SignupChevron() {
   return <span aria-hidden="true" className="size-1.5 -translate-y-px rotate-45 border-r-2 border-b-2 border-current" />;
@@ -1171,6 +1172,7 @@ export default function ApplyPage() {
           </div>
         </div>
       </footer>
+      <AdmissionsAssistant />
     </div>
   );
 }
