@@ -9,14 +9,14 @@ import { StreamingReply } from "./StreamingReply";
 import { useMascotGreeting } from "./useMascotGreeting";
 import { useMobileChatViewport } from "./useMobileChatViewport";
 import { readChatEvents, ChatStreamError } from "../lib/chat-stream";
-import { replyActions, validActionIds } from "../lib/reply-actions";
+import { replyActions, contextualReplyActions, conversationTicketPhase, extractTicketDraft, type TicketPhase } from "../lib/reply-actions";
 import { MASCOT_TRAVEL_MS, OPENING_FLIGHT_MS, OPENING_SPIN_MS, REPLY_RISE_MS } from "./assistant-motion";
 import "./admissions-assistant.css";
 
 const suggestions = ["How do I apply?", "What are the application steps?", "I already have an account"];
 const welcomeTitle = "Hello, future JDJS student!";
 const welcomeDescription = "I’m here to help with your application. What would you like to know?";
-type Message = { id: number; role: "user" | "assistant"; text: string; status?: "streaming" | "complete" | "error"; actions?: string[] };
+type Message = { id: number; role: "user" | "assistant"; text: string; status?: "streaming" | "complete" | "error"; actions?: string[]; truncated?: boolean };
 class AssistantRequestError extends Error {}
 
 export default function AdmissionsAssistant() {
@@ -27,6 +27,7 @@ export default function AdmissionsAssistant() {
   const [instant, setInstant] = useState(false);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [ticketPhase, setTicketPhase] = useState<TicketPhase>("idle");
   const [presentedReplies, setPresentedReplies] = useState<Set<number>>(() => new Set());
   const [pending, setPending] = useState(false);
   const [streamingId, setStreamingId] = useState<number | null>(null);
@@ -55,7 +56,11 @@ export default function AdmissionsAssistant() {
   const revealTimers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const animatedReplies = useRef<Set<number>>(new Set());
   const latestReplyId = messages.reduce<number | null>((last, message) => message.role === "assistant" ? message.id : last, null);
-  const latestMessageId = messages[messages.length - 1]?.id;
+  const latestMessage = messages[messages.length - 1];
+  const latestMessageId = latestMessage?.id;
+  const activeReplyActions = latestMessage?.role === "assistant" && latestMessage.status === "complete" && !pending
+    ? contextualReplyActions(latestMessage.actions, latestMessage.text, messages.slice(0, -1).map(message => ({ role: message.role, content: message.text })), ticketPhase, latestMessage.truncated)
+    : [];
   const latestRole = messages[messages.length - 1]?.role;
   const panelId = useId(), titleId = useId(), inputId = useId(), suggestionsId = useId();
 
@@ -226,19 +231,21 @@ export default function AdmissionsAssistant() {
   };
   const send = async (question: string) => {
     const text = question.trim().slice(0, 600);
-    if (!text || request.current) return;
+    if (!text || pending || request.current) return;
+    const nextTicketPhase = conversationTicketPhase([...messages.filter(message => message.status !== "error").map(message => ({ role: message.role, content: message.text })), { role: "user", content: text }], ticketPhase);
+    setTicketPhase(nextTicketPhase);
     const userId = ++sequence.current, replyId = ++sequence.current;
     const controller = new AbortController();
     request.current = controller;
     followLatest.current = true;
-    const conversation = [...messages.filter((message) => message.text.trim() && message.status !== "error").slice(-9).map((message) => ({ role: message.role, content: message.text.slice(0, 1800) })), { role: "user", content: text }];
+    const conversation: Array<{ role: "user" | "assistant"; content: string }> = [...messages.filter((message) => message.text.trim() && message.status !== "error").slice(-9).map((message) => ({ role: message.role, content: message.text.slice(0, 1800) })), { role: "user", content: text }];
     setPresentedReplies((previous) => new Set([...previous, ...messages.filter((message) => message.role === "assistant").map((message) => message.id)]));
     setMascotTarget("composer"); setShowSuggestions(false); setPending(true); setStreamingId(null); setRequestError(null);
-    setMessages((previous) => [...previous, { id: userId, role: "user", text }]);
+    setMessages((previous) => [...previous.map(message => ({ ...message, actions: [] })), { id: userId, role: "user", text }]);
     setDraft(""); if (!isMobile) input.current?.focus({ preventScroll: true });
     let started = false, answer = "";
     try {
-      const response = await fetch("/api/assistant/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: conversation }), signal: controller.signal });
+      const response = await fetch("/api/assistant/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: conversation, ticketPhase: nextTicketPhase }), signal: controller.signal });
       if (!response.ok) {
         const problem = await response.json().catch(() => ({}));
         throw new AssistantRequestError(typeof problem.error === "string" ? problem.error : "The assistant could not connect. Please try again.");
@@ -248,8 +255,9 @@ export default function AdmissionsAssistant() {
         if (!mounted.current) return;
         if (event.type === "error") throw new AssistantRequestError(event.message);
         if (event.type === "done") {
-          const actions = validActionIds(event.actions);
-          setMessages((previous) => previous.map((message) => message.id === replyId ? { ...message, actions } : message));
+          const actions = contextualReplyActions(event.actions, answer, conversation, nextTicketPhase, event.truncated);
+          setMessages((previous) => previous.map((message) => message.id === replyId ? { ...message, actions, truncated: !!event.truncated } : message));
+          if (actions.includes("proceed_send_ticket")) setTicketPhase("collecting");
           if (event.truncated) setRequestError("The reply reached its length limit. You can ask me to continue.");
           break;
         }
@@ -267,10 +275,52 @@ export default function AdmissionsAssistant() {
       if (!mounted.current) return;
       const stopped = controller.signal.aborted;
       setRequestError(stopped ? "Response stopped. You can send another question." : error instanceof AssistantRequestError ? error.message : error instanceof ChatStreamError ? "The connection ended before the reply finished. Please try again." : "The assistant could not connect. Please try again shortly.");
-      if (started) setMessages((previous) => previous.map((message) => message.id === replyId ? { ...message, status: stopped ? "complete" : "error" } : message));
+      if (started) setMessages((previous) => previous.map((message) => message.id === replyId ? { ...message, actions: [], truncated: true, status: stopped ? "complete" : "error" } : message));
     } finally {
       if (request.current === controller) request.current = null;
       if (mounted.current) { setPending(false); setStreamingId(null); }
+    }
+  };
+  const sendTicket = async (sourceMessageId: number, draftText: string) => {
+    const source = messages[messages.length - 1];
+    const completeDraft = extractTicketDraft(draftText);
+    if (pending || request.current || source?.id !== sourceMessageId || source.status !== "complete" || !activeReplyActions.includes("proceed_send_ticket") || !completeDraft) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setRequestError(null);
+    const confirmId = ++sequence.current;
+    try {
+      const response = await fetch("/api/assistant/ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          draftText: completeDraft,
+          messages: messages.map((m) => ({ role: m.role, text: m.text })),
+        }), signal: controller.signal,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.sent !== true) {
+        throw new Error(typeof data.error === "string" ? data.error : "Could not send request ticket.");
+      }
+      if (!mounted.current) return;
+      setTicketPhase("submitted");
+      setMessages((previous) => [
+        ...previous.map((m) => ({ ...m, actions: [] })),
+        {
+          id: confirmId,
+          role: "assistant",
+          text: "Your request ticket has been sent to JDJS University Admissions Support. Our team will review it and reach out to you via email.",
+          status: "complete",
+          actions: [],
+        },
+      ]);
+      setPresentedReplies((previous) => new Set([...previous, confirmId]));
+    } catch (error) {
+      if (mounted.current) setRequestError(error instanceof Error ? error.message : "Could not send request ticket.");
+    } finally {
+      if (request.current === controller) request.current = null;
+      if (mounted.current) setPending(false);
     }
   };
   const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); send(draft); };
@@ -301,10 +351,10 @@ export default function AdmissionsAssistant() {
               {message.id === latestReplyId && <div ref={replyDock} className="jdjs-assistant-reply-dock" aria-hidden="true" />}
               {message.id === latestReplyId && mascotTarget === "reply" && presentedReplies.has(message.id) && <p className="jdjs-assistant-reply-note">{pending ? "Your assistant is replying…" : "Have another question?"}</p>}
               <div className={`jdjs-assistant-message jdjs-assistant-message--${message.role}`}><span className="jdjs-assistant-sr-only">{message.role === "user" ? "You" : "JDJS Assistant"}: </span><p>{message.role === "user" ? message.text : <StreamingReply text={message.text} active={presentedReplies.has(message.id)} streaming={message.status === "streaming"} onProgress={message.id === latestReplyId ? followReplyProgress : undefined} />}</p>
-                {!!message.actions?.length && <div className="jdjs-assistant-reply-actions" role="group" aria-label="Suggested next steps">{message.actions.map((id) => {
+                {message.id === latestMessageId && !!activeReplyActions.length && <div className="jdjs-assistant-reply-actions" role="group" aria-label="Suggested next steps">{activeReplyActions.map((id) => {
                   const action = replyActions[id];
                   if (!action) return null;
-                  return "href" in action ? <a key={id} href={action.href} onClick={() => { if (isMobile) close(); }}>{action.label}<span aria-hidden="true">↗</span></a> : <button key={id} type="button" disabled={pending} onClick={() => void send(action.question)}>{action.label}<span aria-hidden="true">↗</span></button>;
+                  return "href" in action ? <a key={id} href={action.href} onClick={() => { if (isMobile) close(); }}>{action.label}<span aria-hidden="true">↗</span></a> : "sendTicket" in action ? <button key={id} type="button" disabled={pending} onClick={() => void sendTicket(message.id, message.text)}>{action.label}<span aria-hidden="true">↗</span></button> : <button key={id} type="button" disabled={pending} onClick={() => void send(action.question)}>{action.label}<span aria-hidden="true">↗</span></button>;
                 })}</div>}
               </div>
             </div>)}

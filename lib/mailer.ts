@@ -578,3 +578,60 @@ export async function sendCourseAcceptanceEmail(params: {
     htmlContent,
   });
 }
+
+export async function sendSupportTicketEmail(params: {
+  draftText: string;
+  transcript: Array<{ role: "user" | "assistant"; text: string }>;
+}): Promise<{ sent: boolean; error?: string }> {
+  const supportEmail = "university.jdjs.edu@gmail.com";
+  const safeDraft = escapeHtml(params.draftText).replace(/\n/g, "<br />");
+  const safeTranscript = params.transcript
+    .slice(-12)
+    .map(
+      (item) =>
+        `<p style="margin:0 0 8px;font-size:12px;color:#334155;"><strong>${
+          item.role === "user" ? "User" : "Vin (Assistant)"
+        }:</strong> ${escapeHtml(item.text)}</p>`
+    )
+    .join("");
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Admissions Support Request Ticket</title></head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#132337;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr>
+          ${buildEmailHeader("JDJS University • Vin Assistant", "New Support Request Ticket")}
+        </tr>
+        <tr>
+          <td style="padding:28px 32px;">
+            <p style="margin:0 0 12px;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#d4a037;">Drafted Request Summary</p>
+            <div style="margin:0 0 22px;padding:16px;border-radius:12px;background-color:#f8fafc;border:1px solid #e2e8f0;font-size:14px;line-height:1.6;color:#132337;">
+              ${safeDraft}
+            </div>
+            <p style="margin:0 0 10px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Recent Conversation Context</p>
+            <div style="padding:14px;border-radius:10px;background-color:#f8fafc;border:1px solid #e2e8f0;">
+              ${safeTranscript}
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#0c1826;padding:16px 32px;text-align:center;">
+            <p style="margin:0;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#d4a037;font-weight:600;">JDJS University Admissions Support</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return sendSmtpEmail({
+    toEmail: supportEmail,
+    toName: "JDJS University Admissions Support",
+    subject: "JDJS Hub Admissions: New Support Request Ticket from Vin",
+    htmlContent,
+  });
+}

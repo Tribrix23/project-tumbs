@@ -8,6 +8,7 @@ import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { PhoneNumberInput } from "@/app/components/PhoneNumberInput";
 import { PasswordInput } from "@/app/components/PasswordInput";
 import { ApplicationSteps } from "./ApplicationSteps";
+import { FaqSection } from "./FaqSection";
 import AdmissionsAssistant from "@/assistant/components/AdmissionsAssistant";
 
 function SignupChevron() {
@@ -363,6 +364,16 @@ export default function ApplyPage() {
             <Link href="/privacy" className="hover:text-[#132337] transition-colors">
               Privacy
             </Link>
+            <a
+              href="#faq"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById("faq")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="hover:text-[#132337] transition-colors"
+            >
+              FAQ
+            </a>
           </nav>
 
           <Link
@@ -1151,6 +1162,7 @@ export default function ApplyPage() {
         </section>
 
         <ApplicationSteps />
+        <FaqSection />
       </main>
 
       {/* Footer */}
