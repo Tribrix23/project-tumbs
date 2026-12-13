@@ -19,6 +19,7 @@ const mobileNavigationLinks = [
   { href: "#research", label: "Research" },
   { href: "#campus", label: "Main Campus" },
   { href: "#about", label: "About JDJS" },
+  { href: "/student/login", label: "Students" },
   { href: "/faculty/login", label: "Faculty Admin" },
 ] as const;
 const mobileNavItem = "flex min-h-11 items-center rounded-md px-3 text-left text-sm font-medium text-[#132337] active:bg-[#132337]/5 focus-visible:outline-2 focus-visible:outline-[#376186]";
@@ -655,11 +656,11 @@ export default function Home() {
           </div>
           <div className="flex items-center gap-5 h-full">
             <a
-              href="/login"
+              href="/student/login"
               onMouseEnter={() => setOpenMenu(null)}
               onClick={(e) => {
                 e.preventDefault();
-                navigateWithLoader("/login", "Opening Student Login...");
+                navigateWithLoader("/student/login", "Opening Student Login...");
               }}
               className="hover:text-[#d4a037] transition-colors"
             >
