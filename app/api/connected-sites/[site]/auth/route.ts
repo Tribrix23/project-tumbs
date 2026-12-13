@@ -4,7 +4,6 @@ import { isConnectedSite, type ConnectedSite } from "@/lib/connected-site-admins
 import { getSupabaseAdmin, hashPassword, verifyPassword } from "@/lib/supabase-admin";
 import { CONNECTED_SITE_TOKEN_SECONDS, connectedSitePasswordVersion, createConnectedSiteToken, readConnectedSiteToken } from "@/lib/connected-site-session";
 
-export const runtime = "nodejs";
 const privateResponse = { "Cache-Control": "private, no-store", Vary: "Authorization" };
 type RouteContext = { params: Promise<{ site: string }> };
 type SiteAccount = { id: string; display_name: string; password_hash: string | null; is_active: boolean; updated_at: string };
