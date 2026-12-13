@@ -136,14 +136,22 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error ?? failure);
       setFormOpen(false);
-      setSearchInput(email);
-      setQuery(email);
-      if (isSites && typeof targetSite === "string") setSite(targetSite);
-      setPage(1);
+      if (mode === "create") {
+        setSearchInput("");
+        setQuery("");
+        if (isSites) setSite("");
+        setPage(1);
+      }
       setRevision((value) => value + 1);
       setNotice(isFaculty
         ? "Faculty account created. The faculty member will set a new password at first sign-in."
-        : mode === "reset" ? "Administrator password saved. Previous sessions must sign in again." : "Site administrator account created.");
+        : mode === "reset"
+          ? "Administrator password saved. Previous sessions must sign in again."
+          : payload.emailSent
+            ? "Site administrator account created. Credentials have been sent to the administrator's email."
+            : payload.emailError
+              ? `Site administrator account created, but the notification email could not be sent: ${payload.emailError}`
+              : "Site administrator account created.");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : failure);
     } finally {

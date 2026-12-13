@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
 import { getSupabaseAdmin, hashPassword } from "@/lib/supabase-admin";
 import { evaluatePassword } from "@/lib/password-rules";
-import { isConnectedSite, type AccountDirectory, type AccountListEntry } from "@/lib/connected-site-admins";
+import { CONNECTED_SITES, isConnectedSite, type AccountDirectory, type AccountListEntry } from "@/lib/connected-site-admins";
+import { sendConnectedSiteAdminCreatedEmail } from "@/lib/mailer";
 
 const noStore = { "Cache-Control": "no-store" };
 const pageSize = 25;
@@ -219,14 +220,25 @@ export async function POST(req: Request) {
         .eq("id", body.id).eq("site_key", site).eq("email", email).select("id").maybeSingle();
       if (error) throw error;
       if (!data) return fail("That account changed or no longer exists. Reload the directory.", 409);
-    } else {
-      const { error } = await supabase.from("connected_site_admins").insert({
-        id: randomUUID(), display_name: name, email, site_key: site,
-        password_hash: passwordHash, created_by: allowed.id,
-      });
-      if (error) throw error;
+      return NextResponse.json({ success: true }, { status: 201, headers: noStore });
     }
-    return NextResponse.json({ success: true }, { status: 201, headers: noStore });
+
+    const { error } = await supabase.from("connected_site_admins").insert({
+      id: randomUUID(), display_name: name, email, site_key: site,
+      password_hash: passwordHash, created_by: allowed.id,
+    });
+    if (error) throw error;
+
+    const emailResult = await sendConnectedSiteAdminCreatedEmail({
+      toEmail: email,
+      displayName: name,
+      systemName: CONNECTED_SITES[site],
+      password,
+    });
+    return NextResponse.json(
+      { success: true, emailSent: emailResult.sent, emailError: emailResult.error },
+      { status: 201, headers: noStore },
+    );
   } catch (error) {
     return serviceFailure(error, directory);
   }

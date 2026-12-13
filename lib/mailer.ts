@@ -635,3 +635,73 @@ export async function sendSupportTicketEmail(params: {
     htmlContent,
   });
 }
+
+export async function sendConnectedSiteAdminCreatedEmail(params: {
+  toEmail: string;
+  displayName: string;
+  systemName: string;
+  password: string;
+}): Promise<{ sent: boolean; error?: string }> {
+  const safeName = escapeHtml(params.displayName.trim() || "Administrator");
+  const safeEmail = escapeHtml(params.toEmail);
+  const safeSystem = escapeHtml(params.systemName);
+  const safePassword = escapeHtml(params.password);
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Administrator Access Granted</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#132337;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 20px rgba(19,35,55,0.08);">
+${buildEmailHeader("JDJS University • System Administration", "Administrator Access Granted")}
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#132337;">
+                Hello <strong>${safeName}</strong>,
+              </p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#334155;">
+                You have been given administrator access to the <strong>${safeSystem}</strong> system. Use the credentials below to sign in to your connected site administrator account.
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:20px;">
+                <tr>
+                  <td style="padding:16px 20px;font-size:13px;line-height:1.8;color:#132337;">
+                    <div><span style="color:#64748b;">System:</span> <strong>${safeSystem}</strong></div>
+                    <div><span style="color:#64748b;">Email:</span> <strong>${safeEmail}</strong></div>
+                    <div><span style="color:#64748b;">Password:</span> <code style="background-color:#ffffff;padding:2px 6px;border-radius:4px;border:1px solid #cbd5e1;font-family:Consolas,Monaco,monospace;font-size:13px;">${safePassword}</code></div>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="margin:0;padding:14px 16px;border-radius:10px;background-color:#fefce8;border:1px solid #fde68a;font-size:13px;line-height:1.6;color:#854d0e;">
+                <strong>Confidentiality Notice:</strong> Please keep this email hidden and private. Do not share your password or forward this message to anyone.
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#0c1826;padding:18px 32px;text-align:center;">
+              <p style="margin:0;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#d4a037;font-weight:600;">
+                JDJS University • User Management
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  return sendSmtpEmail({
+    toEmail: params.toEmail,
+    toName: params.displayName.trim() || "Administrator",
+    subject: `Administrator Access Granted: ${params.systemName} System`,
+    htmlContent,
+  });
+}
