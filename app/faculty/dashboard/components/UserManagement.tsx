@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { PasswordInput } from "@/app/components/PasswordInput";
 import { CONNECTED_SITES, isConnectedSite, type AccountDirectory, type AccountListEntry, type ConnectedSite } from "@/lib/connected-site-admins";
 
 const directories: { id: AccountDirectory; label: string; column: string; description: string }[] = [
   { id: "faculty", label: "Faculty", column: "Role", description: "Faculty and administrator accounts in the university portal." },
   { id: "applicants", label: "Non-faculty", column: "Program", description: "Applicant accounts in the admissions portal." },
-  { id: "sites", label: "Connected site admins", column: "Website", description: "Create sign-in accounts and manage administrator access for each connected website." },
+  { id: "sites", label: "Connected site admins", column: "Website", description: "Create and manage a separate administrator account for each connected website." },
 ];
 const endpoint = "/api/faculty/user-management";
 const control = "w-full rounded-lg border border-[#132337]/20 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186]";
@@ -64,7 +65,8 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
   const [revision, setRevision] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>();
   const [formOpen, setFormOpen] = useState(false);
-  const [mode, setMode] = useState<"create" | "assign">("create");
+  const [mode, setMode] = useState<"create" | "reset">("create");
+  const [editingAccount, setEditingAccount] = useState<AccountListEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
@@ -106,6 +108,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
     setSite("");
     setPage(1);
     setFormOpen(false);
+    setEditingAccount(null);
     setActionError("");
     setNotice("");
   }
@@ -115,11 +118,11 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
     if (busy) return;
     const values = new FormData(event.currentTarget);
     const email = String(values.get("email") ?? "").trim().toLowerCase();
-    const targetSite = connectedSite ?? String(values.get("site") ?? "");
+    const targetSite = connectedSite ?? (mode === "reset" ? editingAccount?.role : String(values.get("site") ?? ""));
     const credentials = { email, name: values.get("name"), password: values.get("password") };
     const account = isFaculty
       ? { ...credentials, courseId: values.get("courseId") }
-      : { ...credentials, mode, site: targetSite };
+      : { ...credentials, mode, site: targetSite, id: editingAccount?.id };
     const failure = isFaculty ? "Could not create the faculty account." : "Could not save site access.";
     setBusy(true);
     setActionError("");
@@ -135,12 +138,12 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
       setFormOpen(false);
       setSearchInput(email);
       setQuery(email);
-      if (isSites) setSite(targetSite);
+      if (isSites && typeof targetSite === "string") setSite(targetSite);
       setPage(1);
       setRevision((value) => value + 1);
       setNotice(isFaculty
         ? "Faculty account created. The faculty member will set a new password at first sign-in."
-        : "Site administrator access saved.");
+        : mode === "reset" ? "Administrator password saved. Previous sessions must sign in again." : "Site administrator account created.");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : failure);
     } finally {
@@ -192,7 +195,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
           </div>
           {(isSites || isFaculty) && result && !formOpen && (
             <button type="button" className={primary} disabled={busy}
-              onClick={() => { setFormOpen(true); setMode("create"); setActionError(""); setNotice(""); }}>
+              onClick={() => { setFormOpen(true); setMode("create"); setEditingAccount(null); setActionError(""); setNotice(""); }}>
               {isFaculty ? "Add faculty" : "Add site administrator"}
             </button>
           )}
@@ -202,42 +205,34 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
         {formOpen ? (
           <form onSubmit={saveAccount} className="min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-4">
             <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
-              <legend className="mb-4 font-semibold">{isFaculty ? "Course faculty account" : "Site administrator access"}</legend>
-              {isSites && <label className="space-y-1 text-sm">
-                <span>Account setup</span>
-                <select className={control} value={mode} onChange={(event) => setMode(event.target.value === "assign" ? "assign" : "create")}>
-                  <option value="create">Create sign-in account</option>
-                  <option value="assign">Assign existing account</option>
-                </select>
-              </label>}
+              <legend className="mb-4 font-semibold">{isFaculty ? "Course faculty account" : mode === "reset" ? "Set administrator password" : "Create site administrator account"}</legend>
               {isSites && !connectedSite && <label className="space-y-1 text-sm">
                 <span>Connected website</span>
-                <select name="site" className={control} defaultValue={site} required>
+                <select name="site" className={control} defaultValue={editingAccount?.role ?? site} disabled={mode === "reset"} required>
                   <option value="">Choose a website</option>
                   {Object.entries(CONNECTED_SITES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </label>}
               <label className="space-y-1 text-sm">
                 <span>{isFaculty ? "Full name" : "Display name"}</span>
-                <input name="name" className={control} autoComplete="off" maxLength={120} required />
+                <input name="name" className={control} defaultValue={editingAccount?.name ?? ""} autoComplete="off" maxLength={120} required />
               </label>
               <label className="space-y-1 text-sm">
                 <span>Email</span>
-                <input name="email" type="email" className={control} autoComplete="off" maxLength={254} required />
+                <input name="email" type="email" className={control} defaultValue={editingAccount?.email ?? ""} readOnly={isSites && mode === "reset"} autoComplete="off" maxLength={254} required />
               </label>
               {isFaculty && <FacultyProgramField />}
-              {isFaculty || mode === "create" ? (
-                <label className="space-y-1 text-sm sm:col-span-2">
-                  <span>{isFaculty ? "Temporary password" : "Initial password"}</span>
-                  <input name="password" type="password" className={control} autoComplete="new-password"
+              <div className="w-full max-w-md space-y-1 text-sm sm:col-span-2">
+                  <label htmlFor="managed-account-password-input" className="block">{isFaculty ? "Temporary password" : mode === "reset" ? "New password" : "Initial password"}</label>
+                  <PasswordInput id="managed-account-password-input" name="password" className={control} autoComplete="new-password"
                     minLength={12} maxLength={72} aria-describedby="managed-account-password" required />
                   <span id="managed-account-password" className="block text-xs text-slate-600">At least 12 characters with uppercase, lowercase, a number, and a symbol.</span>
-                </label>
-              ) : <p className="text-sm text-slate-600 sm:col-span-2">Use the email of a confirmed account in the shared Supabase project.</p>}
+              </div>
+              {isSites && <p className="text-sm text-slate-600 sm:col-span-2">This account and password apply only to the selected website.</p>}
             </fieldset>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button type="button" className={secondary} disabled={busy} onClick={() => { setFormOpen(false); setActionError(""); }}>Cancel</button>
-              <button type="submit" className={primary} disabled={busy}>{busy ? "Saving…" : isFaculty ? "Create faculty account" : "Grant access"}</button>
+              <button type="submit" className={primary} disabled={busy}>{busy ? "Saving…" : isFaculty ? "Create faculty account" : mode === "reset" ? "Save password" : "Create account"}</button>
             </div>
           </form>
         ) : (
@@ -292,9 +287,13 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
                             {!connectedSite && <td className="px-3 py-3">{isSites && isConnectedSite(entry.role) ? CONNECTED_SITES[entry.role] : entry.role}</td>}
                             <td className="px-3 py-3">{entry.status}</td>
                             {isSites && <td className="px-3 py-3 text-right">
+                              <button type="button" disabled={busy} className={`${secondary} mr-2`}
+                                onClick={() => { setEditingAccount(entry); setMode("reset"); setFormOpen(true); setActionError(""); setNotice(""); }}>
+                                {entry.passwordRequired ? "Set password" : "Reset password"}
+                              </button>
                               <button type="button" disabled={busy} className={secondary}
-                                aria-label={`${entry.status === "Active" ? "Disable" : "Enable"} site access for ${entry.name}`}
-                                onClick={() => void changeAccess(entry)}>{entry.status === "Active" ? "Disable" : "Enable"}</button>
+                                aria-label={`${entry.status === "Inactive" ? "Enable" : "Disable"} site access for ${entry.name}`}
+                                onClick={() => void changeAccess(entry)}>{entry.status === "Inactive" ? "Enable" : "Disable"}</button>
                             </td>}
                             {isFaculty && <td className="px-3 py-3 text-right">
                               {entry.canDisable ? (
@@ -310,7 +309,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
                   </div>
                 )}
                 <div className="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-slate-600">{result.total} {isSites ? "site assignments" : "accounts"}</p>
+                  <p className="text-xs text-slate-600">{result.total} accounts</p>
                   {(result.total > result.pageSize || page > 1) && (
                     <div className="flex items-center gap-2" aria-label="Account pages">
                       <button type="button" className={secondary} disabled={page === 1} onClick={() => setPage((value) => value - 1)}>Previous</button>

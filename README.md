@@ -77,7 +77,7 @@ Keep credentials in local environment files or your deployment secret store. The
 
 ## Codebase
 
-The app uses Next.js 16 App Router, React 19, TypeScript, and Tailwind CSS 4. Supabase provides authentication and PostgreSQL storage, Cloudflare R2 stores uploads, and Nodemailer sends email. MediaPipe powers camera checks during supported online assessments.
+The app uses Next.js 16 App Router, React 19, TypeScript, and Tailwind CSS 4. Supabase provides PostgreSQL storage. Application-owned public tables and signed sessions handle sign-in. Cloudflare R2 stores uploads, and Nodemailer sends email. MediaPipe powers camera checks during supported online assessments.
 
 | Path | Contents |
 | --- | --- |
@@ -85,6 +85,10 @@ The app uses Next.js 16 App Router, React 19, TypeScript, and Tailwind CSS 4. Su
 | [`app/api/`](./app/api/) | Route handlers for authentication, admissions, scheduling, notifications, and integrations. |
 | [`lib/`](./lib/) | Shared business logic and service clients. |
 | [`public/`](./public/) | Campus imagery and browser-served assets. |
+
+## Connected-site accounts
+
+Connected-site administrators are stored in `public.connected_site_admins` with scrypt password hashes. Apply [connected_site_accounts_without_auth.sql](./connected_site_accounts_without_auth.sql), then set passwords for imported rows in Super Admin User Management. Connected-site sign-in and authorization do not use Supabase Auth.
 
 ## Club Event Facilitation integration
 

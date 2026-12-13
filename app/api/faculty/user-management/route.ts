@@ -20,7 +20,7 @@ const directoryQueries = {
   },
   sites: {
     table: "connected_site_admins",
-    columns: "id,display_name,email,site_key,is_active",
+    columns: "id,display_name,email,site_key,is_active,password_hash",
     search: ["display_name", "email"],
   },
 } as const;
@@ -39,6 +39,7 @@ type AccountRow = {
   program?: string | null;
   role?: string | null;
   site_key?: string | null;
+  password_hash?: string | null;
 };
 
 function fail(error: string, status: number, code?: string) {
@@ -56,10 +57,10 @@ async function access() {
 
 function serviceFailure(error: unknown, directory: AccountDirectory) {
   const code = (error as { code?: string } | null)?.code;
-  if (directory === "sites" && ["42P01", "PGRST205", "42883", "PGRST202"].includes(code ?? "")) {
-    return fail("Run the Connected Site Administrators SQL (031) in Supabase, then retry.", 503, "SITE_ADMIN_SETUP_REQUIRED");
+  if (directory === "sites" && ["42P01", "42703", "PGRST204", "PGRST205", "42883", "PGRST202"].includes(code ?? "")) {
+    return fail("Apply connected_site_accounts_without_auth.sql in Supabase, then retry.", 503, "SITE_ADMIN_SETUP_REQUIRED");
   }
-  if (code === "23505") return fail("This account already has an assignment for that site.", 409);
+  if (code === "23505") return fail("An administrator account already uses this email for that website. Set its password from the account list.", 409);
   return fail("User Management could not complete the request. Please try again.", 500);
 }
 
@@ -71,6 +72,7 @@ function listEntry(row: AccountRow, directory: AccountDirectory): AccountListEnt
     email: row.email,
     role: (directory === "faculty" ? row.role : directory === "sites" ? row.site_key : row.program) || "—",
     status: row.is_active === false ? "Inactive"
+      : directory === "sites" && !row.password_hash ? "Password setup required"
       : directory === "applicants" && row.activated === false ? "Pending confirmation"
       : directory === "faculty" && row.must_change_password ? "Password change required" : "Active",
   };
@@ -113,6 +115,7 @@ export async function GET(req: Request) {
       if (directory === "faculty") {
         entry.canDisable = row.is_active === true && canDisableFaculty(row.id, row.role ?? "", allowed.id);
       }
+      if (directory === "sites") entry.passwordRequired = !row.password_hash;
       return entry;
     });
     return NextResponse.json({ records, total: count ?? 0, pageSize }, { headers: noStore });
@@ -191,6 +194,7 @@ export async function POST(req: Request) {
   try {
     const allowed = await access();
     if (allowed instanceof NextResponse) return allowed;
+    if (req.headers.get("origin") && req.headers.get("origin") !== new URL(req.url).origin) return fail("This request is not allowed.", 403);
     const body = await req.json().catch(() => null);
     if (directory === "faculty") return await createFaculty(body);
     const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -199,41 +203,28 @@ export async function POST(req: Request) {
     const mode = body?.mode;
     const password = typeof body?.password === "string" ? body.password : "";
     if (!name || name.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-        !isConnectedSite(site) || (mode !== "create" && mode !== "assign")) {
+        !isConnectedSite(site) || (mode !== "create" && mode !== "reset")) {
       return fail("Enter the administrator’s name, valid email, and site.", 400);
     }
-    if (mode === "create" && (password.length < 12 || new TextEncoder().encode(password).length > 72 || !evaluatePassword(password).isValid)) {
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72 || !evaluatePassword(password).isValid) {
       return fail("Use a password of at least 12 characters with uppercase, lowercase, a number, and a symbol, up to 72 bytes.", 400);
     }
 
     const supabase = getSupabaseAdmin();
-    const { error: setupError } = await supabase.from("connected_site_admins").select("id").limit(1);
-    if (setupError) throw setupError;
-    const { data: existing, error: lookupError } = await supabase.rpc("find_connected_site_identity", { account_email: email });
-    if (lookupError) throw lookupError;
-
-    let authUserId: string;
-    if (mode === "assign") {
-      if (typeof existing !== "string") return fail("That email has no confirmed account in this Supabase project.", 404);
-      authUserId = existing;
+    const passwordHash = hashPassword(password);
+    if (mode === "reset") {
+      if (typeof body.id !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.id)) return fail("Choose the site administrator account to update.", 400);
+      const { data, error } = await supabase.from("connected_site_admins")
+        .update({ password_hash: passwordHash, display_name: name, updated_at: new Date().toISOString() })
+        .eq("id", body.id).eq("site_key", site).eq("email", email).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) return fail("That account changed or no longer exists. Reload the directory.", 409);
     } else {
-      if (existing) return fail("An account already uses this email. Choose Assign existing account to grant access.", 409);
-      const { data, error } = await supabase.auth.admin.createUser({ email, password, email_confirm: true });
-      if (error?.code === "email_exists" || error?.code === "user_already_exists") {
-        return fail("An account already uses this email. Confirm the account, then choose Assign existing account.", 409);
-      }
-      if (error || !data.user) return fail("The Supabase sign-in account could not be created. Check the email and password and try again.", 400);
-      authUserId = data.user.id;
-    }
-
-    const { error } = await supabase.from("connected_site_admins").insert({
-      auth_user_id: authUserId, display_name: name, email, site_key: site, created_by: allowed.id,
-    });
-    if (error) {
-      if (mode === "create" && error.code !== "23505") {
-        return fail("Sign-in account created. Use Assign existing account to finish granting site access.", 503);
-      }
-      throw error;
+      const { error } = await supabase.from("connected_site_admins").insert({
+        id: randomUUID(), display_name: name, email, site_key: site,
+        password_hash: passwordHash, created_by: allowed.id,
+      });
+      if (error) throw error;
     }
     return NextResponse.json({ success: true }, { status: 201, headers: noStore });
   } catch (error) {
@@ -247,12 +238,13 @@ export async function PATCH(req: Request) {
   try {
     const allowed = await access();
     if (allowed instanceof NextResponse) return allowed;
+    if (req.headers.get("origin") && req.headers.get("origin") !== new URL(req.url).origin) return fail("This request is not allowed.", 403);
     const body = await req.json().catch(() => null);
     if (directory === "faculty") return await disableFaculty(body, allowed.id);
     if (typeof body?.id !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.id) ||
         typeof body.isActive !== "boolean") return fail("Choose an assignment and access status.", 400);
     const { data, error } = await getSupabaseAdmin().from("connected_site_admins")
-      .update({ is_active: body.isActive }).eq("id", body.id).select("id").maybeSingle();
+      .update({ is_active: body.isActive, updated_at: new Date().toISOString() }).eq("id", body.id).select("id").maybeSingle();
     if (error) throw error;
     if (!data) return fail("That site assignment no longer exists.", 404);
     return NextResponse.json({ success: true }, { headers: noStore });

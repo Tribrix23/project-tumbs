@@ -13,7 +13,8 @@ export interface AccountListEntry {
   email: string;
   role: string;
   canDisable?: boolean;
-  status: "Active" | "Inactive" | "Pending confirmation" | "Password change required";
+  passwordRequired?: boolean;
+  status: "Active" | "Inactive" | "Pending confirmation" | "Password change required" | "Password setup required";
 }
 
 export function isConnectedSite(value: unknown): value is ConnectedSite {

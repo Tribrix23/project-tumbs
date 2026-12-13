@@ -5,9 +5,7 @@
 /supabase/*
 
 /supabase/migrations/*
-!/supabase/migrations/
-!/supabase/migrations/036_course_student_sections.sql
-!/supabase/migrations/037_use_course_approval_for_sections.sql
+
 /tmp/
 
 

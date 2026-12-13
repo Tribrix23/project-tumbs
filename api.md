@@ -38,8 +38,8 @@ The Club website keeps its own login page and manages its own sessions. Administ
 
 ### Set up the account and connection
 
-1. The JDJS operator applies the [Connected Site Administrators migration](supabase/migrations/031_connected_site_admins.sql) once, if needed.
-2. In JDJS, open **Super Admin → User Management → Connected site admins**. Create a Club administrator account or assign an existing confirmed account. Select **Club Event Facilitation** and make sure the assignment is active.
+1. The JDJS operator applies the [public site-account setup](connected_site_accounts_without_auth.sql) once, if needed.
+2. In JDJS, open **Super Admin → User Management → Connected site admins**. Create a Club administrator account with its own email and password. For migrated accounts, use Set password first. Select **Club Event Facilitation** and make sure the assignment is active.
 3. Set `JDJS_BASE_URL` on the Club backend to the HTTPS origin of the JDJS deployment that serves these endpoints. The administrator enters their own email and password when signing in to the Club website.
 
 ### Connect the Club login form to JDJS
@@ -90,7 +90,7 @@ curl --include "${JDJS_BASE_URL%/}/api/connected-sites/clubs/auth" \
   -H "Accept: application/json"
 ```
 
-The JDJS API verifies the token against the shared Supabase Auth service, obtains the user ID from the verified identity, then checks for an active `connected_site_admins` row for that user ID with `site_key = 'clubs'`. An assignment to Maintenance or Equipment alone gives no Club admin access. One sign-in can have separate assignments for several websites.
+JDJS validates its own signed, one-hour token and checks the current row in `public.connected_site_admins`. The token is bound to the account ID, website, password version and update timestamp. Changing the password, disabling or deleting the account invalidates access at the next check. No Supabase Auth service or Auth-schema identity is used. Each website has its own account and password; a token for Equipment or Maintenance cannot authorize Club access.
 
 ### Successful response
 
@@ -109,7 +109,7 @@ The JDJS API verifies the token against the shared Supabase Auth service, obtain
 
 | Field | Meaning |
 | --- | --- |
-| `admin.id` | Verified Supabase Auth user ID. Use it as the account identifier in the Club system. |
+| `admin.id` | Public connected_site_admins row ID. Use it as the account identifier in the Club system. |
 | `admin.displayName` | Display name saved with the Club assignment in User Management. |
 | `admin.role` | The role granted for this website. The current value is `admin`. |
 | `admin.site` | The website whose assignment was checked. For Club Event Facilitation the value is `clubs`. |
@@ -130,7 +130,7 @@ Errors return an `error` message and a machine-readable `code`.
 | `400` | `INVALID_SIGN_IN_REQUEST` | Send a JSON body with the account email and password. |
 | `401` | `SIGN_IN_FAILED` | Check the admin account email and password and confirm that the account can sign in. |
 | `401` | `TOKEN_REQUIRED` or `INVALID_TOKEN` | Prompt the administrator to sign in again on the Club login page and use the new user access token. |
-| `403` | `SITE_ACCESS_DENIED` | Deny Club admin access. Check that the account is confirmed and has an active Club Event Facilitation assignment. |
+| `403` | `SITE_ACCESS_DENIED` | Deny Club admin access. Check that the public account has a password set and active Club Event Facilitation access. |
 | `404` | `UNKNOWN_SITE` | Check the configured URL and use the fixed `clubs` path. |
 | `429` | `SIGN_IN_RATE_LIMITED` | Wait before retrying sign-in. |
 | `503` | `AUTH_UNAVAILABLE` or `SITE_ACCESS_UNAVAILABLE` | Deny the protected action and retry when the service is available. |
@@ -167,11 +167,21 @@ Treat a `null` result, timeout, network failure, or malformed response as denied
 
 ## Equipment Borrowing admin API
 
-Equipment Borrowing keeps its own login page and session. In JDJS, go to **Super Admin → User Management → Connected site admins** and create or assign the account under **Equipment Borrowing**. The assignment must be active. A Club assignment alone does not grant Equipment access.
+Equipment Borrowing keeps its own login page and session. In JDJS, go to **Super Admin → User Management → Connected site admins** and create the account under **Equipment Borrowing**. The assignment must be active. A Club assignment alone does not grant Equipment access.
 
 1. Set `JDJS_BASE_URL` on the Equipment backend to the HTTPS origin of the JDJS portal. The Equipment system needs no Supabase project URL, API key, service-role key, or database credentials.
 2. From the Equipment login handler, send the administrator's email and password as JSON to `POST /api/connected-sites/equipment/auth`. The request and response match the Club sign-in examples, with `admin.site` set to `equipment`.
 3. On `200 OK`, check that `admin.role === "admin"` and `admin.site === "equipment"`, then create an Equipment session. Keep the returned `accessToken` on the Equipment backend.
 4. Before each protected server operation, send `Authorization: Bearer <accessToken>` to `GET /api/connected-sites/equipment/auth` and require a successful response for `equipment`. Prompt the administrator to sign in again when the token expires.
 
-`403 SITE_ACCESS_DENIED` means the signed-in account lacks access to Equipment Borrowing. In JDJS, check that the account is confirmed and its Equipment assignment is active.
+`403 SITE_ACCESS_DENIED` means the signed-in account lacks access to Equipment Borrowing. In JDJS, check that the public account has a password set and its Equipment access is active.
+
+## Migrating away from Supabase Auth
+
+Apply `connected_site_accounts_without_auth.sql`, deploy the updated portal, and set a new password for every imported site administrator using User Management. The migration preserves public row IDs and old identity UUIDs in `legacy_identity_id` for external account reconciliation, detaches the old foreign key and does not access or delete Auth records. Accounts without a new password cannot sign in.
+
+All existing external sessions must sign in again. `admin.id` is now the public account row ID; reconcile any external records previously keyed by an Auth identity using `legacy_identity_id`. The POST/GET paths and response fields stay the same. Treat `accessToken` as an opaque JDJS token and validate it through GET; do not pass it to Supabase SDKs or database policies. The old database-policy helper is retired and fails closed.
+
+The Maintenance website uses the same flow at `/api/connected-sites/maintenance/auth`. Public-directory accounts are unique by email and website. Deleting a site account frees that email for that website. The password reset action affects only that site account.
+
+The portal signs tokens with `CONNECTED_SITE_TOKEN_SECRET`, falling back to its existing server-only `SUPABASE_SECRET_APIKEY`. No Auth endpoint is called with either key. Rotate the signing secret to invalidate all site sessions. Sign-in has a bounded per-instance rate limit; configure a shared gateway limiter for multi-instance deployments.
