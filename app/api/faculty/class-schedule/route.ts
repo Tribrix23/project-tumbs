@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { APPROVED_COURSE_REVIEW, type ClassRoom, type ClassScheduleData } from "@/lib/class-schedule";
+import { approvedCourseApplicants, type ClassRoom, type ClassScheduleData } from "@/lib/class-schedule";
 import { getFacultySession } from "@/lib/faculty-session";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
@@ -63,10 +63,7 @@ async function loadRooms(supabase: FacultyAccess["supabase"]) {
 }
 
 function forProgram({ supabase, course }: Access) {
-  return supabase.from("applicants")
-    .select("id,first_name,middle_name,last_name,course_class_acceptances(course_id)")
-    .eq("chosen_course", course.name).eq("is_active", true).eq("credentials_submitted", true)
-    .eq("course_review_status", APPROVED_COURSE_REVIEW).neq("status", "Disqualified");
+  return approvedCourseApplicants(supabase, course.name);
 }
 
 type ApplicantRow = {
@@ -74,7 +71,6 @@ type ApplicantRow = {
   first_name: string;
   middle_name: string | null;
   last_name: string;
-  course_class_acceptances: { course_id: string } | null;
 };
 
 async function loadApplicants(allowed: Access) {
@@ -84,12 +80,10 @@ async function loadApplicants(allowed: Access) {
       .range(offset, offset + pageSize - 1).overrideTypes<ApplicantRow[], { merge: false }>();
     if (error) throw error;
     for (const row of data ?? []) {
-      const acceptance = row.course_class_acceptances;
-      if (acceptance && acceptance.course_id !== allowed.course.id) continue;
       applicants.push({
         id: row.id,
         name: [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(" "),
-        accepted: Boolean(acceptance),
+        accepted: true,
       });
     }
     if (!data || data.length < pageSize) return applicants;

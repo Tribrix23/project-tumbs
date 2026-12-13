@@ -16,6 +16,7 @@ import {
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
 import { CourseClassSchedule } from "./components/CourseClassSchedule";
+import { StudentSections } from "./components/StudentSections";
 import { MISSED_COURSE_DEADLINE, useDeadlinePassed } from "./components/useDeadlinePassed";
 import { SuperAdministratorDashboard } from "./components/SuperAdministratorDashboard";
 import { clearWorkspaceSettings } from "./components/workspace-settings";
@@ -3126,14 +3127,7 @@ function AdmissionsDashboard({ faculty, onLogout }: {
           )}
 
           {isCourseFaculty && activeTab === "class-schedule" && <CourseClassSchedule />}
-          {isCourseFaculty && activeTab === "student-sections" && (
-            <section aria-labelledby="student-sections-heading" className="rounded-2xl border border-[#132337]/12 bg-white p-5 sm:p-6">
-              <h2 id="student-sections-heading" className="font-serif text-2xl font-semibold">Student Sections</h2>
-              <p className="mt-5 rounded-lg border border-dashed border-slate-200 px-4 py-12 text-center text-sm text-slate-600">
-                No student sections yet.
-              </p>
-            </section>
-          )}
+          {isCourseFaculty && activeTab === "student-sections" && <StudentSections />}
           {isCourseFaculty && activeTab === "scheduler" && (
             <section aria-labelledby="scheduler-heading" className="rounded-2xl border border-[#132337]/12 bg-white p-5 sm:p-6">
               <h2 id="scheduler-heading" className="font-serif text-2xl font-semibold">Scheduler</h2>

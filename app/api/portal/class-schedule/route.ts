@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { clearApplicantScheduleSession, getApplicantScheduleIdentity } from "@/lib/applicant-schedule-session";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import type { ClassMeeting } from "@/lib/class-schedule";
+import { approvedCourseApplicants, type ClassMeeting } from "@/lib/class-schedule";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -11,15 +11,17 @@ export async function GET() {
     if (!applicant) return NextResponse.json({ error: "Sign in again to view your class schedule." }, { status: 401, headers });
     if (applicant.disqualified) return NextResponse.json({ accepted: false }, { headers });
     const supabase = getSupabaseAdmin();
-    const { data: acceptance, error: acceptanceError } = await supabase.from("course_class_acceptances")
-      .select("course_id,courses(name)").eq("applicant_id", applicant.id).maybeSingle()
-      .overrideTypes<{ course_id: string; courses: { name: string } }, { merge: false }>();
-    if (acceptanceError) throw acceptanceError;
-    if (!acceptance) return NextResponse.json({ accepted: false }, { headers });
-    const course = acceptance.courses.name;
+    const { data: approved, error: approvalError } = await approvedCourseApplicants(supabase).eq("id", applicant.id).maybeSingle();
+    if (approvalError) throw approvalError;
+    if (!approved?.chosen_course) return NextResponse.json({ accepted: false }, { headers });
+    const { data: program, error: courseError } = await supabase.from("courses").select("id,name")
+      .eq("name", approved.chosen_course).maybeSingle();
+    if (courseError) throw courseError;
+    if (!program) return NextResponse.json({ accepted: false }, { headers });
+    const course = program.name;
 
     const { data: plan, error: planError } = await supabase.from("course_class_schedules")
-      .select("meetings,assignments").eq("course_id", acceptance.course_id).maybeSingle()
+      .select("meetings,assignments").eq("course_id", program.id).maybeSingle()
       .overrideTypes<{ meetings: ClassMeeting[]; assignments: Record<string, string> }, { merge: false }>();
     if (planError) throw planError;
     const roomId = plan && Object.hasOwn(plan.assignments, applicant.id) ? plan.assignments[applicant.id] : null;

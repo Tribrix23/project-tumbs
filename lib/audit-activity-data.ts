@@ -143,12 +143,6 @@ export async function loadAuditActivity(requestSignal: AbortSignal): Promise<Aud
   const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(10_000)]);
   const streams: Stream[] = [
     { module: "Enrollment", read: async () => {
-      const rows = await recent<{ applicant_id: string; course_id: string; accepted_by: string; accepted_at: string }>(
-        database, signal, "course_class_acceptances", "applicant_id,course_id,accepted_by,accepted_at", "accepted_at", "applicant_id");
-      return rows.map((row) => milestone(`accept:${row.applicant_id}`, row.accepted_at, "Accepted applicant into course",
-        summary(row.applicant_id, row.course_id), { facultyId: row.accepted_by }));
-    } },
-    { module: "Enrollment", read: async () => {
       const rows = await recent<ApplicantRow & { course_identity_submitted_at: string }>(
         database, signal, "applicants", "id,program,course_identity_submitted_at", "course_identity_submitted_at", "id");
       return rows.map((row) => milestone(`identity:${row.id}`, row.course_identity_submitted_at, "Submitted course identity",
