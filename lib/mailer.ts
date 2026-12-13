@@ -510,3 +510,71 @@ export async function sendCourseExamReminderEmail(params: {
     htmlContent,
   });
 }
+
+export function isExampleEmail(email: string): boolean {
+  const domain = email.trim().toLowerCase().split("@")[1] ?? "";
+  return (
+    !domain ||
+    domain === "example.com" ||
+    domain === "example.org" ||
+    domain === "example.net" ||
+    domain === "example.test"
+  );
+}
+
+export async function sendCourseAcceptanceEmail(params: {
+  toEmail: string;
+  firstName: string;
+  lastName: string;
+  applicantId: string;
+  courseName: string;
+}): Promise<{ sent: boolean; skipped?: boolean; error?: string }> {
+  if (isExampleEmail(params.toEmail)) {
+    return { sent: false, skipped: true };
+  }
+
+  const fullName = escapeHtml(
+    `${params.firstName} ${params.lastName}`.trim() || "Applicant"
+  );
+  const applicantId = escapeHtml(params.applicantId);
+  const courseName = escapeHtml(params.courseName);
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Official Admission Acceptance</title></head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#132337;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr>
+          ${buildEmailHeader("JDJS University • Course Admissions", "Official Acceptance Announcement")}
+        </tr>
+        <tr>
+          <td style="padding:32px;">
+            <p style="margin:0 0 14px;font-size:15px;">Dear <strong>${fullName}</strong>,</p>
+            <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#334155;">
+              Congratulations! We are pleased to inform you that you have been <strong>officially accepted</strong> into <strong>${courseName}</strong> at JDJS University (Applicant ID: <strong>${applicantId}</strong>).
+            </p>
+            <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#334155;">
+              Please sign in to your Student Portal to view your updated admission status and official announcements.
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#0c1826;padding:18px 32px;text-align:center;">
+            <p style="margin:0;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#d4a037;font-weight:600;">Learn • Grow • Achieve</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+
+  return sendSmtpEmail({
+    toEmail: params.toEmail,
+    toName: `${params.firstName} ${params.lastName}`.trim() || "Applicant",
+    subject: `JDJS University: Officially Accepted to ${params.courseName}`,
+    htmlContent,
+  });
+}

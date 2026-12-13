@@ -15,8 +15,9 @@ import {
   type NotificationItem,
 } from "@/app/components/NotificationBell";
 import { AdmissionTestBuilder } from "./components/AdmissionTestBuilder";
-import { CourseClassSchedule } from "./components/CourseClassSchedule";
 import { StudentSections } from "./components/StudentSections";
+import { AssignSubjects } from "./components/AssignSubjects";
+import { AcceptStudents } from "./components/AcceptStudents";
 import { MISSED_COURSE_DEADLINE, useDeadlinePassed } from "./components/useDeadlinePassed";
 import { SuperAdministratorDashboard } from "./components/SuperAdministratorDashboard";
 import { clearWorkspaceSettings } from "./components/workspace-settings";
@@ -478,10 +479,11 @@ function AdmissionsDashboard({ faculty, onLogout }: {
     faculty.courseFaculty === true || faculty.role === "Course Faculty";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "exam-dates" | "applicants" | "admission-test" | "course-exams" | "class-schedule" | "student-sections" | "scheduler"
+    "exam-dates" | "applicants" | "admission-test" | "course-exams" | "accept-students" | "student-sections" | "assign-subjects"
   >("exam-dates");
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchingApplicants, setIsSearchingApplicants] = useState(false);
+  const [isLoadingApplicants, setIsLoadingApplicants] = useState(true);
 
   // Exam schedule & sessions state
   const [examMonths, setExamMonths] =
@@ -709,6 +711,9 @@ function AdmissionsDashboard({ faculty, onLogout }: {
         })
         .catch(() => {
           // keep fallback if offline
+        })
+        .finally(() => {
+          setIsLoadingApplicants(false);
         });
 
       fetch("/api/exam-disqualifications", { cache: "no-store" })
@@ -2349,9 +2354,9 @@ function AdmissionsDashboard({ faculty, onLogout }: {
               </button>
             )}
             {isCourseFaculty && ([
-              { id: "class-schedule", label: "Room Capacity" },
+              { id: "accept-students", label: "Accept Students" },
               { id: "student-sections", label: "Student Sections" },
-              { id: "scheduler", label: "Scheduler" },
+              { id: "assign-subjects", label: "Assign Subjects" },
             ] as const).map(({ id, label }) => (
               <button
                 key={id}
@@ -2950,79 +2955,76 @@ function AdmissionsDashboard({ faculty, onLogout }: {
           )}
 
           {activeTab === "applicants" && (
-            <section className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-[#132337]/10">
-                <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
-                    Shared Applicant Submissions
-                  </p>
-                  <h1 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
-                    College Applicant Review Queue
-                  </h1>
-                </div>
+            <section className="flex flex-col rounded-2xl bg-white p-6 sm:p-8 shadow-sm border border-[#132337]/10 h-[calc(100vh-8.5rem)] min-h-[460px]">
+              <div className="shrink-0">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-[#132337]/10">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#d4a037] font-semibold">
+                      Shared Applicant Submissions
+                    </p>
+                    <h1 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+                      College Applicant Review Queue
+                    </h1>
+                  </div>
 
-                {/* Search & Status Filter Bar */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full md:w-auto">
-                  <div className="w-full sm:w-72 relative">
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search applicant name, program, or email..."
-                      className="w-full rounded-full border border-[#132337]/20 bg-[#f4f6f9] px-4 py-2 text-xs sm:text-sm focus:bg-white focus:border-[#132337] focus:outline-none"
-                    />
-                    {isSearchingApplicants && (
-                      <span className="mt-1 block text-[11px] text-[#132337]/55 text-right pr-2">
-                        Searching...
-                      </span>
-                    )}
+                  {/* Search & Status Filter Bar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full md:w-auto">
+                    <div className="w-full sm:w-72 relative">
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search applicant name, program, or email..."
+                        className="w-full rounded-full border border-[#132337]/20 bg-[#f4f6f9] px-4 py-2 text-xs sm:text-sm focus:bg-white focus:border-[#132337] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      "All",
+                      "For Verification",
+                      "Waiting to be Updated",
+                      "Verified & Approved",
+                      "Disqualified",
+                    ] as const
+                  ).map((statusOpt) => {
+                    const active = statusFilter === statusOpt;
+                    const count =
+                      statusOpt === "All"
+                        ? applicants.length
+                        : statusOpt === "Disqualified"
+                          ? applicants.filter((a) => isApplicantDisqualified(a))
+                              .length
+                          : applicants.filter((a) => a.status === statusOpt).length;
+                    return (
+                      <button
+                        key={statusOpt}
+                        type="button"
+                        onClick={() => setStatusFilter(statusOpt)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? statusOpt === "Disqualified"
+                              ? "bg-red-700 text-white border-red-700"
+                              : "bg-[#132337] text-white border-[#132337]"
+                            : statusOpt === "Disqualified"
+                              ? "bg-red-50 text-red-700 border-red-200 hover:border-red-400"
+                              : "bg-[#f4f6f9] text-[#132337]/80 border-[#132337]/15 hover:border-[#d4a037]"
+                        }`}
+                      >
+                        {statusOpt} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    "All",
-                    "For Verification",
-                    "Waiting to be Updated",
-                    "Verified & Approved",
-                    "Disqualified",
-                  ] as const
-                ).map((statusOpt) => {
-                  const active = statusFilter === statusOpt;
-                  const count =
-                    statusOpt === "All"
-                      ? applicants.length
-                      : statusOpt === "Disqualified"
-                        ? applicants.filter((a) => isApplicantDisqualified(a))
-                            .length
-                        : applicants.filter((a) => a.status === statusOpt).length;
-                  return (
-                    <button
-                      key={statusOpt}
-                      type="button"
-                      onClick={() => setStatusFilter(statusOpt)}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                        active
-                          ? statusOpt === "Disqualified"
-                            ? "bg-red-700 text-white border-red-700"
-                            : "bg-[#132337] text-white border-[#132337]"
-                          : statusOpt === "Disqualified"
-                            ? "bg-red-50 text-red-700 border-red-200 hover:border-red-400"
-                            : "bg-[#f4f6f9] text-[#132337]/80 border-[#132337]/15 hover:border-[#d4a037]"
-                      }`}
-                    >
-                      {statusOpt} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-6 overflow-x-auto">
+              <div className="mt-5 flex-1 min-h-0 overflow-auto">
                 <table className="w-full text-left text-xs sm:text-sm border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#132337]/15 text-[11px] uppercase tracking-wider text-[#132337]/60">
+                  <thead className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_rgba(19,35,55,0.15)]">
+                    <tr className="text-[11px] uppercase tracking-wider text-[#132337]/60">
                       <th className="py-3 pr-4">Applicant Name</th>
                       <th className="py-3 pr-4">Program</th>
                       <th className="py-3 pr-4">Intake</th>
@@ -3031,7 +3033,32 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredApplicants.map((app) => (
+                    {(isLoadingApplicants || isSearchingApplicants) ? (
+                      Array.from({ length: 8 }).map((_, idx) => (
+                        <tr key={`skeleton-${idx}`} className="border-b border-[#132337]/10 animate-pulse">
+                          <td className="py-4 pr-4">
+                            <div className="h-4 w-44 rounded bg-slate-200" />
+                            <div className="mt-1.5 h-3 w-52 rounded bg-slate-100" />
+                          </td>
+                          <td className="py-4 pr-4">
+                            <div className="h-4 w-32 rounded bg-slate-200" />
+                          </td>
+                          <td className="py-4 pr-4">
+                            <div className="h-4 w-28 rounded bg-slate-200" />
+                          </td>
+                          <td className="py-4 pr-4">
+                            <div className="h-6 w-28 rounded-full bg-slate-200" />
+                          </td>
+                          <td className="py-4 pr-3 text-right">
+                            <div className="inline-flex gap-2">
+                              <div className="h-7 w-20 rounded-md bg-slate-200" />
+                              <div className="h-7 w-16 rounded-md bg-slate-200" />
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                    filteredApplicants.map((app) => (
                       <tr
                         key={app.email}
                         className="border-b border-[#132337]/10"
@@ -3119,23 +3146,17 @@ function AdmissionsDashboard({ faculty, onLogout }: {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>
             </section>
           )}
 
-          {isCourseFaculty && activeTab === "class-schedule" && <CourseClassSchedule />}
+          {isCourseFaculty && activeTab === "accept-students" && <AcceptStudents />}
           {isCourseFaculty && activeTab === "student-sections" && <StudentSections />}
-          {isCourseFaculty && activeTab === "scheduler" && (
-            <section aria-labelledby="scheduler-heading" className="rounded-2xl border border-[#132337]/12 bg-white p-5 sm:p-6">
-              <h2 id="scheduler-heading" className="font-serif text-2xl font-semibold">Scheduler</h2>
-              <p className="mt-5 rounded-lg border border-dashed border-slate-200 px-4 py-12 text-center text-sm text-slate-600">
-                No classes scheduled yet.
-              </p>
-            </section>
-          )}
+          {isCourseFaculty && activeTab === "assign-subjects" && <AssignSubjects />}
           {activeTab === "admission-test" && <AdmissionTestBuilder onTestSaved={(test, id) => {
             setAdmissionTestsList((current) => {
               const remaining = current.filter((entry) => entry.id !== id);

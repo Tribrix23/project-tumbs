@@ -1,22 +1,21 @@
 export type StudentSection = { id: string; name: string; yearLevel: number; capacity: number; roomId: string | null; studentIds: string[] };
 export type SectionStudent = { id: string; name: string };
-export type SectionRoom = { id: string; name: string; code: string; capacity: number };
 export type SectionPeriod = { id: string; academic_year: string; term: string; status: string };
 export type SectionData = {
   course: { id: string; name: string };
   periods: SectionPeriod[];
-  rooms: SectionRoom[];
   students: SectionStudent[];
   periodId: string | null;
   sections: StudentSection[];
   revision: number;
+  requirementDeadline?: string | null;
   setupRequired?: boolean;
 };
 export const SECTION_LIMIT = 200;
 export const SECTION_CAPACITY_LIMIT = 500;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
-export function validateSections(value: unknown, students?: SectionStudent[], rooms?: SectionRoom[]): string | null {
+export function validateSections(value: unknown, students?: SectionStudent[]): string | null {
   if (!Array.isArray(value) || value.length > SECTION_LIMIT) return "A term can contain at most 200 sections.";
   const ids = new Set<string>(), names = new Set<string>(), assigned = new Set<string>();
   const eligible = students && new Set(students.map(student => student.id));
@@ -26,11 +25,6 @@ export function validateSections(value: unknown, students?: SectionStudent[], ro
     if (typeof section.name !== "string" || !section.name.trim() || section.name !== section.name.trim() || section.name.length > 60 || /[\x00-\x1f]/.test(section.name) || names.has(section.name.toLowerCase())) return "Use distinct section names of up to 60 characters.";
     names.add(section.name.toLowerCase());
     if (!Number.isInteger(section.yearLevel) || section.yearLevel < 1 || section.yearLevel > 6 || !Number.isInteger(section.capacity) || section.capacity < 1 || section.capacity > SECTION_CAPACITY_LIMIT) return "Choose a year level from 1–6 and a capacity from 1–500.";
-    if (section.roomId !== null && (typeof section.roomId !== "string" || !uuid.test(section.roomId))) return "Choose a valid room, or leave it unassigned.";
-    if (section.roomId && rooms) {
-      const room = rooms.find(room => room.id === section.roomId);
-      if (!room || section.capacity > room.capacity) return "A section’s capacity cannot exceed its active room’s capacity.";
-    }
     if (!Array.isArray(section.studentIds) || section.studentIds.length > section.capacity) return "A section cannot exceed its capacity.";
     if (section.studentIds.length && section.yearLevel !== 1) return "The admissions roster contains incoming first-year students only.";
     for (const id of section.studentIds) {
@@ -45,6 +39,31 @@ function letters(index: number): string {
   let label = "";
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) label = String.fromCharCode(65 + (n - 1) % 26) + label;
   return label;
+}
+
+export function removeSectionAndRedistribute(existing: StudentSection[], sectionId: string, students: SectionStudent[], expandCapacity = true): StudentSection[] {
+  const problem = validateSections(existing, students);
+  if (problem) throw new Error(problem);
+  const removed = existing.find(section => section.id === sectionId);
+  if (!removed) throw new Error("That section no longer exists. Reload the section plan.");
+  const next = existing.filter(section => section.id !== sectionId).map(section => ({ ...section, studentIds: [...section.studentIds] }));
+  const destinations = next.filter(section => section.yearLevel === removed.yearLevel);
+  if (removed.studentIds.length && !destinations.length) throw new Error("Create another section for this year level before removing the populated section.");
+  const available = destinations.reduce((sum, section) => sum + (expandCapacity ? SECTION_CAPACITY_LIMIT : section.capacity) - section.studentIds.length, 0);
+  if (removed.studentIds.length > available) throw new Error("The remaining sections do not have enough capacity. Increase their capacities before removing this section.");
+  for (const studentId of removed.studentIds) {
+    let choices = destinations.filter(section => section.studentIds.length < section.capacity);
+    if (!choices.length) {
+      choices = destinations.filter(section => section.capacity < SECTION_CAPACITY_LIMIT);
+      choices.sort((a, b) => a.capacity - b.capacity || a.name.localeCompare(b.name));
+      choices[0].capacity += 1;
+    }
+    choices.sort((a, b) => a.studentIds.length - b.studentIds.length || a.name.localeCompare(b.name));
+    choices[0].studentIds.push(studentId);
+  }
+  const issue = validateSections(next, students);
+  if (issue) throw new Error(issue);
+  return next;
 }
 
 export function generateSections(existing: StudentSection[], students: SectionStudent[], capacity: number, prefix: string, makeId: () => string): StudentSection[] {

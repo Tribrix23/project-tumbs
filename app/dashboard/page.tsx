@@ -31,7 +31,7 @@ import {
 import { TestPreviewRunner } from "@/app/faculty/dashboard/components/TestPreviewRunner";
 import { FaceEyeProctor } from "@/app/components/FaceEyeProctor";
 import { ShsGraduationYearInput, ShsGwaInput, ShsHonorsSelect } from "@/app/components/ShsGraduationFields";
-import { ClassSchedule } from "./ClassSchedule";
+import { EntranceDocumentsForm } from "./EntranceDocumentsForm";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -216,7 +216,7 @@ export default function DashboardPage() {
   const [user, setUser] = useState<HardcodedUser>(HARDCODED_APPLICANTS[0]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "calendar" | "online-test" | "credentials" | "class-schedule"
+    "overview" | "calendar" | "online-test" | "credentials" | "entrance-document"
   >("overview");
 
   useEffect(() => {
@@ -229,6 +229,12 @@ export default function DashboardPage() {
   }, []);
 
   const [toolGuideSlide, setToolGuideSlide] = useState(0);
+  const [acceptanceStatus, setAcceptanceStatus] = useState<{
+    finalized: boolean;
+    accepted: boolean;
+    submittedAt: string | null;
+  }>({ finalized: false, accepted: false, submittedAt: null });
+  const isAccepted = acceptanceStatus.finalized && acceptanceStatus.accepted;
   const [publishedTests, setPublishedTests] = useState<AdmissionTest[]>([]);
   const [selectedOnlineTest, setSelectedOnlineTest] =
     useState<AdmissionTest | null>(null);
@@ -503,7 +509,7 @@ export default function DashboardPage() {
       try {
         const params = new URLSearchParams();
         if (user.email) params.set("applicantEmail", user.email);
-        const [respRes, dqRes, resultsRes] = await Promise.all([
+        const [respRes, dqRes, resultsRes, accRes] = await Promise.all([
           fetch(`/api/admission-test-responses?${params.toString()}`, {
             cache: "no-store",
           }),
@@ -511,6 +517,9 @@ export default function DashboardPage() {
             cache: "no-store",
           }),
           fetch(`/api/exam-results?${params.toString()}`, {
+            cache: "no-store",
+          }),
+          fetch(`/api/portal/acceptance-status?${params.toString()}`, {
             cache: "no-store",
           }),
         ]);
@@ -543,6 +552,18 @@ export default function DashboardPage() {
             if (!resMap[item.testId]) resMap[item.testId] = item;
           }
           setReleasedResultMap(resMap);
+        }
+        if (!cancelled && accRes.ok) {
+          const accData = (await accRes.json()) as {
+            finalized?: boolean;
+            accepted?: boolean;
+            submittedAt?: string | null;
+          };
+          setAcceptanceStatus({
+            finalized: Boolean(accData.finalized),
+            accepted: Boolean(accData.accepted),
+            submittedAt: accData.submittedAt ?? null,
+          });
         }
 
         // Keep localStorage exam session in sync with Supabase (clear stale local disqualified/submitted flags)
@@ -1426,36 +1447,29 @@ export default function DashboardPage() {
           >
             Student Homepage
           </button>
-          <button
-            type="button"
-            disabled={isExamInProgress}
-            title={
-              isExamInProgress
-                ? "Navigation locked while examination is in progress"
-                : undefined
-            }
-            aria-current={activeTab === "calendar" ? "page" : undefined}
-            onClick={() => selectSidebarTab("calendar")}
-            className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
-              isExamInProgress
-                ? "opacity-40 cursor-not-allowed text-white/60"
-                : activeTab === "calendar"
-                  ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
-                  : "text-white/80 hover:bg-white/10 cursor-pointer"
-            }`}
-          >
-            Exam Calendar
-          </button>
-          <button type="button" disabled={isExamInProgress}
-            aria-current={activeTab === "class-schedule" ? "page" : undefined}
-            onClick={() => selectSidebarTab("class-schedule")}
-            className={`w-full rounded-lg px-4 py-2.5 text-left font-medium transition-colors ${
-              activeTab === "class-schedule" ? "bg-[#d4a037] font-semibold text-[#0c1826]"
-                : "text-white/80 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-            }`}>
-            Class Schedule
-          </button>
-          {isVerified && (
+          {!isAccepted && (
+            <button
+              type="button"
+              disabled={isExamInProgress}
+              title={
+                isExamInProgress
+                  ? "Navigation locked while examination is in progress"
+                  : undefined
+              }
+              aria-current={activeTab === "calendar" ? "page" : undefined}
+              onClick={() => selectSidebarTab("calendar")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors ${
+                isExamInProgress
+                  ? "opacity-40 cursor-not-allowed text-white/60"
+                  : activeTab === "calendar"
+                    ? "bg-[#d4a037] text-[#0c1826] font-semibold cursor-pointer"
+                    : "text-white/80 hover:bg-white/10 cursor-pointer"
+              }`}
+            >
+              Exam Calendar
+            </button>
+          )}
+          {isVerified && !isAccepted && (
             <button
               type="button"
               aria-current={activeTab === "online-test" ? "page" : undefined}
@@ -1467,6 +1481,20 @@ export default function DashboardPage() {
               }`}
             >
               Online Examination
+            </button>
+          )}
+          {isAccepted && (
+            <button
+              type="button"
+              aria-current={activeTab === "entrance-document" ? "page" : undefined}
+              onClick={() => selectSidebarTab("entrance-document")}
+              className={`w-full text-left rounded-lg px-4 py-2.5 font-medium transition-colors cursor-pointer ${
+                activeTab === "entrance-document"
+                  ? "bg-[#d4a037] text-[#0c1826] font-semibold"
+                  : "text-white/80 hover:bg-white/10"
+              }`}
+            >
+              Entrance Document
             </button>
           )}
           <button
@@ -1734,7 +1762,9 @@ export default function DashboardPage() {
                     {isDisqualified
                       ? "Examination Disqualified"
                       : latestResult
-                        ? "Official Examination Result"
+                        ? latestResult.qualified && !acceptanceStatus.finalized
+                          ? "Wait for Announcement"
+                          : "Official Examination Result"
                         : hasSubmittedExam
                           ? "Examination Submitted"
                           : isVerified
@@ -1746,7 +1776,11 @@ export default function DashboardPage() {
                       ? `Your examination attempt has been disqualified, ${user.firstName}.`
                       : latestResult
                         ? latestResult.qualified
-                          ? `Congratulations, ${user.firstName}! You qualified for ${latestResult.appliedProgram || user.program}.`
+                          ? acceptanceStatus.finalized
+                            ? acceptanceStatus.accepted
+                              ? `Congratulations, ${user.firstName}! You are accepted for ${latestResult.appliedProgram || user.program}.`
+                              : `Admission results for ${latestResult.appliedProgram || user.program} have been announced, ${user.firstName}.`
+                            : `You passed the entrance exam, ${user.firstName}! Please wait for the official acceptance announcement.`
                           : `Your examination result has been released, ${user.firstName}.`
                         : hasSubmittedExam
                           ? `Great job, ${user.firstName}! Your examination has been submitted.`
@@ -1828,7 +1862,9 @@ export default function DashboardPage() {
                       ? "bg-red-500/20 text-red-200 border-red-400/40"
                       : latestResult
                         ? latestResult.qualified
-                          ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
+                          ? acceptanceStatus.finalized && acceptanceStatus.accepted
+                            ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
+                            : "bg-amber-500/20 text-amber-200 border-amber-400/40"
                           : "bg-amber-500/20 text-amber-200 border-amber-400/40"
                         : hasSubmittedExam
                           ? "bg-[#d4a037]/20 text-[#f3d485] border-[#d4a037]/40"
@@ -1841,7 +1877,11 @@ export default function DashboardPage() {
                       ? "Failed to Submit Requirement on Time"
                       : latestResult
                         ? latestResult.qualified
-                          ? "Qualified"
+                          ? acceptanceStatus.finalized
+                            ? acceptanceStatus.accepted
+                              ? "Accepted"
+                              : "Not Accepted"
+                            : "Wait for Announcement"
                           : "Not Qualified"
                       : hasSubmittedExam
                         ? "Examination Submitted"
@@ -1871,7 +1911,43 @@ export default function DashboardPage() {
               )}
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                <div className="xl:col-span-8">{renderCalendarSection()}</div>
+                <div className="xl:col-span-8">
+                  {isAccepted ? (
+                    <section className="rounded-2xl bg-white p-6 sm:p-8 border border-[#132337]/10 shadow-xs space-y-5">
+                      <div>
+                        <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-bold">
+                          Enrollment Next Steps
+                        </p>
+                        <h2 className="mt-1.5 font-serif text-xl sm:text-2xl font-semibold text-[#132337]">
+                          Please pay your tuition and submit necessary documents and information.
+                        </h2>
+                        <p className="mt-2 text-sm text-[#132337]/75 leading-relaxed">
+                          You have been officially accepted into{" "}
+                          <strong className="text-[#132337]">{chosenCourse || user.program}</strong>.
+                          To finalize your enrollment, please settle your tuition fees and submit all required entrance documents and information.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => selectSidebarTab("entrance-document")}
+                          className="rounded-lg bg-[#132337] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#0c1826] transition-colors cursor-pointer"
+                        >
+                          Open Entrance Document
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => selectSidebarTab("credentials")}
+                          className="rounded-lg border border-[#132337]/25 px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#132337] hover:bg-[#f4f6f9] transition-colors cursor-pointer"
+                        >
+                          View Credentials &amp; Docs
+                        </button>
+                      </div>
+                    </section>
+                  ) : (
+                    renderCalendarSection()
+                  )}
+                </div>
 
                 <aside className="xl:col-span-4 space-y-5">
                   <div className="rounded-2xl bg-white p-5 border border-[#132337]/10 shadow-xs space-y-3">
@@ -2084,10 +2160,91 @@ export default function DashboardPage() {
             );
           })()}
 
-          {activeTab === "calendar" && (
+          {activeTab === "calendar" && !isAccepted && (
             <div className="max-w-5xl mx-auto">{renderCalendarSection()}</div>
           )}
-          {activeTab === "class-schedule" && <ClassSchedule />}
+
+          {activeTab === "entrance-document" && isAccepted && (
+            <div className="max-w-4xl mx-auto">
+              <section className="rounded-2xl bg-white p-6 sm:p-8 border border-[#132337]/10 shadow-xs space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#132337]/10 pb-5">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4a037] font-bold">
+                      Official Admission Clearance
+                    </p>
+                    <h2 className="mt-1 font-serif text-2xl font-semibold text-[#132337]">
+                      Entrance Document
+                    </h2>
+                    <p className="mt-1 text-sm text-[#132337]/70">
+                      Please pay your tuition and submit the necessary documents and information below to complete your enrollment.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-emerald-100 px-3.5 py-1.5 text-xs font-semibold text-emerald-800">
+                    Accepted
+                  </span>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2 rounded-xl bg-[#f4f6f9] p-4 text-xs sm:text-sm">
+                  <div>
+                    <p className="text-[#132337]/60">Applicant Name</p>
+                    <p className="mt-0.5 font-semibold text-[#132337]">
+                      {user.firstName} {user.middleName} {user.lastName}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#132337]/60">Applicant ID</p>
+                    <p className="mt-0.5 font-semibold text-[#132337]">{user.id}</p>
+                  </div>
+                  <div>
+                    <p className="text-[#132337]/60">Accepted Program</p>
+                    <p className="mt-0.5 font-semibold text-[#132337]">
+                      {chosenCourse || user.program}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#132337]/60">Announcement Date</p>
+                    <p className="mt-0.5 font-semibold text-[#132337]">
+                      {acceptanceStatus.submittedAt
+                        ? new Date(acceptanceStatus.submittedAt).toLocaleDateString("en-PH")
+                        : "Official Release"}
+                    </p>
+                  </div>
+                </div>
+
+                <EntranceDocumentsForm
+                  applicantId={user.id}
+                  applicantEmail={user.email}
+                />
+
+                <div className="space-y-3 border-t border-[#132337]/10 pt-5">
+                  <h3 className="text-sm font-semibold text-[#132337]">
+                    Required Enrollment Steps &amp; Documents
+                  </h3>
+                  <ul className="space-y-2.5 text-xs sm:text-sm text-[#132337]/80">
+                    <li className="rounded-lg border border-[#132337]/10 px-4 py-3">
+                      <strong className="text-[#132337]">1. Tuition &amp; Fee Payment:</strong>{" "}
+                      Proceed to the University Cashier / Accounting Office to settle your tuition and miscellaneous fees.
+                    </li>
+                    <li className="rounded-lg border border-[#132337]/10 px-4 py-3">
+                      <strong className="text-[#132337]">2. Original Academic Records:</strong>{" "}
+                      Submit your original Form 138 (Report Card), Certificate of Good Moral Character, and PSA Birth Certificate.
+                    </li>
+                    <li className="rounded-lg border border-[#132337]/10 px-4 py-3">
+                      <strong className="text-[#132337]">3. Student Information &amp; Credentials:</strong>{" "}
+                      Ensure all required personal information and uploaded documents are up to date under{" "}
+                      <button
+                        type="button"
+                        onClick={() => selectSidebarTab("credentials")}
+                        className="font-semibold text-[#132337] underline cursor-pointer"
+                      >
+                        Credentials &amp; Docs
+                      </button>.
+                    </li>
+                  </ul>
+                </div>
+              </section>
+            </div>
+          )}
 
           {activeTab === "online-test" && isVerified && (
             <div className="max-w-5xl mx-auto space-y-6">
@@ -2501,7 +2658,11 @@ export default function DashboardPage() {
                               );
                           }
 
-                          const isLocked = !isTestUnlockedToday;
+                          const isLocked =
+                            !isTestUnlockedToday &&
+                            !existingResp &&
+                            !releasedResultMap[t.id] &&
+                            !existingDq;
                           const canTake =
                             !isLocked && !existingResp && !existingDq;
 
