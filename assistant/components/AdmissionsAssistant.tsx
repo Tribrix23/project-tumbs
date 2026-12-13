@@ -61,7 +61,8 @@ export default function AdmissionsAssistant() {
 
   useEffect(() => { draftValue.current = draft; }, [draft]);
   useLayoutEffect(() => {
-    if (!isMobile || !input.current) return;
+    if (!input.current) return;
+    if (!isMobile) { input.current.style.removeProperty("height"); return; }
     input.current.style.height = "auto";
     input.current.style.height = `${Math.min(96, input.current.scrollHeight)}px`;
   }, [draft, isMobile]);
@@ -159,8 +160,10 @@ export default function AdmissionsAssistant() {
 
   useEffect(() => {
     if (!open) return;
-    if (!isMobile) input.current?.focus({ preventScroll: true });
-    else panel.current?.querySelector<HTMLButtonElement>('[aria-label="Close admissions chat"]')?.focus({ preventScroll: true });
+    const focusFrame = requestAnimationFrame(() => {
+      if (!isMobile) input.current?.focus({ preventScroll: true });
+      else panel.current?.querySelector<HTMLButtonElement>('[aria-label="Close admissions chat"]')?.focus({ preventScroll: true });
+    });
     const keydown = (event: KeyboardEvent) => {
       if (isMobile && event.key === "Tab") {
         const controls = Array.from(widget.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], textarea:not(:disabled)') ?? []).filter(element => element.getClientRects().length && !element.closest('[inert]') && getComputedStyle(element).visibility !== "hidden");
@@ -172,7 +175,7 @@ export default function AdmissionsAssistant() {
       setInstant(true); setOpen(false); launcher.current?.focus({ preventScroll: true });
     };
     document.addEventListener("keydown", keydown);
-    return () => document.removeEventListener("keydown", keydown);
+    return () => { cancelAnimationFrame(focusFrame); document.removeEventListener("keydown", keydown); };
   }, [open, isMobile]);
 
   useEffect(() => {
@@ -313,7 +316,7 @@ export default function AdmissionsAssistant() {
           {(!isMobile || !showSuggestions) && dockRow}
           <form className="jdjs-assistant-composer" onSubmit={submit}>
             <label className="jdjs-assistant-sr-only" htmlFor={inputId}>Your admissions question</label>
-            <textarea ref={input} id={inputId} rows={isMobile ? 1 : 2} enterKeyHint="send" maxLength={600} value={draft} onFocus={() => setMascotTarget("composer")} onChange={(event) => { setDraft(event.target.value); setMascotTarget("composer"); }} placeholder="Ask about JDJS…" onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(draft); } }} />
+            <textarea ref={input} id={inputId} rows={isMobile ? 1 : 2} enterKeyHint="send" maxLength={600} value={draft} onFocus={() => { setMascotTarget("composer"); if (isMobile) setShowSuggestions(false); }} onChange={(event) => { setDraft(event.target.value); setMascotTarget("composer"); }} placeholder="Ask about JDJS…" onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(draft); } }} />
             <div className="jdjs-assistant-composer-footer"><span><i aria-hidden="true" />AI admissions assistant</span>{pending ? <button type="button" className="jdjs-assistant-send" onClick={() => request.current?.abort()} aria-label="Stop response"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" /></svg></button> : <button type="submit" className="jdjs-assistant-send" disabled={!draft.trim()} aria-label="Send message"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg></button>}</div>
           </form>
         </div>

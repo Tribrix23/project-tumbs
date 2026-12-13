@@ -35,6 +35,19 @@ export function useMobileChatViewport(open: boolean, root: RefObject<HTMLElement
     body.style.top = `-${pageY}px`;
     body.style.width = "100%";
     body.style.overflow = "hidden";
+    const background: Array<{ element: HTMLElement; inert: boolean }> = [];
+    let branch = element;
+    while (branch.parentElement) {
+      const parent = branch.parentElement;
+      for (const sibling of parent.children) {
+        if (sibling instanceof HTMLElement && sibling !== branch && !["SCRIPT", "STYLE", "LINK"].includes(sibling.tagName)) {
+          background.push({ element: sibling, inert: sibling.inert });
+          sibling.setAttribute("inert", "");
+        }
+      }
+      if (parent === body) break;
+      branch = parent;
+    }
     update();
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
@@ -46,6 +59,10 @@ export function useMobileChatViewport(open: boolean, root: RefObject<HTMLElement
       window.removeEventListener("resize", update);
       element.style.removeProperty("--assistant-mobile-height");
       element.style.removeProperty("--assistant-mobile-top");
+      for (const item of background) {
+        if (item.inert) item.element.setAttribute("inert", "");
+        else item.element.removeAttribute("inert");
+      }
       Object.assign(body.style, previous);
       if (window.location.hash === pageHash) window.scrollTo({ top: pageY, behavior: "instant" });
       else document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView({ behavior: "instant" });
