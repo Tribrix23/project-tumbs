@@ -16,8 +16,11 @@ import { DataWarehouse } from "./DataWarehouse";
 import { EtlMonitoring } from "./EtlMonitoring";
 import { ReportsAndExports } from "./ReportsAndExports";
 import { SystemSettings } from "./SystemSettings";
-import { readWorkspaceSettings, type WorkspaceSettings } from "./workspace-settings";
+import { readWorkspaceModule, readWorkspaceSettings, saveWorkspaceModule, type WorkspaceSettings } from "./workspace-settings";
 import type { AccountDirectory } from "@/lib/connected-site-admins";
+import AdmissionsAssistant from "@/assistant/components/AdmissionsAssistant";
+import { isSuperAdminModule } from "@/assistant/lib/super-admin-navigation";
+import { AdminDataProvider } from "@/assistant/components/AdminDataProvider";
 
 const MODULE_GROUPS = [
   {
@@ -67,6 +70,17 @@ const MODULE_GROUPS = [
 ] as const;
 
 type ModuleName = (typeof MODULE_GROUPS)[number]["items"][number]["label"];
+
+function restoreModule(account: string, fallback: ModuleName): ModuleName {
+  const saved = readWorkspaceModule(account);
+  for (const group of MODULE_GROUPS) {
+    for (const item of group.items) {
+      if (item.label === saved) return item.label;
+    }
+  }
+  return fallback;
+}
+
 const desktopQuery = "(min-width: 64rem)";
 const sidebarMotion = "motion-safe:duration-[240ms] motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)]";
 
@@ -94,7 +108,7 @@ export function SuperAdministratorDashboard({
   onLogout: (confirm: boolean) => void;
 }) {
   const [settings, setSettings] = useState(() => readWorkspaceSettings(account));
-  const [activeModule, setActiveModule] = useState<ModuleName>(settings.startPage);
+  const [activeModule, setActiveModule] = useState<ModuleName>(() => restoreModule(account, settings.startPage));
   const [accountDirectory, setAccountDirectory] = useState<AccountDirectory>(settings.directory);
   const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management" ||
     activeModule === "Roles and Permissions" || activeModule === "Maintenance and Repairs" ||
@@ -107,6 +121,13 @@ export function SuperAdministratorDashboard({
   const sidebarOpen = sidebarPreference ?? defaultSidebarOpen;
   const animateSidebar = sidebarPreference !== null && !settings.reduceMotion;
   const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const mainContent = useRef<HTMLElement>(null);
+
+  function navigateToModule(moduleName: ModuleName) {
+    saveWorkspaceModule(account, moduleName);
+    mainContent.current?.scrollTo({ top: 0, behavior: "instant" });
+    setActiveModule(moduleName);
+  }
 
   function applySettings(next: WorkspaceSettings) {
     if (next.sidebar !== settings.sidebar) {
@@ -117,6 +138,7 @@ export function SuperAdministratorDashboard({
   }
 
   return (
+    <AdminDataProvider key={account}>
     <div data-super-admin-viewport className={`fixed inset-0 flex flex-col overflow-hidden bg-[#f4f6f9] text-[#132337] lg:grid
       ${animateSidebar ? `motion-safe:lg:transition-[grid-template-columns] ${sidebarMotion}` : ""}
       ${sidebarOpen ? "lg:grid-cols-[18rem_minmax(0,1fr)]" : "lg:grid-cols-[0rem_minmax(0,1fr)]"}`}>
@@ -164,7 +186,7 @@ export function SuperAdministratorDashboard({
                       type="button"
                       aria-current={label === activeModule ? "page" : undefined}
                       onClick={() => {
-                        setActiveModule(label);
+                        navigateToModule(label);
                         if (label === "User Management") setAccountDirectory(settings.directory);
                         if (!isDesktop) {
                           setSidebarPreference(false);
@@ -236,15 +258,15 @@ export function SuperAdministratorDashboard({
           </div>
         </header>
 
-        <main aria-labelledby="super-admin-module-title"
+        <main ref={mainContent} aria-labelledby="super-admin-module-title"
           className={`min-h-0 flex-1 ${hasInternalScrolling ? "overflow-hidden" : "overflow-y-auto overscroll-contain"}`}>
-          <div className={`mx-auto max-w-[90rem] px-4 py-5 sm:px-8 sm:py-7 ${hasInternalScrolling ? "h-full min-h-0" : ""}`}>
+          <div data-vin-page={activeModule} data-vin-tour="vin-page" className={`mx-auto max-w-[90rem] px-4 py-5 sm:px-8 sm:py-7 ${hasInternalScrolling ? "h-full min-h-0" : ""}`}>
           {activeModule === "Executive Dashboard" && <ExecutiveDashboard settings={settings} />}
           {activeModule === "School Management" && <SchoolManagement account={account} />}
           {activeModule === "User Management" && <UserManagement key={accountDirectory} initialDirectory={accountDirectory} />}
           {activeModule === "Roles and Permissions" && <RolesAndPermissions onViewAccounts={(directory) => {
             setAccountDirectory(directory);
-            setActiveModule("User Management");
+            navigateToModule("User Management");
           }} />}
           {activeModule === "Audit Logs" && <AuditLogs settings={settings} />}
           {activeModule === "Maintenance and Repairs" && <MaintenanceAndRepairs />}
@@ -259,6 +281,13 @@ export function SuperAdministratorDashboard({
           </div>
         </main>
       </div>
+      <AdmissionsAssistant key={account} audience="super-admin" activeModule={activeModule} onNavigate={(destination, expectedModule) => {
+        if (!isSuperAdminModule(destination) || (expectedModule && expectedModule !== activeModule)) return false;
+        navigateToModule(destination);
+        if (!isDesktop) setSidebarPreference(false);
+        return true;
+      }} />
     </div>
+    </AdminDataProvider>
   );
 }

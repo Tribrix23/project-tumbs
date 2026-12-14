@@ -1,53 +1,62 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
-import { isOperationDate, type EtlCheck, type OperationRecord } from "@/lib/operations-data";
-import { loadOperationSources } from "@/lib/operations-sources";
+import { checkEtlFreshness, claimEtlRun, executeEtlRun, getEtlOverview, saveEtlSchedule } from "@/lib/etl-server";
 
 const headers = { "Cache-Control": "private, no-store" };
+const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers });
 
-function fail(error: string, status: number) {
-  return NextResponse.json({ error }, { status, headers });
-}
-
-function checkQuality(records: OperationRecord[]) {
-  const ids = new Set<string>();
-  const quality = { affected: 0, invalidDates: 0, missingTitles: 0, duplicateIds: 0 };
-  for (const { id, title, date } of records) {
-    const invalidDate = !date || !isOperationDate(date);
-    const missingTitle = !title?.trim();
-    const duplicateId = ids.has(id);
-    ids.add(id);
-    if (invalidDate) quality.invalidDates++;
-    if (missingTitle) quality.missingTitles++;
-    if (duplicateId) quality.duplicateIds++;
-    if (invalidDate || missingTitle || duplicateId) quality.affected++;
+async function authorize(request: Request) {
+  const session = await getFacultySession();
+  if (!session) return json({ error: "Sign in again to use ETL Monitoring." }, 401);
+  if (!isSuperAdministrator(session.role) || session.must_change_password) {
+    return json({ error: "ETL Monitoring requires an active Super Administrator account with a personal password." }, 403);
   }
-  return quality;
+  if (request.method !== "GET" && request.headers.get("origin") && request.headers.get("origin") !== new URL(request.url).origin) {
+    return json({ error: "This request must come from the dashboard." }, 403);
+  }
+  return null;
 }
 
 export async function GET(request: Request) {
   try {
-    const session = await getFacultySession();
-    if (!session) return fail("Sign in again to use ETL Monitoring.", 401);
-    if (!isSuperAdministrator(session.role) || session.must_change_password) {
-      return fail("ETL Monitoring requires an active Super Administrator account with a personal password.", 403);
-    }
-
-    const started = performance.now();
-    const reads = await loadOperationSources(request.signal);
-    const sources = reads.map(({ source, records, durationMs, failure }) => ({
-      ...source,
-      durationMs,
-      failure,
-      records: source.status === "connected" ? records.length : null,
-      quality: source.status === "connected" ? checkQuality(records) : null,
-    }));
-    return NextResponse.json({
-      checkedAt: new Date().toISOString(),
-      durationMs: Math.round(performance.now() - started),
-      sources,
-    } satisfies EtlCheck, { headers });
+    const rejected = await authorize(request);
+    if (rejected) return rejected;
+    return json(await getEtlOverview());
   } catch {
-    return fail("The ETL check could not be completed. Try running it again.", 503);
+    return json({ error: "ETL history and scheduling are unavailable. Check the ETL storage configuration." }, 503);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const rejected = await authorize(request);
+    if (rejected) return rejected;
+    const body = await request.json().catch(() => null);
+    if (body?.action === "check") {
+      return json(await checkEtlFreshness(request.signal));
+    }
+    if (body?.action !== "import") return json({ error: "Choose a source check or warehouse import." }, 400);
+    const run = await claimEtlRun("manual");
+    if (!run) return json({ error: "An import is already running. Follow its progress below." }, 409);
+    after(() => executeEtlRun(run));
+    return json({ run }, 202);
+  } catch {
+    return json({ error: "The ETL action could not be completed. Check storage and try again." }, 503);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const rejected = await authorize(request);
+    if (rejected) return rejected;
+    const body = await request.json().catch(() => null);
+    if (typeof body?.enabled !== "boolean" || !["hourly", "daily"].includes(body?.cadence)) {
+      return json({ error: "Choose an hourly or daily schedule and its enabled state." }, 400);
+    }
+    if (body.enabled && !process.env.CRON_SECRET?.trim()) return json({ error: "Connect the scheduler before enabling automatic imports." }, 409);
+    await saveEtlSchedule(body.enabled, body.cadence);
+    return json(await getEtlOverview());
+  } catch {
+    return json({ error: "The ETL schedule could not be saved. Try again." }, 503);
   }
 }

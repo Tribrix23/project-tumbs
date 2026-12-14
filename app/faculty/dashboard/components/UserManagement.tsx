@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { PasswordInput } from "@/app/components/PasswordInput";
 import { CONNECTED_SITES, isConnectedSite, type AccountDirectory, type AccountListEntry, type ConnectedSite } from "@/lib/connected-site-admins";
 
@@ -63,6 +64,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
   const [site, setSite] = useState("");
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
+  useVinView("User Management", { directory, q: query, site, page: String(page) });
   const [loaded, setLoaded] = useState<Loaded>();
   const [formOpen, setFormOpen] = useState(false);
   const [mode, setMode] = useState<"create" | "reset">("create");

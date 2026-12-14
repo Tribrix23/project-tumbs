@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isConnectedSite } from "@/lib/connected-site-admins";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
 import { isOperationDate, type WarehouseFeed } from "@/lib/operations-data";
-import { loadOperationSources } from "@/lib/operations-sources";
+import { loadWarehouseSources } from "@/lib/etl-server";
 
 const headers = { "Cache-Control": "private, no-store" };
 const pageSize = 15;
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       return fail("Check the system, page, and search filters.", 400);
     }
 
-    const sources = await loadOperationSources(request.signal);
+    const sources = await loadWarehouseSources(request.signal);
     const catalog = sources.map(({ source, records }) => {
       let firstDate: string | null = null;
       let lastDate: string | null = null;

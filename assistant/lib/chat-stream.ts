@@ -1,6 +1,9 @@
+import { isSuperAdminModule, type SuperAdminModule } from "./super-admin-navigation";
+
 export type ChatEvent =
   | { type: "token"; text: string }
-  | { type: "done"; truncated?: boolean; actions?: string[] }
+  | { type: "context"; module: SuperAdminModule; status: "available" | "unavailable" | "unsupported"; fetchedAt: string; sourceMode: "live" | "warehouse-snapshot" | "configuration" }
+  | { type: "done"; truncated?: boolean; actions?: string[]; navigation?: SuperAdminModule }
   | { type: "error"; message: string };
 
 export class ChatStreamError extends Error {
@@ -65,8 +68,13 @@ export async function* readChatEvents(body: ReadableStream<Uint8Array>): AsyncGe
         try { item = JSON.parse(line); } catch { throw new ChatStreamError("malformed"); }
         if (!item || typeof item !== "object") throw new ChatStreamError("malformed");
         if (item.type === "token" && typeof item.text === "string") yield item;
+        else if (item.type === "context" && isSuperAdminModule(item.module) && ["available", "unavailable", "unsupported"].includes(item.status)
+          && typeof item.fetchedAt === "string" && Number.isFinite(Date.parse(item.fetchedAt)) && ["live", "warehouse-snapshot", "configuration"].includes(item.sourceMode)) yield item;
         else if (item.type === "error" && typeof item.message === "string") { yield item; return; }
-        else if (item.type === "done") { yield item; return; }
+        else if (item.type === "done") {
+          yield { ...item, navigation: !item.truncated && isSuperAdminModule(item.navigation) ? item.navigation : undefined };
+          return;
+        }
         else throw new ChatStreamError("malformed");
       }
       if (done) throw new ChatStreamError("interrupted");

@@ -80,7 +80,7 @@ export function SystemSettings({ account, settings, onSave }: {
           <div className="grid items-start gap-4 px-1 py-5 sm:grid-cols-2 xl:gap-5">
             <fieldset className={group}>
               <legend className={heading}>Navigation</legend>
-              {select("startPage", "Start page", "Applies when you reload or reopen the dashboard in this tab.")}
+              {select("startPage", "Start page", "Used when no previous page is saved. Refreshing keeps your current page in this tab.")}
               {select("sidebar", "Sidebar on entry")}
               {select("directory", "Default user directory")}
             </fieldset>

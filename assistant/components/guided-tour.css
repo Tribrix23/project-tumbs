@@ -1,0 +1,29 @@
+.vin-tour-layer { position:fixed; inset:0; z-index:90; pointer-events:none; color:#132337; font-family:var(--font-sans),sans-serif; }
+.vin-tour-highlight { position:absolute; top:0; left:0; border:2px solid #d4a037; border-radius:12px; background:#d4a03708; box-shadow:0 0 0 9999px #0c182625; pointer-events:none; }
+.vin-tour-guide { position:absolute; top:0; left:0; display:grid; grid-template-columns:72px minmax(0,1fr); align-items:start; gap:12px; outline:none; }
+.vin-tour-mascot-dock { width:72px; height:85px; margin-top:16px; }
+.vin-tour-speech { position:relative; min-width:0; max-height:calc(100dvh - 96px); overflow-y:auto; overscroll-behavior:contain; padding:14px 16px; border:1px solid #dde5ed; border-radius:4px 18px 18px 18px; background:#fff; box-shadow:0 8px 32px #13233726; pointer-events:auto; opacity:0; transform:translateY(8px) scale(.97); transform-origin:top left; transition:opacity 180ms cubic-bezier(.23,1,.32,1),transform 180ms cubic-bezier(.23,1,.32,1); }
+.vin-tour-guide[data-arrived=true] .vin-tour-speech { opacity:1; transform:translateY(0) scale(1); }
+.vin-tour-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; font-weight:600; color:#61778e; }
+.vin-tour-heading button { flex-shrink:0; width:32px; height:32px; border:0; border-radius:8px; background:#f2f5f8; color:#132337; font-size:22px; cursor:pointer; }
+.vin-tour-speech h3 { margin:8px 0; font-size:16px; font-weight:650; line-height:1.4; }
+.vin-tour-speech p { margin:0; font-size:13px; line-height:1.7; }
+.vin-tour-speech .vin-tour-playback { margin-top:12px; font-size:11px; color:#61778e; }
+.vin-tour-controls { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.vin-tour-controls button { min-height:36px; padding:6px 10px; border:1px solid #d7e0e9; border-radius:8px; background:#fff; color:#132337; font-size:12px; font-weight:600; cursor:pointer; }
+.vin-tour-controls button.vin-tour-next { border-color:#132337; background:#132337; color:#fff; }
+.vin-tour-controls button:disabled { opacity:.4; cursor:default; }
+.vin-tour-speech button:focus-visible { outline:2px solid #376186; outline-offset:2px; }
+.jdjs-assistant-widget[data-touring=true] { z-index:100; }
+.jdjs-assistant-widget[data-touring=true] .jdjs-assistant-panel { display:none; }
+@media (max-width:600px) {
+  .vin-tour-guide { grid-template-columns:56px minmax(0,1fr); gap:8px; }
+  .vin-tour-mascot-dock { width:56px; height:66px; }
+  .vin-tour-speech { padding:10px 12px; }
+  .vin-tour-controls button { min-height:44px; }
+  .vin-tour-heading button { width:36px; height:36px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .vin-tour-speech { transform:none; transition:opacity 150ms linear; }
+  .vin-tour-guide[data-arrived=true] .vin-tour-speech { transform:none; }
+}

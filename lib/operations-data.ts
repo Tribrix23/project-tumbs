@@ -18,6 +18,7 @@ export type OperationRecord = OperationFact & {
 export type OperationSource = {
   system: ConnectedSite;
   status: "connected" | "not-connected" | "unavailable";
+  importedAt?: string;
 };
 
 export type EtlSourceCheck = OperationSource & {
@@ -29,6 +30,7 @@ export type EtlSourceCheck = OperationSource & {
     invalidDates: number;
     missingTitles: number;
     duplicateIds: number;
+    missingIds?: number;
   } | null;
 };
 

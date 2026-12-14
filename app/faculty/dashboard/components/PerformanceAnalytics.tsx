@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import type { ClubAnalytics } from "@/lib/club-events";
 import type { EquipmentAnalytics, EquipmentAnalyticsPeriod } from "@/lib/equipment-borrowing";
 import type { RepairAnalytics, RepairAnalyticsPeriod } from "@/lib/maintenance-repairs";
@@ -128,6 +129,7 @@ function AnalyticsCharts({ charts, loading }: { charts: Chart[]; loading: boolea
 }
 
 function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scope: Scope) => void }) {
+  useVinView("Performance Analytics", { source: "clubs", scope });
   const { data, error, loading, refresh } = useAnalytics<ClubAnalytics>(
     `/api/faculty/club-events?view=analytics&scope=${scope}`,
     "Club analytics could not be loaded. Try refreshing.",
@@ -146,7 +148,7 @@ function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scop
   const monthlyActivity = monthlyBreakdown(data?.months ?? []);
 
   return (
-    <section aria-labelledby="performance-content-heading" className="space-y-5">
+    <section data-vin-tour="analytics-content" aria-labelledby="performance-content-heading" className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 id="performance-content-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
@@ -209,6 +211,7 @@ function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scop
 function EquipmentBorrowingAnalytics({ period, setPeriod }: {
   period: EquipmentAnalyticsPeriod; setPeriod: (period: EquipmentAnalyticsPeriod) => void;
 }) {
+  useVinView("Performance Analytics", { source: "equipment", period });
   const { data, error, loading, refresh } = useAnalytics<EquipmentAnalytics>(
     `/api/faculty/equipment-borrowing?view=analytics&period=${period}`,
     "Equipment analytics could not be loaded. Try refreshing.",
@@ -226,7 +229,7 @@ function EquipmentBorrowingAnalytics({ period, setPeriod }: {
   ];
 
   return (
-    <section aria-labelledby="equipment-analytics-heading" className="space-y-5">
+    <section data-vin-tour="analytics-content" aria-labelledby="equipment-analytics-heading" className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h2 id="equipment-analytics-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
           Equipment borrowing activity
@@ -262,6 +265,7 @@ function EquipmentBorrowingAnalytics({ period, setPeriod }: {
 function RepairAnalyticsView({ period, setPeriod }: {
   period: RepairAnalyticsPeriod; setPeriod: (period: RepairAnalyticsPeriod) => void;
 }) {
+  useVinView("Performance Analytics", { source: "maintenance", period });
   const { data, error, loading, refresh } = useAnalytics<RepairAnalytics>(
     `/api/faculty/maintenance-repairs?view=analytics&period=${period}`,
     "Repair analytics could not be loaded. Try refreshing.",
@@ -277,7 +281,7 @@ function RepairAnalyticsView({ period, setPeriod }: {
   ];
 
   return (
-    <section aria-labelledby="repair-analytics-heading" className="space-y-5">
+    <section data-vin-tour="analytics-content" aria-labelledby="repair-analytics-heading" className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h2 id="repair-analytics-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
           Maintenance and repair activity
@@ -318,7 +322,7 @@ export function PerformanceAnalytics() {
 
   return (
     <div className="space-y-5">
-      <div role="group" aria-label="Analytics source" className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-[#132337]/10 bg-white p-1">
+      <div data-vin-tour="analytics-source" role="group" aria-label="Analytics source" className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-[#132337]/10 bg-white p-1">
         {sources.map(([value, label]) => (
           <button
             key={value}

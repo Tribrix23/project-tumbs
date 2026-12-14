@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ExecutiveActivity, ExecutiveOverview, ExecutivePeriod } from "@/lib/executive-overview";
 import { SETTING_CHOICES, type WorkspaceSettings } from "./workspace-settings";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 
 const seriesOptions = [
   { key: "requests", system: "maintenance", label: "Repairs", unit: "repair requests", statusTitle: "Repair status", color: "#244a70" },
@@ -62,7 +63,7 @@ function StatusBreakdown({ activity, series, reduceMotion }: {
   const toggle = (label: string) => setSelected((current) => current === label ? null : label);
 
   return (
-    <section className={`${panel} p-5 sm:p-6`} aria-labelledby="executive-status"
+    <section data-vin-tour="executive-breakdown" className={`${panel} p-5 sm:p-6`} aria-labelledby="executive-status"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         setSelected(null);
@@ -216,6 +217,7 @@ export function ExecutiveDashboard({ settings }: {
 
   const available = seriesOptions.filter(({ system }) => data?.activity[system]);
   const series = available.find(({ key }) => key === metric) ?? available[0];
+  useVinView("Executive Dashboard", { period: query.period, metric: series?.key ?? metric }, { loaded: !!data });
   const selectedActivity = series ? data?.activity[series.system] : null;
   const coverage = (system: Series["system"]) => {
     const status = data?.sources.find((source) => source.system === system)?.status;
@@ -243,7 +245,7 @@ export function ExecutiveDashboard({ settings }: {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      <section aria-labelledby="executive-overview" className="flex flex-col gap-5 rounded-xl bg-[#132337] px-5 py-6 text-white sm:px-7 xl:flex-row xl:items-end xl:justify-between">
+      <section data-vin-tour="executive-period" aria-labelledby="executive-overview" className="flex flex-col gap-5 rounded-xl bg-[#132337] px-5 py-6 text-white sm:px-7 xl:flex-row xl:items-end xl:justify-between">
         <div>
           <h2 id="executive-overview" className="font-serif text-2xl leading-tight font-semibold sm:text-3xl">Campus operations overview</h2>
           <p className="mt-2 text-sm text-[#d1dfed]" aria-live="polite">
@@ -275,9 +277,9 @@ export function ExecutiveDashboard({ settings }: {
       </section>
 
       {error && <p role="alert" className="rounded-lg border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">{error}</p>}
-      <dl aria-label="Key operating metrics" aria-busy={!current} className={`grid gap-3 sm:grid-cols-2 sm:gap-4 ${settings.showCompletedRepairs ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
-        {metrics.map(({ name, value, detail }) => (
-          <div key={name} className={`${panel} px-4 py-4 sm:px-5`}>
+      <dl data-vin-tour="executive-metrics" aria-label="Key operating metrics" aria-busy={!current} className={`grid gap-3 sm:grid-cols-2 sm:gap-4 ${settings.showCompletedRepairs ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+        {metrics.map(({ name, value, detail }, index) => (
+          <div key={name} data-vin-tour={["executive-repairs", "executive-equipment", "executive-clubs", "executive-completed"][index]} className={`${panel} px-4 py-4 sm:px-5`}>
             <dt className="text-sm font-medium text-slate-600">{name}</dt>
             <dd className="mt-1.5 flex h-9 items-center text-2xl font-semibold tracking-tight tabular-nums 2xl:text-3xl">
               {!current ? <span aria-hidden="true" className="h-5 w-14 rounded bg-slate-200 motion-safe:animate-pulse" /> : value ?? "—"}
@@ -288,7 +290,7 @@ export function ExecutiveDashboard({ settings }: {
       </dl>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(19rem,1fr)]">
-        <section className={`${panel} p-5 sm:p-6`} aria-labelledby="executive-activity">
+        <section data-vin-tour="executive-months" className={`${panel} p-5 sm:p-6`} aria-labelledby="executive-activity">
           <h2 id="executive-activity" className="font-serif text-xl font-semibold">Monthly activity</h2>
           <p className="mt-1 text-sm text-slate-600">Compare activity by month for connected systems.</p>
           <div role="group" aria-label="Activity metric" className="mt-4 inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-[#eef2f6] p-1">
@@ -304,7 +306,7 @@ export function ExecutiveDashboard({ settings }: {
             : <p className="mt-5 text-sm text-slate-600">{!current ? "Loading monthly activity…" : "No source data available."}</p>}
         </section>
         {series && selectedActivity ? <StatusBreakdown key={series.key} activity={selectedActivity} series={series} reduceMotion={settings.reduceMotion} />
-          : <section className={`${panel} p-5 sm:p-6`} aria-labelledby="executive-status-empty">
+          : <section data-vin-tour="executive-breakdown" className={`${panel} p-5 sm:p-6`} aria-labelledby="executive-status-empty">
             <h2 id="executive-status-empty" className="font-serif text-xl font-semibold">Status breakdown</h2>
             <p className="mt-1 text-sm text-slate-600">{!current ? "Loading status breakdown…" : "No source data available."}</p>
           </section>}

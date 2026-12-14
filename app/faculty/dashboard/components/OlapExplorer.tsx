@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { CONNECTED_SITES, type ConnectedSite } from "@/lib/connected-site-admins";
-import { pivotDimensions, pivotMeasures, type PivotDimension, type PivotQuery, type PivotResult } from "@/lib/operations-pivot";
+import { childDimension, parentDimension, parsePivotPath, pivotDimensions, pivotMeasures, type PivotDimension, type PivotQuery, type PivotResult } from "@/lib/operations-pivot";
 
 const initialQuery: PivotQuery = {
   system: "all", rows: "month", columns: "status", measure: "records", from: "", to: "",
+  category: "", status: "", path: "",
 };
 const sites = Object.keys(CONNECTED_SITES) as ConnectedSite[];
 const dimensions = Object.entries(pivotDimensions);
@@ -25,6 +27,10 @@ const sourceStatus = {
 type ResponseState = { query: PivotQuery; result: PivotResult } | { query: PivotQuery; error: string };
 
 function dimensionLabel(value: string, dimension: PivotQuery["columns"]) {
+  if (dimension === "quarter" && /^\d{4}-Q[1-4]$/.test(value)) return `${value.slice(5)} ${value.slice(0, 4)}`;
+  if (dimension === "day" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T00:00:00Z`).toLocaleDateString("en-PH", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  }
   return dimension === "month" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
     ? months.format(new Date(`${value}-01T00:00:00Z`))
     : value;
@@ -44,6 +50,11 @@ export function OlapExplorer() {
   const result = current && "result" in current ? current.result : null;
   const error = current && "error" in current ? current.error : null;
   const knownSources = response && "result" in response ? response.result.sources : [];
+  const knownFilters = response && "result" in response ? response.result.filters : null;
+  const filterOptions = draft.system === "all" ? knownFilters : knownFilters?.bySystem[draft.system];
+  const path = parsePivotPath(query.path) ?? [];
+  const pending = Object.keys(draft).some((key) => draft[key as keyof PivotQuery] !== query[key as keyof PivotQuery]);
+  useVinView("OLAP Explorer", query, { loaded: !!result, pendingChanges: pending });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,6 +79,17 @@ export function OlapExplorer() {
     setDraft((previous) => ({ ...previous, [field]: value }));
   }
 
+  function navigate(rows: PivotDimension, nextPath: typeof path) {
+    const next = { ...query, rows, columns: query.columns === rows ? "none" as const : query.columns, path: JSON.stringify(nextPath) };
+    setDraft(next);
+    setQuery(next);
+  }
+
+  function rollUp(index = path.length - 1) {
+    const rows = path[index]?.dimension ?? parentDimension(query.rows);
+    if (rows) navigate(rows, path.slice(0, Math.max(0, index)));
+  }
+
   const includedSources = result?.sources.filter(({ system }) => query.system === "all" || system === query.system);
   const available = includedSources?.some(({ status }) => status === "connected");
   const failures = includedSources?.filter(({ status }) => status === "unavailable") ?? [];
@@ -79,31 +101,36 @@ export function OlapExplorer() {
       <div className="shrink-0">
         <h2 id="operations-pivot-title" className="font-serif text-2xl font-semibold sm:text-3xl">Operations pivot</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Compare records across systems, months, categories, and statuses. Repair reports and equipment requests use their submission dates.
+          Slice by system, combine category and status filters, and explore totals across dimensions. Repair reports and equipment requests use their submission dates.
         </p>
+        {knownSources.some((source) => source.importedAt) && <p className="mt-1 text-xs text-slate-500">Using the latest imported warehouse snapshots. Run an ETL import to refresh the data.</p>}
       </div>
 
-      <ul aria-label="System connections" className={`${panel} grid shrink-0 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0`}>
+      <ul data-vin-tour="olap-sources" aria-label="System connections" className={`${panel} grid shrink-0 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0`}>
         {sites.map((site) => {
           const connection = knownSources.find(({ system }) => system === site);
           const status = sourceStatus[connection?.status ?? (error ? "unavailable" : "checking")];
           return (
             <li key={site} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-3">
               <span className="text-sm font-semibold">{CONNECTED_SITES[site]}</span>
-              <span className={`rounded-md px-2 py-1 text-xs font-semibold ${status.color}`}>{status.label}</span>
+              <span title={connection?.importedAt ? `Imported ${new Date(connection.importedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} PHT` : undefined}
+                className={`rounded-md px-2 py-1 text-xs font-semibold ${status.color}`}>{connection?.importedAt ? "Imported" : status.label}</span>
             </li>
           );
         })}
       </ul>
 
-      <form className={`${panel} grid shrink-0 grid-cols-2 gap-3 p-4 sm:grid-cols-3 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.9fr)_minmax(0,0.9fr)_auto] xl:items-end`}
+      <form className={`${panel} grid shrink-0 grid-cols-2 gap-3 p-4 sm:grid-cols-3 xl:grid-cols-4 xl:items-end`}
         onSubmit={(event) => {
           event.preventDefault();
           setQuery({ ...draft });
         }}>
-        <label className={`${label} col-span-2 sm:col-span-1`}>
+        <label data-vin-tour="olap-system" className={`${label} col-span-2 sm:col-span-1`}>
           System
-          <select className={control} value={draft.system} onChange={(event) => update("system", event.currentTarget.value as PivotQuery["system"])}>
+          <select className={control} value={draft.system} onChange={(event) => {
+            const system = event.currentTarget.value as PivotQuery["system"];
+            setDraft((previous) => ({ ...previous, system, category: "", status: "", path: "" }));
+          }}>
             <option value="all">All connected systems</option>
             {sites.map((site) => (
               <option key={site} value={site} disabled={knownSources.some(({ system, status }) => system === site && status === "not-connected")}>
@@ -112,7 +139,29 @@ export function OlapExplorer() {
             ))}
           </select>
         </label>
-        <label className={label}>
+        <label data-vin-tour="olap-category" className={label}>
+          Category
+          <select className={control} value={draft.category} onChange={(event) => update("category", event.currentTarget.value)}>
+            <option value="">All categories</option>
+            {draft.category && !filterOptions?.categories.includes(draft.category) && <option value={draft.category}>{draft.category}</option>}
+            {filterOptions?.categories.map((category) => <option key={category} value={category}>{category}</option>)}
+          </select>
+        </label>
+        <label data-vin-tour="olap-status" className={label}>
+          Status
+          <select className={control} value={draft.status} onChange={(event) => update("status", event.currentTarget.value)}>
+            <option value="">All statuses</option>
+            {draft.status && !filterOptions?.statuses.includes(draft.status) && <option value={draft.status}>{draft.status}</option>}
+            {filterOptions?.statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+          </select>
+        </label>
+        <label data-vin-tour="olap-measure" className={`${label} col-span-2 sm:col-span-1`}>
+          Measure
+          <select className={control} value={draft.measure} onChange={(event) => update("measure", event.currentTarget.value as PivotQuery["measure"])}>
+            {Object.entries(pivotMeasures).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select>
+        </label>
+        <label data-vin-tour="olap-rows" className={label}>
           Rows
           <select className={control} value={draft.rows} onChange={(event) => {
             const rows = event.currentTarget.value as PivotDimension;
@@ -121,35 +170,39 @@ export function OlapExplorer() {
             {dimensions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
           </select>
         </label>
-        <label className={label}>
+        <label data-vin-tour="olap-columns" className={label}>
           Columns
           <select className={control} value={draft.columns} onChange={(event) => update("columns", event.currentTarget.value as PivotQuery["columns"])}>
             <option value="none">None</option>
             {dimensions.map(([value, text]) => <option key={value} value={value} disabled={value === draft.rows}>{text}</option>)}
           </select>
         </label>
-        <label className={`${label} col-span-2 sm:col-span-1`}>
-          Measure
-          <select className={control} value={draft.measure} onChange={(event) => update("measure", event.currentTarget.value as PivotQuery["measure"])}>
-            {Object.entries(pivotMeasures).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-          </select>
-        </label>
-        <label className={label}>
+        <label data-vin-tour="olap-dates" className={label}>
           From
           <input className={control} type="date" value={draft.from} max={draft.to || undefined}
             onChange={(event) => update("from", event.currentTarget.value)} />
         </label>
-        <label className={label}>
+        <label data-vin-tour="olap-dates" className={label}>
           To
           <input className={control} type="date" value={draft.to} min={draft.from || undefined}
             onChange={(event) => update("to", event.currentTarget.value)} />
         </label>
-        <button type="submit" className="col-span-2 h-10 cursor-pointer self-end rounded-lg bg-[#132337] px-4 text-sm font-semibold whitespace-nowrap text-white hover:bg-[#24425e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186] sm:col-span-1">
-          Run pivot
-        </button>
+        <div data-vin-tour="olap-run" className="col-span-full flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <button type="button" className={`${control} cursor-pointer disabled:cursor-not-allowed disabled:opacity-50`} disabled={draft.columns === "none"}
+            onClick={() => setDraft((previous) => previous.columns === "none" ? previous : { ...previous, rows: previous.columns, columns: previous.rows })}>
+            Swap rows and columns
+          </button>
+          <button type="button" className={`${control} cursor-pointer`} onClick={() => { setDraft({ ...initialQuery }); setQuery({ ...initialQuery }); }}>
+            Reset
+          </button>
+          <p className="flex-1 text-xs text-slate-600" role="status">{pending ? "Unapplied changes. Run pivot to update results." : "Filters apply together. Click a row to drill into its hierarchy."}</p>
+          <button type="submit" className="h-10 cursor-pointer rounded-lg bg-[#132337] px-4 text-sm font-semibold whitespace-nowrap text-white hover:bg-[#24425e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186]">
+            Run pivot
+          </button>
+        </div>
       </form>
 
-      <div className={`${panel} flex min-h-0 flex-1 flex-col overflow-hidden [@media(max-height:46rem)]:flex-none max-md:flex-none`}>
+      <div data-vin-tour="olap-results" className={`${panel} flex min-h-0 flex-1 flex-col overflow-hidden [@media(max-height:46rem)]:flex-none max-md:flex-none`}>
         <div className="shrink-0 border-b border-slate-200 px-4 py-3">
           <h3 id="operations-pivot-results" className="font-serif text-xl font-semibold">Pivot results</h3>
           {result && available && (
@@ -158,6 +211,25 @@ export function OlapExplorer() {
               {query.measure === "participantTarget" && ` · ${numbers.format(result.measuredRecords)} with a participant target`}
             </p>
           )}
+        </div>
+        <div data-vin-tour="olap-hierarchy" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/50 px-4 py-3">
+          <button type="button" className={`${control} cursor-pointer disabled:cursor-not-allowed disabled:opacity-50`}
+            disabled={pending || !result || (!path.length && !parentDimension(query.rows))} onClick={() => rollUp()}>
+            ↑ Roll up
+          </button>
+          {path.length > 0 ? (
+            <nav aria-label="Drill-down hierarchy" className="flex flex-wrap items-center gap-2 text-sm">
+              <button type="button" disabled={pending || !result} className="rounded underline underline-offset-4 disabled:opacity-50" onClick={() => rollUp(0)}>All records</button>
+              {path.map((scope, index) => <span key={`${scope.dimension}-${scope.value}`} className="flex items-center gap-2">
+                <span aria-hidden="true">/</span>
+                {index === path.length - 1 ? <span aria-current="location">{dimensionLabel(scope.value, scope.dimension)}</span> :
+                  <button type="button" disabled={pending || !result} className="rounded underline underline-offset-4 disabled:opacity-50" onClick={() => rollUp(index + 1)}>{dimensionLabel(scope.value, scope.dimension)}</button>}
+              </span>)}
+            </nav>
+          ) : <span className="text-xs text-slate-600">All records matching the filters</span>}
+          <span className="text-xs text-slate-600">
+            {childDimension(query.rows) ? `${pivotDimensions[query.rows]} → ${pivotDimensions[childDimension(query.rows)!]}` : `${pivotDimensions[query.rows]} is the most detailed level`}
+          </span>
         </div>
         {!current && <div role="status" className="space-y-3 p-4 text-sm text-slate-600">
           <p>Loading pivot results…</p>
@@ -172,7 +244,7 @@ export function OlapExplorer() {
           Data unavailable from {failures.map(({ system }) => CONNECTED_SITES[system]).join(", ")}.
         </p>}
         {result && available && (result.rows.length === 0 ? (
-          <p role="status" className="p-4 text-sm text-slate-700">No records match the selected system and date range.</p>
+          <p role="status" className="p-4 text-sm text-slate-700">No records match the selected filters and hierarchy. Adjust the filters or roll up to a broader view.</p>
         ) : (
           <div role="region" aria-labelledby="operations-pivot-results" tabIndex={0}
             className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-color:#8d9eaf_#f4f6f9] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186] [@media(max-height:46rem)]:flex-none max-md:flex-none">
@@ -188,7 +260,15 @@ export function OlapExplorer() {
               <tbody>
                 {result.rows.map((row) => (
                   <tr key={row.label}>
-                    <th scope="row" className="border-b border-slate-200 px-4 py-3 text-left text-sm font-medium">{dimensionLabel(row.label, query.rows)}</th>
+                    <th scope="row" className="border-b border-slate-200 px-4 py-3 text-left text-sm font-medium">
+                      {childDimension(query.rows) && !(row.label === "No date" && ["year", "quarter", "month"].includes(query.rows)) ? (
+                        <button type="button" disabled={pending} className="inline-flex cursor-pointer items-center gap-2 rounded text-left underline decoration-slate-300 underline-offset-4 hover:text-[#376186] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                          aria-label={`Drill down into ${dimensionLabel(row.label, query.rows)} by ${pivotDimensions[childDimension(query.rows)!]}`}
+                          onClick={() => navigate(childDimension(query.rows)!, [...path.filter(({ dimension }) => dimension !== query.rows), { dimension: query.rows, value: row.label }])}>
+                          <span aria-hidden="true">+</span>{dimensionLabel(row.label, query.rows)}
+                        </button>
+                      ) : dimensionLabel(row.label, query.rows)}
+                    </th>
                     {row.values.map((value, index) => <td key={result.columns[index]} className={cell}>{measureValue(value)}</td>)}
                     {hasColumnGroups && <td className={`${cell} font-semibold`}>{measureValue(row.total)}</td>}
                   </tr>

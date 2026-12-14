@@ -67,9 +67,26 @@ export function saveWorkspaceSettings(account: string, settings: WorkspaceSettin
   window.sessionStorage.setItem(storageKey(account), JSON.stringify(settings));
 }
 
+export function readWorkspaceModule(account: string): string | null {
+  try {
+    return window.sessionStorage.getItem(`${storageKey(account)}:module`);
+  } catch {
+    return null;
+  }
+}
+
+export function saveWorkspaceModule(account: string, module: string) {
+  try {
+    window.sessionStorage.setItem(`${storageKey(account)}:module`, module);
+  } catch {
+    // Navigation still works when browser storage is blocked or full.
+  }
+}
+
 export function clearWorkspaceSettings(account: string) {
   try {
     window.sessionStorage.removeItem(storageKey(account));
+    window.sessionStorage.removeItem(`${storageKey(account)}:module`);
   } catch {
     // Logout can still complete when browser storage is unavailable.
   }

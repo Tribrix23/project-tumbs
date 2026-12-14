@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES, type AuditFeed, type AuditOutcome } from "@/lib/audit-activity";
 import { SETTING_CHOICES, type WorkspaceSettings } from "./workspace-settings";
 
@@ -22,6 +23,7 @@ export function AuditLogs({ settings }: {
   const [module, setModule] = useState("");
   const [outcome, setOutcome] = useState(auditOutcome);
   const [refresh, setRefresh] = useState(0);
+  useVinView("Audit Logs", { auditModule: module, outcome, q: query, includeIds: String(showAuditIds) });
   const [response, setResponse] = useState<ResponseState | null>(null);
   const tableRegion = useRef<HTMLDivElement>(null);
   const current = response?.refresh === refresh ? response : null;

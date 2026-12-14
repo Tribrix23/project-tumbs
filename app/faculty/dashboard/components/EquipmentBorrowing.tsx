@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import type { EquipmentBorrowingFeed, EquipmentBorrowingView, EquipmentInventoryItem, EquipmentRequest } from "@/lib/equipment-borrowing";
 
 type Result = { key: string; feed: EquipmentBorrowingFeed } | { key: string; error: string };
@@ -70,6 +71,7 @@ export function EquipmentBorrowing() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
+  useVinView("Equipment Borrowing", { view, q: search, page: String(page) });
   const [result, setResult] = useState<Result | null>(null);
   const query = new URLSearchParams({ view, q: search, page: String(page) }).toString();
   const key = `${query}:${refresh}`;

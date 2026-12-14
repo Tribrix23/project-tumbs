@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES, type AuditEvent, type AuditFeed, type AuditModule } from "@/lib/audit-activity";
+import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES, type AuditEvent, type AuditFeed, type AuditModule, type AuditOutcome } from "@/lib/audit-activity";
 import { countClubEvents, getClubDatabase, readCampusClubs } from "@/lib/club-events-data";
 import { CONNECTED_SITES, isConnectedSite } from "@/lib/connected-site-admins";
 import { getEquipmentDatabase } from "@/lib/equipment-borrowing-data";
@@ -17,6 +17,16 @@ type Stream = { module: AuditModule; read: () => Promise<Entry[] | null> };
 type CreatedRow = { id: string; created_at: string };
 type ApplicantRow = { id: string; program: string | null };
 type ClubMilestone = { id: string; name: string | null; submitted_at: string | null; decided_at: string | null; review_status: string | null };
+type EquipmentAuditRow = {
+  id: string;
+  timestamp: string;
+  actor_name: string | null;
+  actor_email: string | null;
+  action: string | null;
+  target: string | null;
+  category: string | null;
+  details: string | null;
+};
 
 function summary(...fields: (string | null | undefined)[]) {
   return fields.map((field) => field?.trim()).filter(Boolean).join(" · ");
@@ -85,23 +95,43 @@ async function readClubActivity(signal: AbortSignal) {
   return [...latest("submitted"), ...latest("decided")];
 }
 
+function equipmentOutcome(action: string | null): AuditOutcome {
+  // Classify explicit events from the source log; unknown actions retain their
+  // recorded status rather than implying that an operation succeeded.
+  switch (action?.trim().toLowerCase()) {
+    case "request declined":
+      return "Denied";
+    case "member signed in":
+    case "profile updated":
+    case "account registered & verified":
+    case "request approved":
+    case "borrow request submitted":
+    case "facility request submitted":
+    case "password changed":
+    case "item returned":
+    case "equipment added":
+    case "equipment updated":
+    case "equipment removed":
+    case "facility updated":
+    case "member deactivated":
+      return "Success";
+    default:
+      return "Recorded";
+  }
+}
+
 async function readEquipmentActivity(signal: AbortSignal) {
   const database = getEquipmentDatabase();
   if (!database) return null;
 
-  const rows = await recent<{
-    id: string;
-    timestamp: string;
-    actor_name: string;
-    action: string;
-    target: string;
-    category: string;
-  }>(database, signal, "audit_logs", "id::text,timestamp,actor_name,action,target,category", "timestamp", "id");
+  // Cast bigint IDs to text so PostgREST does not round them in JSON numbers.
+  const rows = await recent<EquipmentAuditRow>(database, signal, "audit_logs",
+    "id::text,timestamp,actor_name,actor_email,action,target,category,details", "timestamp", "id");
   return rows.map((row) => milestone(
     `equipment-audit:${row.id}`, row.timestamp,
     text(row.action) ?? "Recorded equipment activity",
-    summary(row.target, row.category),
-    { actor: text(row.actor_name) ?? undefined, outcome: "Recorded" },
+    summary(row.target, row.category, row.details),
+    { actor: text(row.actor_name) ?? text(row.actor_email) ?? undefined, outcome: equipmentOutcome(row.action) },
   ));
 }
 

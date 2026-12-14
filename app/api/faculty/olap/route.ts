@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { isConnectedSite } from "@/lib/connected-site-admins";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
 import { isOperationDate } from "@/lib/operations-data";
-import { loadOperationSources } from "@/lib/operations-sources";
+import { loadWarehouseSources } from "@/lib/etl-server";
 import {
-  pivotDimensions, pivotMeasures, pivotOperations,
+  pivotDimensions, pivotMeasures, pivotOperations, parsePivotPath,
   type PivotQuery,
 } from "@/lib/operations-pivot";
 
@@ -29,17 +29,21 @@ export async function GET(request: Request) {
     const measure = params.get("measure") ?? "records";
     const from = params.get("from") ?? "";
     const to = params.get("to") ?? "";
+    const category = params.get("category") ?? "";
+    const status = params.get("status") ?? "";
+    const path = params.get("path") ?? "";
     if ((system !== "all" && !isConnectedSite(system)) || !Object.hasOwn(pivotDimensions, rows) ||
       (columns !== "none" && !Object.hasOwn(pivotDimensions, columns)) || columns === rows ||
       !Object.hasOwn(pivotMeasures, measure) || (from && !isOperationDate(from)) ||
-      (to && !isOperationDate(to)) || (from && to && from > to)) {
-      return fail("Check the pivot dimensions and date range, then try again.", 400);
+      (to && !isOperationDate(to)) || (from && to && from > to) ||
+      category.length > 500 || status.length > 500 || path.length > 4000 || !parsePivotPath(path)) {
+      return fail("Check the pivot dimensions, filters, hierarchy, and date range, then try again.", 400);
     }
 
-    const sources = await loadOperationSources(request.signal);
+    const sources = await loadWarehouseSources(request.signal);
     const result = pivotOperations(
       sources.flatMap(({ records }) => records),
-      { system, rows, columns, measure, from, to } as PivotQuery,
+      { system, rows, columns, measure, from, to, category, status, path } as PivotQuery,
       sources.map(({ source }) => source),
     );
     return NextResponse.json(result, { headers });

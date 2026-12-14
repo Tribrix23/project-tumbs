@@ -1,0 +1,40 @@
+name: ETL Warehouse Imports
+
+on:
+  schedule:
+    # Check for due imports every 15 minutes, away from the top of the hour.
+    # Actual hourly/daily import frequency is controlled in ETL Monitoring.
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: etl-warehouse-scheduler
+  cancel-in-progress: false
+
+jobs:
+  check-due-imports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger due warehouse import
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_URL" || -z "$CRON_SECRET" ]]; then
+            echo "Set the APP_URL and CRON_SECRET repository Actions secrets."
+            exit 1
+          fi
+          if [[ "$APP_URL" != https://* ]]; then
+            echo "APP_URL must be the HTTPS production URL of your Vercel app."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            --connect-timeout 15 --max-time 180 \
+            --proto '=https' \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${APP_URL%/}/api/cron/etl"

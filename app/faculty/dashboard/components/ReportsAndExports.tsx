@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES } from "@/lib/audit-activity";
 import { CONNECTED_SITES } from "@/lib/connected-site-admins";
 import { REPORTS, type ReportKind, type ReportPreview } from "@/lib/operations-reports";
@@ -34,6 +35,7 @@ export function ReportsAndExports() {
   const active = REPORTS[query.kind];
   const scopeOptions = draft.kind === "audit" ? AUDIT_MODULES.map((module) => [module, module]) : Object.entries(CONNECTED_SITES);
   const hasSource = report?.sources.some(({ status }) => status === "available" || status === "partial");
+  useVinView("Reports and Exports", query, { loaded: !!report, pendingChanges: JSON.stringify(draft) !== JSON.stringify(query) });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,7 +102,7 @@ export function ReportsAndExports() {
         <p className="mt-1 text-sm text-slate-600">Preview live records and download the results as a CSV.</p>
       </div>
 
-      <form className={`${panel} grid shrink-0 grid-cols-2 gap-3 p-4 lg:grid-cols-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,0.75fr)_auto] xl:items-end`}
+      <form data-vin-tour="report-controls" className={`${panel} grid shrink-0 grid-cols-2 gap-3 p-4 lg:grid-cols-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,0.75fr)_auto] xl:items-end`}
         onSubmit={(event) => {
           event.preventDefault();
           downloadRequest.current?.abort();
@@ -150,7 +152,7 @@ export function ReportsAndExports() {
         </p>}
       </form>
 
-      <div className={`${panel} flex min-h-0 flex-1 flex-col overflow-hidden max-md:flex-none [@media(max-height:46rem)]:flex-none`}>
+      <div data-vin-tour="report-preview" className={`${panel} flex min-h-0 flex-1 flex-col overflow-hidden max-md:flex-none [@media(max-height:46rem)]:flex-none`}>
         <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
           <div>
             <h3 id="report-preview" className="font-serif text-xl font-semibold">{active.label}</h3>

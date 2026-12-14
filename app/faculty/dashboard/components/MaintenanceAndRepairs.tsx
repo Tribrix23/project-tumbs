@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { repairStatuses, type RepairRegister, type RepairReport } from "@/lib/maintenance-repairs";
 
 type Filters = { search: string; status: string; page: number };
@@ -64,6 +65,7 @@ export function MaintenanceAndRepairs() {
   const feed = current && "feed" in current ? current.feed : null;
   const error = current && "error" in current ? current.error : null;
   const lastPage = feed ? Math.ceil(feed.matches / feed.pageSize) : 0;
+  useVinView("Maintenance and Repairs", { q: filters.search, status: filters.status, page: String(filters.page) }, { loaded: !!feed });
 
   useEffect(() => {
     const controller = new AbortController();

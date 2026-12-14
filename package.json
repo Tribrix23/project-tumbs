@@ -7,6 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:olap": "node --experimental-strip-types --test tests/operations-pivot.test.mjs",
+    "test:etl": "node --experimental-strip-types --test tests/etl.test.mjs",
+    "test:etl:db": "node --test tests/etl-db.test.mjs",
+    "db:etl": "node --env-file=.env tools/setup-etl.mjs",
+    "etl:worker": "node --env-file=.env tools/etl-worker.mjs",
     "db:setup": "node --env-file=.env scripts/setup-db.mjs"
   },
   "dependencies": {

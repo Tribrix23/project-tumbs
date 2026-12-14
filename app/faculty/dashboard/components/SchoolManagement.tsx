@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { useRouter } from "next/navigation";
 import { institutionalCalendarEvents } from "@/lib/school-calendar";
 import { SchoolCalendar, SchoolCalendarSkeleton } from "./SchoolCalendar";
@@ -518,6 +519,7 @@ function DirectoryWorkspace({
 
 export function SchoolManagement({ account }: { account: string }) {
   const [resource, setResource] = useState<SchoolResource>("colleges");
+  useVinView("School Management", { resource });
   const [programCollege, setProgramCollege] = useState("");
   const [startCollegeDraft, setStartCollegeDraft] = useState(false);
 

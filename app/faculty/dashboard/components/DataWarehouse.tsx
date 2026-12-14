@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { CONNECTED_SITES, type ConnectedSite } from "@/lib/connected-site-admins";
 import { isOperationDate, type WarehouseFeed } from "@/lib/operations-data";
 
@@ -40,6 +41,7 @@ export function DataWarehouse() {
   const sourceSelection = catalog.filter(({ system }) => filters.system === "all" || system === filters.system);
   const hasConnectedSource = sourceSelection.some(({ status }) => status === "connected");
   const unavailable = sourceSelection.filter(({ status }) => status === "unavailable");
+  useVinView("Data Warehouse", { system: filters.system, q: filters.search, page: String(filters.page) }, { loaded: !!feed });
 
   useEffect(() => {
     if (isComposing || inputQuery === filters.search) return;
@@ -80,7 +82,9 @@ export function DataWarehouse() {
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="warehouse-title" className="font-serif text-2xl font-semibold sm:text-3xl">Operations data catalog</h2>
-          <p className="mt-1 text-sm text-slate-600">Browse live records from connected campus systems.</p>
+          <p className="mt-1 text-sm text-slate-600">{catalog.some((source) => source.importedAt)
+            ? "Browse the latest imported warehouse snapshots. Run an ETL import to update them."
+            : "Browse live records from connected campus systems until the first ETL import."}</p>
         </div>
         <button type="button" className={button} disabled={!current}
           onClick={() => setFilters((previous) => ({ ...previous }))}>
@@ -88,7 +92,7 @@ export function DataWarehouse() {
         </button>
       </div>
 
-      <ul aria-label="Source catalog" aria-busy={!current && catalog.length === 0}
+      <ul data-vin-tour="warehouse-sources" aria-label="Source catalog" aria-busy={!current && catalog.length === 0}
         className={`${panel} grid shrink-0 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0`}>
         {sites.map((site) => {
           const source = catalog.find(({ system }) => system === site);
@@ -102,7 +106,7 @@ export function DataWarehouse() {
             <li key={site} className="min-w-0 px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-semibold">{CONNECTED_SITES[site]}</span>
-                <span className={`rounded-md px-2 py-1 text-xs font-semibold ${status.color}`}>{status.label}</span>
+                <span className={`rounded-md px-2 py-1 text-xs font-semibold ${status.color}`}>{source?.importedAt ? "Imported" : status.label}</span>
               </div>
               <p className="mt-2 min-h-5 text-sm text-slate-600">
                 {typeof source?.count === "number"
@@ -112,6 +116,7 @@ export function DataWarehouse() {
                     : "—"}
               </p>
               {source?.status === "connected" && <p className="mt-0.5 text-xs text-slate-600">{range}</p>}
+              {source?.importedAt && <p className="mt-1 text-xs text-slate-500">Imported {new Date(source.importedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} PHT</p>}
             </li>
           );
         })}
@@ -125,7 +130,7 @@ export function DataWarehouse() {
               {number.format(feed.matches)} {feed.matches === 1 ? "match" : "matches"}
             </p>}
           </div>
-          <div role="search" aria-label="Filter warehouse records" className="flex w-full flex-wrap gap-3 sm:w-auto">
+          <div data-vin-tour="warehouse-filters" role="search" aria-label="Filter warehouse records" className="flex w-full flex-wrap gap-3 sm:w-auto">
             <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
               Search records
               <input type="search" value={input} maxLength={100} className={control}
@@ -167,7 +172,7 @@ export function DataWarehouse() {
           {feed.matches > 0 ? "This page is empty. Go to the first page to see the latest results." : "No records match your filters."}
         </p>}
         {feed && feed.records.length > 0 && (
-          <div role="region" aria-labelledby="warehouse-records" tabIndex={0}
+          <div data-vin-tour="warehouse-records" role="region" aria-labelledby="warehouse-records" tabIndex={0}
             className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-color:#8d9eaf_#f4f6f9] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186] max-md:max-h-96 [@media(max-height:46rem)]:max-h-72">
             <table className="w-full min-w-[42rem] border-separate border-spacing-0">
               <caption className="sr-only">Live operational records</caption>

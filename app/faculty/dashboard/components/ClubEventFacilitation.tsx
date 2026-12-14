@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVinView } from "@/assistant/components/AdminDataProvider";
 import type { ClubEvent, ClubEventFeed } from "@/lib/club-events";
 
 type Scope = "all" | "upcoming" | "past";
@@ -88,6 +89,7 @@ export function ClubEventFacilitation() {
   const [scope, setScope] = useState<Scope>("all");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
+  useVinView("Club Event Facilitation", { scope, q: search, page: String(page) });
   const [result, setResult] = useState<Result | null>(null);
   const query = new URLSearchParams({ q: search, scope, page: String(page) }).toString();
   const key = `${query}:${refresh}`;
@@ -147,7 +149,7 @@ export function ClubEventFacilitation() {
         className="grid shrink-0 grid-cols-3 divide-x divide-[#132337]/10 rounded-xl border border-[#132337]/10 bg-white"
       >
         {summaryMetrics.map(([label, field]) => (
-          <div key={field} className="min-w-0 px-3 py-3 sm:px-5">
+          <div key={field} data-vin-tour={`club-${field}`} className="min-w-0 px-3 py-3 sm:px-5">
             <dt className="min-h-8 text-xs leading-4 font-medium text-slate-600 sm:min-h-0 sm:text-sm">{label}</dt>
             <dd className="mt-1 flex h-7 items-center text-lg font-semibold tabular-nums sm:text-xl">
               {feed ? count.format(feed[field]) : error ? (
@@ -160,10 +162,11 @@ export function ClubEventFacilitation() {
         ))}
       </dl>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-clip rounded-xl border border-[#132337]/10 bg-white [@media(max-height:40rem)]:flex-none">
+      <div data-vin-tour="club-records" className="flex min-h-0 flex-1 flex-col overflow-clip rounded-xl border border-[#132337]/10 bg-white [@media(max-height:40rem)]:flex-none">
         <div
           role="search"
           aria-label="Filter club events"
+          data-vin-tour="club-filters"
           className="flex shrink-0 flex-wrap items-end gap-3 border-b border-[#132337]/10 px-4 py-4 sm:px-5"
         >
           <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium sm:max-w-sm">
