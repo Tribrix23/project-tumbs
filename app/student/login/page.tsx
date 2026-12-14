@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
@@ -12,29 +12,29 @@ export default function StudentLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const pendingRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    const resetOnReturn = () => {
+      pendingRequest.current?.abort();
+      pendingRequest.current = null;
+      setIsLoading(false); setEmail(""); setPassword(""); setError("");
+    };
+    window.addEventListener("pageshow", resetOnReturn);
+    window.addEventListener("popstate", resetOnReturn);
     try {
       const raw = sessionStorage.getItem("jdjs_student");
       if (raw) {
         const parsed = JSON.parse(raw) as { email?: string };
         if (parsed?.email) {
           navigateTo("/student/dashboard");
-          return;
         }
       }
     } catch {
       // ignore invalid session
     }
-    const resetOnReturn = () => {
-      setIsLoading(false);
-      setEmail("");
-      setPassword("");
-      setError("");
-    };
-    window.addEventListener("pageshow", resetOnReturn);
-    window.addEventListener("popstate", resetOnReturn);
     return () => {
+      pendingRequest.current?.abort();
       window.removeEventListener("pageshow", resetOnReturn);
       window.removeEventListener("popstate", resetOnReturn);
     };
@@ -42,15 +42,18 @@ export default function StudentLoginPage() {
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (isLoading) return;
+    if (isLoading || pendingRequest.current) return;
     setError("");
     setIsLoading(true);
+    const controller = new AbortController();
+    pendingRequest.current = controller;
 
     try {
       const res = await fetch("/api/student/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
+        signal: controller.signal,
       });
       const json = (await res.json()) as {
         error?: string;
@@ -64,6 +67,7 @@ export default function StudentLoginPage() {
         };
       };
 
+      if (controller.signal.aborted) return;
       if (!res.ok || !json.student) {
         setError(json.error || "Invalid student email or password.");
         setIsLoading(false);
@@ -71,10 +75,15 @@ export default function StudentLoginPage() {
       }
 
       sessionStorage.setItem("jdjs_student", JSON.stringify(json.student));
+      // Clear secrets before navigation, even when Next preserves this page.
+      setEmail(""); setPassword(""); setIsLoading(false);
       navigateTo("/student/dashboard", "Opening Student Portal...");
     } catch {
+      if (controller.signal.aborted) return;
       setError("Network error while signing in. Please try again.");
       setIsLoading(false);
+    } finally {
+      if (pendingRequest.current === controller) { pendingRequest.current = null; setIsLoading(false); }
     }
   };
 

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { useNavigationLoader } from "@/app/components/NavigationProvider";
 import { StudentDigitalIdCard } from "./StudentDigitalIdCard";
+import { signOutStudent } from "@/lib/student-browser-session";
 
 type StudentSession = {
   id: string;
@@ -140,25 +141,37 @@ const menuIcon = (
 export default function StudentDashboardPage() {
   const { navigateTo } = useNavigationLoader();
   const rawStudent = useSyncExternalStore(emptySubscribe, getStoredStudentRaw, () => null);
-  const student = parseStudent(rawStudent);
+  const student = useMemo(() => parseStudent(rawStudent), [rawStudent]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<StudentTab>("overview");
   const [photoFailed, setPhotoFailed] = useState(false);
   const [liveStudent, setLiveStudent] = useState<StudentSession | null>(null);
   const mobileNavigationRef = useRef<HTMLDialogElement>(null);
   const currentStudent = liveStudent ?? student;
+  const signingOut = useRef(false);
+  const profileRequest = useRef<AbortController | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
 
   useEffect(() => {
+    if (signingOut.current) return;
     if (!student) {
       navigateTo("/student/login");
       return;
     }
     const controller = new AbortController();
+    profileRequest.current = controller;
     fetch("/api/student/me", { cache: "no-store", signal: controller.signal })
       .then(async (res) => {
+        if (controller.signal.aborted || signingOut.current) return;
+        if (res.status === 401 || res.status === 403) {
+          sessionStorage.removeItem("jdjs_student");
+          window.location.replace("/student/login");
+          return;
+        }
         if (!res.ok) return;
         const json = (await res.json()) as { student?: StudentSession };
-        if (json.student && !controller.signal.aborted) {
+        if (json.student && !controller.signal.aborted && !signingOut.current) {
           sessionStorage.setItem("jdjs_student", JSON.stringify(json.student));
           setLiveStudent(json.student);
         }
@@ -168,9 +181,16 @@ export default function StudentDashboardPage() {
   }, [student, navigateTo]);
 
   async function handleLogout() {
-    await fetch("/api/student/logout", { method: "POST" }).catch(() => null);
-    sessionStorage.removeItem("jdjs_student");
-    navigateTo("/student/login", "Signing out...");
+    if (signingOut.current) return;
+    signingOut.current = true;
+    profileRequest.current?.abort();
+    setIsLoggingOut(true); setLogoutError("");
+    try {
+      await signOutStudent({ request: fetch, clearProfile: () => sessionStorage.removeItem("jdjs_student"), replace: (path) => window.location.replace(path) });
+    } catch {
+      signingOut.current = false; setIsLoggingOut(false);
+      setLogoutError("Could not sign out. Check your connection and try Log Out again.");
+    }
   }
 
   if (!currentStudent) {
@@ -257,10 +277,12 @@ export default function StudentDashboardPage() {
         <button
           type="button"
           onClick={handleLogout}
+          disabled={isLoggingOut}
           className="w-full rounded-lg border border-white/20 py-2 text-xs font-semibold text-white hover:bg-white hover:text-[#132337] transition-colors cursor-pointer"
         >
-          Log Out
+          {isLoggingOut ? "Signing out…" : "Log Out"}
         </button>
+        {logoutError && <p role="alert" className="mt-2 text-xs text-rose-200">{logoutError}</p>}
       </div>
     </>
   );
