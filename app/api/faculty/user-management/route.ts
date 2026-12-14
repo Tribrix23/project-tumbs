@@ -215,11 +215,15 @@ export async function POST(req: Request) {
     const passwordHash = hashPassword(password);
     if (mode === "reset") {
       if (typeof body.id !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.id)) return fail("Choose the site administrator account to update.", 400);
-      const { data, error } = await supabase.from("connected_site_admins")
+      const update = supabase.from("connected_site_admins")
         .update({ password_hash: passwordHash, display_name: name, updated_at: new Date().toISOString() })
-        .eq("id", body.id).eq("site_key", site).eq("email", email).select("id").maybeSingle();
+        .eq("id", body.id).eq("site_key", site).eq("email", email);
+      // Initial password setup remains possible. Existing Club passwords use the
+      // approval + owner inbox-verification flow, including for Super Admin UI.
+      if (site === "clubs") update.is("password_hash", null);
+      const { data, error } = await update.select("id").maybeSingle();
       if (error) throw error;
-      if (!data) return fail("That account changed or no longer exists. Reload the directory.", 409);
+      if (!data) return fail(site === "clubs" ? "Existing Club passwords require a password change request and owner email verification." : "That account changed or no longer exists. Reload the directory.", 409);
       return NextResponse.json({ success: true }, { status: 201, headers: noStore });
     }
 

@@ -5,6 +5,8 @@
 /supabase/*
 
 /supabase/migrations/*
+!/supabase/migrations/
+!/supabase/migrations/045_connected_password_changes.sql
 
 /tmp/
 

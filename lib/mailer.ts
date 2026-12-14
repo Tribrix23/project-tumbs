@@ -221,6 +221,14 @@ export function sendPasswordResetEmail({ email, code, accountType }: {
   });
 }
 
+export function sendConnectedPasswordChangeCode({ email, code }: { email: string; code: string }) {
+  return sendSmtpEmail({ toEmail: email, toName: "", subject: "JDJS Club administrator password change code",
+    htmlContent: `<p>Your JDJS Super Administrator approved a Club administrator password change.</p>
+      <p>Enter this code to verify your inbox and complete that approved request:</p>
+      <p style="font-size:28px;letter-spacing:5px"><strong>${escapeHtml(code)}</strong></p>
+      <p>The code expires in 10 minutes or when the approval expires, whichever comes first. If you did not request this change, do not share this code and contact your JDJS administrator.</p>` });
+}
+
 export async function sendConfirmationEmail(
   params: ConfirmationEmailParams
 ): Promise<{ sent: boolean; error?: string }> {

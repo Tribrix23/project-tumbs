@@ -189,6 +189,12 @@ export async function loadAuditActivity(requestSignal: AbortSignal): Promise<Aud
       return rows.map((row) => milestone(`assignment:${row.id}`, row.created_at, "Created site administrator assignment",
         isConnectedSite(row.site_key) ? CONNECTED_SITES[row.site_key] : "Connected site", { facultyId: row.created_by }));
     } },
+    { module: "Administration", read: async () => {
+      const rows = await recent<CreatedRow & { request_id: string; actor_id: string; actor_type: string; action: string; reason: string }>(
+        database, signal, "connected_password_change_audit", "id,created_at,request_id,actor_id,actor_type,action,reason", "created_at", "id");
+      return rows.map((row) => milestone(`password-change:${row.id}`, row.created_at, `Club password change ${row.action}`,
+        `Request ${row.request_id}: ${row.reason}`, row.actor_type === "super-admin" ? { facultyId: row.actor_id } : { actor: "Connected Club administrator" }));
+    } },
     { module: "Applications", read: async () => {
       const rows = await recent<CreatedRow & ApplicantRow>(
         database, signal, "applicants", "id,program,created_at", "created_at", "id");

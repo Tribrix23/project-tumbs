@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
 import { PasswordInput } from "@/app/components/PasswordInput";
+import { PasswordChangeReviews } from "./PasswordChangeReviews";
 import { CONNECTED_SITES, isConnectedSite, type AccountDirectory, type AccountListEntry, type ConnectedSite } from "@/lib/connected-site-admins";
 
 const directories: { id: AccountDirectory; label: string; column: string; description: string }[] = [
@@ -67,6 +68,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
   useVinView("User Management", { directory, q: query, site, page: String(page) });
   const [loaded, setLoaded] = useState<Loaded>();
   const [formOpen, setFormOpen] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
   const [mode, setMode] = useState<"create" | "reset">("create");
   const [editingAccount, setEditingAccount] = useState<AccountListEntry | null>(null);
   const [busy, setBusy] = useState(false);
@@ -188,6 +190,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-[#132337]/12 bg-white p-4 text-[#132337] sm:p-6">
+      {reviewsOpen && <PasswordChangeReviews onClose={() => setReviewsOpen(false)} />}
       {!connectedSite && <nav aria-label="Account directories" className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 pb-4">
         {directories.map(({ id, label }) => (
           <button key={id} type="button" aria-pressed={id === directory} disabled={busy}
@@ -203,6 +206,7 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
               ? "An active assignment grants administrator access for this website."
               : section.description}</p>
           </div>
+          {isSites && (!connectedSite || connectedSite === "clubs") && <button type="button" className={secondary} onClick={() => setReviewsOpen(true)}>Password change requests</button>}
           {(isSites || isFaculty) && result && !formOpen && (
             <button type="button" className={primary} disabled={busy}
               onClick={() => { setFormOpen(true); setMode("create"); setEditingAccount(null); setActionError(""); setNotice(""); }}>
@@ -298,8 +302,11 @@ export function UserManagement({ initialDirectory = "faculty", connectedSite }: 
                             <td className="px-3 py-3">{entry.status}</td>
                             {isSites && <td className="px-3 py-3 text-right">
                               <button type="button" disabled={busy} className={`${secondary} mr-2`}
-                                onClick={() => { setEditingAccount(entry); setMode("reset"); setFormOpen(true); setActionError(""); setNotice(""); }}>
-                                {entry.passwordRequired ? "Set password" : "Reset password"}
+                                onClick={() => {
+                                  if (entry.role === "clubs" && !entry.passwordRequired) { setReviewsOpen(true); return; }
+                                  setEditingAccount(entry); setMode("reset"); setFormOpen(true); setActionError(""); setNotice("");
+                                }}>
+                                {entry.passwordRequired ? "Set password" : entry.role === "clubs" ? "Review requests" : "Reset password"}
                               </button>
                               <button type="button" disabled={busy} className={secondary}
                                 aria-label={`${entry.status === "Inactive" ? "Enable" : "Disable"} site access for ${entry.name}`}
