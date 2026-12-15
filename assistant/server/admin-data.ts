@@ -1,5 +1,6 @@
 import type { AdminDataContext } from "../lib/admin-data-context";
 import { isSuperAdminModule, type SuperAdminModule } from "../lib/super-admin-navigation";
+import { isPercentageMeasure, pivotMeasureHelp, type PivotMeasure } from "../../lib/pivot-measures";
 
 type Input = { section: SuperAdminModule | null; view: unknown; question: string; signal: AbortSignal };
 type Route = "executive" | "clubs" | "equipment" | "repairs" | "olap" | "warehouse" | "etl" | "etl-freshness" | "reports" | "audit" | "users" | "school";
@@ -117,9 +118,23 @@ export async function loadAdminDataContext(input: Input, read: Read = readRoute)
       const columns = array(data.columns).slice(0, 20).map(text);
       context.sourceMode = array(data.sources).some((entry) => object(entry).importedAt) ? "warehouse-snapshot" : "live";
       context.facts = { records: number(data.records), measuredRecords: number(data.measuredRecords), total: number(data.total),
-        columns, columnTotals: array(data.columnTotals).slice(0, 20), totalRows: array(data.rows).length,
+        columns, columnTotals: array(data.columnTotals).slice(0, 20), labelledColumnTotals: columns.map((label, index) => ({ label, total: number(array(data.columnTotals)[index]) })), totalRows: array(data.rows).length,
         rows: array(data.rows).slice(0, 25).map((entry) => ({ label: text(object(entry).label), values: array(object(entry).values).slice(0, 20), total: number(object(entry).total) })), sources: sources(data.sources) };
       context.notes.push("Preview is capped at 25 rows and 20 columns; grand total and record counts cover the full applied query. Null measured values mean unavailable or inapplicable, not zero. Imported data reflects saved snapshots, not necessarily the newest source records.");
+      const measure = context.filters.measure;
+      if (isPercentageMeasure(measure)) context.notes.push(pivotMeasureHelp[measure as PivotMeasure]);
+      if (/\b(?:prioriti[sz]\w*|attention|which.*system|what.*should|need.*look|look.*first|focus.*on)\b/i.test(input.question)) {
+        try {
+          const comparison = await get("olap", { focus: "1", system: "all", from: context.filters.from ?? "", to: context.filters.to ?? "" });
+          if (!Array.isArray(comparison.systems) || !["all", "maintenance", "equipment", "clubs"].includes(String(object(comparison.focus).system))) throw new Error("Source comparison unavailable");
+          context.facts.sourceComparison = array(comparison.systems).filter(entry => ["maintenance", "equipment", "clubs"].includes(String(object(entry).system)))
+            .map(entry => { const source = object(entry); return { system: text(source.system), available: source.available === true, records: number(source.records), pending: number(source.pending), onHold: number(source.blocked), attentionCount: number(source.attention), importedAt: text(source.importedAt) }; });
+          context.facts.suggestedInvestigation = { system: text(object(comparison.focus).system), reason: text(object(comparison.focus).reason), method: text(comparison.method) };
+          context.notes.push("Source comparison uses the same date bounds across all sources, before the applied system/category/status/hierarchy filters. Use it to explain which source to inspect, not to claim proven urgency or cause. Unavailable sources have unknown counts; snapshots may lag live systems.");
+        } catch {
+          context.notes.push("Cross-source prioritization could not be read. Explain the current pivot only; do not guess that Maintenance or any other source needs the most attention.");
+        }
+      }
     } else if (section === "Data Warehouse") {
       const data = await get("warehouse", select(["system", "q", "page"], { system: "all", q: "", page: "1" }));
       context.sourceMode = array(data.sources).some((entry) => object(entry).importedAt) ? "warehouse-snapshot" : "live";
@@ -162,8 +177,10 @@ export async function loadAdminDataContext(input: Input, read: Read = readRoute)
       const query = select(["kind", "scope", "from", "to"], { kind: "records", scope: "all", from: "", to: "", format: "preview" });
       const data = await get("reports", query);
       context.facts = { totalRows: number(data.totalRows), previewRows: array(data.rows).length, sources: sources(data.sources),
+        ...(query.kind === "summary" ? { summaryPreview: array(data.rows).slice(0, 12).map(row => ({ system: text(array(row)[0]), section: text(array(row)[1]), metric: text(array(row)[2]), value: number(array(row)[3]), unit: text(array(row)[4]), period: text(array(row)[5]), readAt: text(array(row)[6]) })) } : {}),
+        ...(query.kind === "analytics" ? { analyticsPreview: array(data.rows).slice(0, 12).map(row => ({ system: text(array(row)[0]), breakdown: text(array(row)[1]), group: text(array(row)[2]), records: number(array(row)[3]), participantTarget: number(array(row)[4]) })) } : {}),
         ...(query.kind === "monthly" ? { monthlyPreview: array(data.rows).slice(0, 12).map((row) => ({ system: text(array(row)[0]), month: text(array(row)[1]), records: number(array(row)[2]), participantTarget: number(array(row)[3]) })) } : {}) };
-      context.notes.push("Individual report rows and audit actors are omitted. Monthly preview is limited to 12 groups. No export was created.");
+      context.notes.push("Individual report rows and audit actors are omitted. Summary previews are limited to 12 groups. Analytics sections are separate distributions of the same records and must not be added together. This data read does not create or verify an export.");
     } else if (section === "Audit Logs") {
       const data = await get("audit", {});
       const search = filters.q?.trim().toLowerCase();

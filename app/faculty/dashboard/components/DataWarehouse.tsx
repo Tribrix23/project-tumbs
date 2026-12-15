@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
 import { CONNECTED_SITES, type ConnectedSite } from "@/lib/connected-site-admins";
 import { isOperationDate, type WarehouseFeed } from "@/lib/operations-data";
 
@@ -79,6 +80,7 @@ export function DataWarehouse() {
   return (
     <section aria-labelledby="warehouse-title"
       className="flex h-full min-h-0 flex-col gap-5 max-md:overflow-y-auto max-md:overscroll-contain [@media(max-height:46rem)]:overflow-y-auto [@media(max-height:46rem)]:overscroll-contain">
+      <VinViewResult loading={!current} error={error} count={hasConnectedSource ? feed?.records.length : null} />
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="warehouse-title" className="font-serif text-2xl font-semibold sm:text-3xl">Operations data catalog</h2>
@@ -133,7 +135,7 @@ export function DataWarehouse() {
           <div data-vin-tour="warehouse-filters" role="search" aria-label="Filter warehouse records" className="flex w-full flex-wrap gap-3 sm:w-auto">
             <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
               Search records
-              <input type="search" value={input} maxLength={100} className={control}
+              <input data-vin-control="search" type="search" value={input} maxLength={100} className={control}
                 placeholder="Name, category, or status"
                 onChange={(event) => setInput(event.currentTarget.value)}
                 onCompositionStart={() => setIsComposing(true)}
@@ -141,7 +143,7 @@ export function DataWarehouse() {
             </label>
             <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
               System
-              <select value={filters.system} className={control} onChange={(event) => {
+              <select data-vin-control="system" value={filters.system} className={control} onChange={(event) => {
                 const system = event.currentTarget.value as Filters["system"];
                 setFilters((previous) => ({ ...previous, system, page: 1 }));
               }}>
@@ -172,7 +174,7 @@ export function DataWarehouse() {
           {feed.matches > 0 ? "This page is empty. Go to the first page to see the latest results." : "No records match your filters."}
         </p>}
         {feed && feed.records.length > 0 && (
-          <div data-vin-tour="warehouse-records" role="region" aria-labelledby="warehouse-records" tabIndex={0}
+          <div data-vin-scroll="records" data-vin-tour="warehouse-records" role="region" aria-labelledby="warehouse-records" tabIndex={0}
             className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-color:#8d9eaf_#f4f6f9] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186] max-md:max-h-96 [@media(max-height:46rem)]:max-h-72">
             <table className="w-full min-w-[42rem] border-separate border-spacing-0">
               <caption className="sr-only">Live operational records</caption>
@@ -205,8 +207,8 @@ export function DataWarehouse() {
             </p>
             <div className="flex flex-wrap gap-2">
               {filters.page > 1 && feed.records.length === 0 && <button type="button" className={button} onClick={() => goToPage(1)}>First page</button>}
-              <button type="button" className={button} disabled={filters.page === 1} onClick={() => goToPage(filters.page - 1)}>Previous</button>
-              <button type="button" className={button} disabled={filters.page >= pageCount} onClick={() => goToPage(filters.page + 1)}>Next</button>
+              <button data-vin-control="previous" type="button" className={button} disabled={filters.page === 1} onClick={() => goToPage(filters.page - 1)}>Previous</button>
+              <button data-vin-control="next" type="button" className={button} disabled={filters.page >= pageCount} onClick={() => goToPage(filters.page + 1)}>Next</button>
             </div>
           </div>
         )}

@@ -3,8 +3,9 @@ import { isConnectedSite } from "@/lib/connected-site-admins";
 import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
 import { isOperationDate } from "@/lib/operations-data";
 import { loadWarehouseSources } from "@/lib/etl-server";
+import { chooseOlapFocus } from "@/lib/olap-focus";
 import {
-  pivotDimensions, pivotMeasures, pivotOperations, parsePivotPath,
+  pivotDimensions, pivotMeasures, pivotOperations, parsePivotPath, pivotMeasureAllowed,
   type PivotQuery,
 } from "@/lib/operations-pivot";
 
@@ -32,6 +33,7 @@ export async function GET(request: Request) {
     const category = params.get("category") ?? "";
     const status = params.get("status") ?? "";
     const path = params.get("path") ?? "";
+    if (!pivotMeasureAllowed(system, measure)) return fail("Choose a record-count or percentage measure for maintenance or equipment. Participant targets apply only to club events.", 400);
     if ((system !== "all" && !isConnectedSite(system)) || !Object.hasOwn(pivotDimensions, rows) ||
       (columns !== "none" && !Object.hasOwn(pivotDimensions, columns)) || columns === rows ||
       !Object.hasOwn(pivotMeasures, measure) || (from && !isOperationDate(from)) ||
@@ -41,6 +43,9 @@ export async function GET(request: Request) {
     }
 
     const sources = await loadWarehouseSources(request.signal);
+    if (params.get("focus") === "1") {
+      return NextResponse.json(chooseOlapFocus(sources, from, to, system === "all" ? undefined : system), { headers });
+    }
     const result = pivotOperations(
       sources.flatMap(({ records }) => records),
       { system, rows, columns, measure, from, to, category, status, path } as PivotQuery,

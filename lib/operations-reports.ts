@@ -1,4 +1,14 @@
 export const REPORTS = {
+  summary: {
+    label: "Three-system analytics summary",
+    description: "Metrics and separate breakdowns read from each Analytics tab, with source periods and read times. Inventory is current; participant targets are plans, not actual attendance.",
+    columns: ["System", "Section", "Metric or group", "Value", "Unit", "Period", "Read at (UTC)"],
+  },
+  analytics: {
+    label: "Performance analytics summary",
+    description: "Record totals and separate status, category, and monthly breakdowns. Each breakdown counts the same filtered records; do not add sections together. Inventory and club directory counts are not included.",
+    columns: ["System", "Breakdown", "Group", "Record count", "Club participant target", "Events with target"],
+  },
   records: {
     label: "Operations records",
     description: "Individual records with their system, date, category, and status.",

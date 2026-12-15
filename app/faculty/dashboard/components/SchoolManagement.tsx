@@ -11,15 +11,20 @@ import {
   clearSchoolCatalogCache, readSchoolCatalogCache, writeSchoolCatalogCache, type DirectoryResponse,
 } from "@/lib/school-catalog-cache";
 import {
-  getDirectory, SCHOOL_RESOURCES, isSchoolResource,
+  getDirectory, SCHOOL_RESOURCES,
   type SchoolField, type SchoolOptions, type SchoolRecord, type SchoolResource,
 } from "@/lib/school-management";
 
 const GROUPS = [
   { label: "Institution", items: ["profile", "policies"] },
   { label: "Academic structure", items: ["colleges", "programs", "periods", "calendar"] },
-  { label: "Campus operations", items: ["buildings", "rooms", "organizations", "personnel"] },
+  { label: "Campus operations", items: ["buildings", "rooms"] },
 ] as const;
+
+type SchoolDirectory = (typeof GROUPS)[number]["items"][number];
+function isSchoolDirectory(value: string): value is SchoolDirectory {
+  return GROUPS.some(({ items }) => items.some((item) => item === value));
+}
 
 const panel = "min-w-0 rounded-xl border border-[#132337]/12 bg-white";
 const control = "w-full rounded-lg border border-[#132337]/20 bg-white px-3 py-2 text-sm text-[#132337] focus-visible:outline-2 focus-visible:outline-[#376186] disabled:bg-slate-100 disabled:text-slate-600";
@@ -518,12 +523,13 @@ function DirectoryWorkspace({
 }
 
 export function SchoolManagement({ account }: { account: string }) {
-  const [resource, setResource] = useState<SchoolResource>("colleges");
+  const [selectedResource, setResource] = useState<SchoolDirectory>("colleges");
+  const resource = isSchoolDirectory(selectedResource) ? selectedResource : "colleges";
   useVinView("School Management", { resource });
   const [programCollege, setProgramCollege] = useState("");
   const [startCollegeDraft, setStartCollegeDraft] = useState(false);
 
-  function selectDirectory(directory: SchoolResource) {
+  function selectDirectory(directory: SchoolDirectory) {
     setProgramCollege("");
     setStartCollegeDraft(false);
     setResource(directory);
@@ -547,7 +553,7 @@ export function SchoolManagement({ account }: { account: string }) {
         <label htmlFor="school-directory" className="mb-1.5 block text-xs font-semibold text-slate-600">School Management directory</label>
         <select id="school-directory" className={control} value={resource} onChange={(event) => {
           const value = event.target.value;
-          if (isSchoolResource(value)) selectDirectory(value);
+          if (isSchoolDirectory(value)) selectDirectory(value);
         }}>
           {GROUPS.map(({ label, items }) => (
             <optgroup key={label} label={label}>

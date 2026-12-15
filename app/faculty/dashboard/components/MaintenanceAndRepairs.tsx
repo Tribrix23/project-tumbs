@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
 import { repairStatuses, type RepairRegister, type RepairReport } from "@/lib/maintenance-repairs";
 
 type Filters = { search: string; status: string; page: number };
@@ -94,6 +95,7 @@ export function MaintenanceAndRepairs() {
 
   return (
     <section aria-labelledby="repair-register-heading" className="flex h-full min-h-0 flex-col gap-5 [@media(max-height:40rem)]:overflow-y-auto">
+      <VinViewResult loading={!current} error={error} count={feed?.reports.length} />
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
         <h2 id="repair-register-heading" className="font-serif text-2xl font-semibold">Repair register</h2>
         <button type="button" className={button} disabled={!current} onClick={() => setFilters((previous) => ({ ...previous }))}>
@@ -129,7 +131,7 @@ export function MaintenanceAndRepairs() {
             }}>
             <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
               Search reports
-              <input type="search" value={input} maxLength={100} placeholder="Report ID or title" className={control}
+              <input data-vin-control="search" type="search" value={input} maxLength={100} placeholder="Report ID or title" className={control}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
                   setInput(value);
@@ -138,7 +140,7 @@ export function MaintenanceAndRepairs() {
             </label>
             <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
               Status
-              <select value={filters.status} className={control} onChange={(event) => {
+              <select data-vin-control="status" value={filters.status} className={control} onChange={(event) => {
                 const status = event.currentTarget.value;
                 setFilters((previous) => ({ ...previous, status, search: input.trim(), page: 1 }));
               }}>
@@ -147,14 +149,14 @@ export function MaintenanceAndRepairs() {
                 <option value="archived">Archived</option>
               </select>
             </label>
-            <button type="submit" className={button}>Search</button>
+            <button data-vin-control="searchApply" type="submit" className={button}>Search</button>
           </form>
         </div>
 
         {!current && <p role="status" className="px-4 py-6 text-sm text-slate-600 sm:px-5">Loading repair reports…</p>}
         {error && <p role="alert" className="px-4 py-6 text-sm text-slate-700 sm:px-5">{error}</p>}
         {feed && (feed.reports.length > 0 ? (
-          <div role="region" aria-labelledby="repair-reports-heading" tabIndex={0}
+          <div data-vin-scroll="records" role="region" aria-labelledby="repair-reports-heading" tabIndex={0}
             className="min-h-0 overflow-auto [scrollbar-color:#8d9eaf_#f4f6f9] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186] [@media(max-height:40rem)]:max-h-[55dvh]">
             <table className="w-full min-w-[50rem] text-left text-sm">
               <caption className="sr-only">Maintenance and repair reports</caption>
@@ -183,8 +185,8 @@ export function MaintenanceAndRepairs() {
             </p>
             <div className="flex flex-wrap gap-2">
               {feed.reports.length === 0 && <button type="button" className={button} onClick={() => goToPage(1)}>First page</button>}
-              <button type="button" className={button} disabled={filters.page === 1} onClick={() => goToPage(filters.page - 1)}>Previous</button>
-              <button type="button" className={button} disabled={filters.page >= lastPage} onClick={() => goToPage(filters.page + 1)}>Next</button>
+              <button data-vin-control="previous" type="button" className={button} disabled={filters.page === 1} onClick={() => goToPage(filters.page - 1)}>Previous</button>
+              <button data-vin-control="next" type="button" className={button} disabled={filters.page >= lastPage} onClick={() => goToPage(filters.page + 1)}>Next</button>
             </div>
           </div>
         )}

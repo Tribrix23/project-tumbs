@@ -1,7 +1,14 @@
 import { isSuperAdminModule, type SuperAdminModule } from "./super-admin-navigation";
+import { selectTourSteps } from "./guided-tours";
+import { validateActions, validateControls, type AdminUIAction, type UIControl } from "./admin-actions";
+import { validateReportPlan, type ReportPlan } from "./report-workflow";
 
 export type ChatEvent =
   | { type: "token"; text: string }
+  | { type: "tour"; module: SuperAdminModule; stepIds: string[] }
+  | { type: "demo"; module: "OLAP Explorer" }
+  | { type: "report"; module: SuperAdminModule; plan: ReportPlan }
+  | { type: "actions"; module: SuperAdminModule; actions: AdminUIAction[]; controls: UIControl[]; explainAfter: boolean }
   | { type: "context"; module: SuperAdminModule; status: "available" | "unavailable" | "unsupported"; fetchedAt: string; sourceMode: "live" | "warehouse-snapshot" | "configuration" }
   | { type: "done"; truncated?: boolean; actions?: string[]; navigation?: SuperAdminModule }
   | { type: "error"; message: string };
@@ -68,6 +75,21 @@ export async function* readChatEvents(body: ReadableStream<Uint8Array>): AsyncGe
         try { item = JSON.parse(line); } catch { throw new ChatStreamError("malformed"); }
         if (!item || typeof item !== "object") throw new ChatStreamError("malformed");
         if (item.type === "token" && typeof item.text === "string") yield item;
+        else if (item.type === "demo" && item.module === "OLAP Explorer") yield { type: "demo", module: item.module };
+        else if (item.type === "report" && isSuperAdminModule(item.module)) {
+          const plan = validateReportPlan(item.plan);
+          if (!plan) throw new ChatStreamError("malformed");
+          yield { type: "report", module: item.module, plan };
+        }
+        else if (item.type === "actions" && isSuperAdminModule(item.module)) {
+          const controls = validateControls(item.module, item.controls);
+          const actions = validateActions(item.module, item.actions, controls);
+          if (!actions.length) throw new ChatStreamError("malformed");
+          yield { type: "actions", module: item.module, actions, controls, explainAfter: item.explainAfter === true };
+        }
+        else if (item.type === "tour" && isSuperAdminModule(item.module) && selectTourSteps(item.module, item.stepIds).length) {
+          yield { type: "tour", module: item.module, stepIds: selectTourSteps(item.module, item.stepIds).map((step) => step.id) };
+        }
         else if (item.type === "context" && isSuperAdminModule(item.module) && ["available", "unavailable", "unsupported"].includes(item.status)
           && typeof item.fetchedAt === "string" && Number.isFinite(Date.parse(item.fetchedAt)) && ["live", "warehouse-snapshot", "configuration"].includes(item.sourceMode)) yield item;
         else if (item.type === "error" && typeof item.message === "string") { yield item; return; }

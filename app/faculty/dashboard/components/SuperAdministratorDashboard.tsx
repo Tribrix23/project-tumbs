@@ -113,7 +113,7 @@ export function SuperAdministratorDashboard({
   const hasInternalScrolling = activeModule === "School Management" || activeModule === "User Management" ||
     activeModule === "Roles and Permissions" || activeModule === "Maintenance and Repairs" ||
     activeModule === "Equipment Borrowing" || activeModule === "Club Event Facilitation" ||
-    activeModule === "OLAP Explorer" || activeModule === "Data Warehouse" || activeModule === "Reports and Exports" ||
+    activeModule === "Data Warehouse" || activeModule === "Reports and Exports" ||
     activeModule === "Audit Logs" || activeModule === "System Settings";
   const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(null);
   const isDesktop = useSyncExternalStore(subscribeToDesktop, isDesktopViewport, serverDesktopSnapshot);
@@ -185,6 +185,7 @@ export function SuperAdministratorDashboard({
                     <button
                       type="button"
                       aria-current={label === activeModule ? "page" : undefined}
+                      data-vin-nav={label}
                       onClick={() => {
                         navigateToModule(label);
                         if (label === "User Management") setAccountDirectory(settings.directory);
@@ -281,7 +282,7 @@ export function SuperAdministratorDashboard({
           </div>
         </main>
       </div>
-      <AdmissionsAssistant key={account} audience="super-admin" activeModule={activeModule} onNavigate={(destination, expectedModule) => {
+      <AdmissionsAssistant key={account} audience="super-admin" activeModule={activeModule} onRevealNavigation={() => setSidebarPreference(true)} onNavigate={(destination, expectedModule) => {
         if (!isSuperAdminModule(destination) || (expectedModule && expectedModule !== activeModule)) return false;
         navigateToModule(destination);
         if (!isDesktop) setSidebarPreference(false);

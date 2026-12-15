@@ -1,6 +1,7 @@
 import { isSuperAdminModule, type SuperAdminModule } from "./super-admin-navigation";
+import type { AdminUIAction } from "./admin-actions";
 
-export type TourStep = { id: string; anchors: string[]; title: string; text: string; topics: string[]; evidence?: string };
+export type TourStep = { id: string; anchors: string[]; title: string; text: string; topics: string[]; evidence?: string; uiAction?: AdminUIAction; executeOnArrival?: boolean; holding?: string; continueLabel?: string };
 const step = (id: string, title: string, text: string, topics: string[] = []): TourStep => ({ id, anchors: [id], title, text, topics });
 
 const tours: Partial<Record<SuperAdminModule, TourStep[]>> = {
@@ -8,7 +9,7 @@ const tours: Partial<Record<SuperAdminModule, TourStep[]>> = {
     step("olap-sources", "Where the data comes from", "These cards identify the connected campus systems. Imported means OLAP is reading the latest saved warehouse snapshot. New source records appear here after a successful ETL import.", ["source", "import", "connection"]),
     { ...step("olap-filters", "Slice and dice the records", "System selects one source: that is a slice. Combine category, status, and dates to narrow several dimensions at once: that is dice. These selections change the analysis, not the original records.", ["filter", "slice", "dice", "category", "status", "date", "system"]), anchors: ["olap-system", "olap-category", "olap-status", "olap-dates"] },
     { ...step("olap-axes", "Choose your comparison", "Rows and Columns decide how records are grouped. For example, Month by Status compares status counts across months. Swap rows and columns rotates the view; it does not change the underlying data.", ["row", "column", "pivot", "swap", "dimension"]), anchors: ["olap-rows", "olap-columns"] },
-    step("olap-measure", "Choose what to measure", "Record count counts records. Club event participant target sums planned participants reported by club events. A target is not actual attendance, and it does not apply to repairs or equipment requests.", ["measure", "count", "participant", "target"]),
+    step("olap-measure", "Choose what to measure", "Record count and percentage shares of the filtered total, each row, or each column work for every system. Percentage totals are recomputed, not summed. Club event participant target is offered only for Club events and measures plans, not attendance. Explain the selected measure and its denominator.", ["measure", "count", "percentage", "share", "participant", "target"]),
     step("olap-run", "Apply your selections", "Run pivot applies the filters, dimensions, and measure you selected. The unapplied-changes message means the results still show the previous query. Reset returns the controls to their defaults.", ["run", "apply", "reset"]),
     step("olap-hierarchy", "Explore detail or step back", "A plus-marked row drills into a more detailed level, such as Month to Day. Roll up and the breadcrumbs return to broader groups. This explores the hierarchy while keeping the selected filters.", ["drill", "roll", "hierarchy", "breadcrumb", "expand"]),
     step("olap-results", "Read the pivot results", "Each cell is the chosen measure for its row and column. Row, column, and grand totals summarize the filtered records. A dash means no applicable measured value. This table summarizes data; it does not prove causes or forecast future results.", ["result", "table", "total", "cell"]),
@@ -19,7 +20,9 @@ const tours: Partial<Record<SuperAdminModule, TourStep[]>> = {
     step("executive-equipment", "Equipment requests", "Explain the equipment request count in the selected reporting period and a relevant next check.", ["metric", "card", "count", "equipment"]),
     step("executive-clubs", "Club events", "Explain the club event count in the selected period, distinguishing future-dated events across all dates.", ["metric", "card", "count", "event"]),
     step("executive-completed", "Repairs completed", "Explain completed repairs by completion date. Do not divide by submission-based request totals to invent a completion rate.", ["metric", "card", "count", "completed"]),
-    step("executive-months", "Explore monthly activity", "The source buttons switch the activity being compared. Bar height represents the recorded count for that month. A rise identifies a pattern to investigate, not a verified explanation of why it happened.", ["month", "trend", "bar", "activity"]),
+    { ...step("executive-months", "Repair activity by month", "Select Repairs and interpret the maintenance monthly counts from the supplied data. Explain the main pattern without inventing its cause.", ["month", "trend", "bar", "activity"]), uiAction: { kind: "click", target: "metric-requests", say: "I’ll select Repairs to explain its monthly activity." }, executeOnArrival: true },
+    { ...step("executive-equipment-chart", "Equipment activity by month", "Select Equipment and interpret its actual monthly counts from monthlyActivity and activity.equipment. Compare months within the reporting period.", ["month", "chart", "equipment"]), uiAction: { kind: "click", target: "metric-equipmentLoans", say: "I’ll select Equipment to explain the recorded borrowing activity." }, executeOnArrival: true },
+    { ...step("executive-club-chart", "Club events by month", "Select Club events and explain its monthly counts from monthlyActivity and activity.clubs. Scheduled events and participant targets are not actual attendance.", ["month", "chart", "club"]), uiAction: { kind: "click", target: "metric-eventAttendance", say: "I’ll select Club events to explain its activity in this reporting period." }, executeOnArrival: true },
     step("executive-breakdown", "Understand the status distribution", "This breakdown groups records by their recorded status. Use counts and percentages to understand the mix, then inspect the operational source for details. A pending count alone does not establish its cause.", ["status", "chart", "distribution"]),
   ],
   "Club Event Facilitation": [
@@ -68,7 +71,30 @@ const fallback: Record<SuperAdminModule, string> = {
   "System Settings": "These preferences apply to this account and browser tab. Set the default start page, display preferences, and sidebar behavior, then save. Refresh restores your current section when one is remembered.",
 };
 
+export function allowsGuidedTour(question: string) {
+  return !/\b(?:(?:don'?t|do not|never)\s+(?:(?:please|ever)\s+)?(?:give|show|start|explain|guide|walk|jump|launch|take)|(?:stop|cancel)\s+(?:it|that|this|the|a|my)?\s*(?:tour|walkthrough|explanation)?|no\s+(?:tour|walkthrough)|(?:text|chat)\s+only|just\s+(?:answer|reply))\b/i.test(question);
+}
+
+function normalizeTourRequest(question: string) {
+  const text = question.trim();
+  const unquoted = (text.startsWith('"') && text.endsWith('"')) || (text.startsWith('“') && text.endsWith('”'))
+    ? text.slice(1, -1).trim() : text;
+  return unquoted.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "")
+    .replace(/^(?:(?:please|kindly)\s+)?(?:(?:can|could|would|will) you\s+)?(?:(?:please|kindly)\s+)?/, "")
+    .replace(/(?:\s+(?:for me|to me|please))+$/, "");
+}
+
+function requestsFullPageWalkthrough(question: string) {
+  const text = normalizeTourRequest(question);
+  return !/\b(?:only|just|instead)\b/.test(text)
+    && /^(?:walk me through|guide me through|give me a tour of) (?:this|the|my|current)(?: current)? (?:dashboard|page|section|screen)(?=$|[.!?,]|\s+(?:and|then)\b)/.test(text);
+}
+
 export function requestsGuidedTour(question: string) {
+  if (!allowsGuidedTour(question)) return false;
+  // An explicit page walkthrough includes its real figures. Do not send it to
+  // ordinary chat merely because the user also asks for numbers or tab demos.
+  if (requestsFullPageWalkthrough(question)) return true;
   // Data interpretation and recommendations must reach Vin's authenticated
   // data reader instead of being intercepted by a generic interface tour.
   if (/\b(?:data|values?|figures?|numbers?|recommend|recommendations?|prescrib\w*|actions?|should we|should i|analy[sz]\w*)\b/i.test(question)) return false;
@@ -81,25 +107,51 @@ export function requestsGuidedTour(question: string) {
 export function planGuidedTour(moduleName: unknown, question: string): TourStep[] {
   if (!isSuperAdminModule(moduleName) || !requestsGuidedTour(question)) return [];
   const available = tours[moduleName] ?? [];
+  if (requestsFullPageWalkthrough(question)) return availableGuidedTour(moduleName);
   const explanation = question.split(/\b(?:and|then)\s+(?=explain|walk me|guide me|show me around)/i).at(-1) ?? question;
-  const normalized = explanation.trim().toLowerCase().replace(/^please\s+/, "").replace(/\s+please[.!?]*$/, "").replace(/[.!?]+$/, "");
+  // Polite wording must not turn a clear page explanation into a chat reply.
+  // Use the same normalization for the client shortcut and server routing.
+  const normalized = normalizeTourRequest(explanation);
   const generic = /^(?:explain (?:it|this(?: (?:page|section|screen))?|the (?:page|section|screen)|these containers)|walk me through(?: (?:it|this(?: (?:page|section))?))?|show me around|give me a tour|start (?:a |the )?(?:tour|walkthrough))$/.test(normalized);
   const relevant = available.filter(({ topics }) => topics.some((topic) => new RegExp(`\\b${topic}\\w*\\b`, "i").test(normalized)));
   if (!generic && !relevant.length) return [];
   return !generic && relevant.length ? relevant : available.length ? available : [step("vin-page", moduleName, fallback[moduleName])];
 }
 
+export function availableGuidedTour(moduleName: unknown): TourStep[] {
+  if (!isSuperAdminModule(moduleName)) return [];
+  return tours[moduleName] ?? [step("vin-page", moduleName, fallback[moduleName])];
+}
+
+// Inferred intent can select existing stops, never invent targets or reorder them.
+export function selectTourSteps(moduleName: unknown, ids: unknown): TourStep[] {
+  const available = availableGuidedTour(moduleName);
+  if (!Array.isArray(ids) || !ids.length || ids.length > available.length || new Set(ids).size !== ids.length
+    || ids.some((id) => typeof id !== "string" || !available.some((step) => step.id === id))) return [];
+  return available.filter((step) => ids.includes(step.id));
+}
+
 export type TourRect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
-export function tourPlacement(target: TourRect, viewport: { width: number; height: number; top: number }, bubbleHeight: number) {
+export function tourPlacement(target: TourRect, viewport: { width: number; height: number; top: number }, bubbleHeight: number, avoid?: TourRect) {
   const gap = 12;
   const width = Math.min(420, Math.max(0, viewport.width - gap * 2));
+  const maxHeight = avoid && viewport.width < width + avoid.width + gap * 3
+    ? Math.max(48, Math.max(avoid.top - viewport.top - gap * 2, viewport.height - avoid.bottom - gap * 2)) : undefined;
+  if (maxHeight !== undefined) bubbleHeight = Math.min(bubbleHeight, maxHeight);
   const top = Math.min(viewport.top + gap, Math.max(gap, viewport.height - bubbleHeight - gap));
   const maxY = Math.max(top, viewport.height - bubbleHeight - gap);
   const below = target.bottom + gap;
   const above = target.top - bubbleHeight - gap;
   const y = below <= maxY ? below : above >= top ? above : maxY;
   const x = Math.max(gap, Math.min(target.right - width, viewport.width - width - gap));
-  return { x, y: Math.max(top, Math.min(y, maxY)), width };
+  if (avoid) {
+    const xs = [x, avoid.right + gap, avoid.left - width - gap].map((value) => Math.max(gap, Math.min(value, viewport.width - width - gap)));
+    const ys = [y, avoid.bottom + gap, avoid.top - bubbleHeight - gap, top, maxY].map((value) => Math.max(top, Math.min(value, maxY)));
+    for (const candidateY of ys) for (const candidateX of xs) {
+      if (candidateX + width + gap <= avoid.left || candidateX >= avoid.right + gap || candidateY + bubbleHeight + gap <= avoid.top || candidateY >= avoid.bottom + gap) return { x: candidateX, y: candidateY, width, maxHeight };
+    }
+  }
+  return { x, y: Math.max(top, Math.min(y, maxY)), width, maxHeight };
 }
 
 export function tourReadingMs(text: string) {

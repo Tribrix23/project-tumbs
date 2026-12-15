@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
 import type { ClubEvent, ClubEventFeed } from "@/lib/club-events";
 
 type Scope = "all" | "upcoming" | "past";
@@ -134,6 +135,7 @@ export function ClubEventFacilitation() {
 
   return (
     <section aria-labelledby="club-events-heading" className="flex h-full min-h-0 flex-col gap-5 [@media(max-height:40rem)]:overflow-y-auto [@media(max-height:40rem)]:overscroll-contain">
+      <VinViewResult loading={!current} error={error} count={feed?.events.length} />
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="club-events-heading" className="font-serif text-2xl font-semibold">Event register</h2>
@@ -172,6 +174,7 @@ export function ClubEventFacilitation() {
           <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium sm:max-w-sm">
             Event name
             <input
+              data-vin-control="search"
               type="search"
               className={control}
               placeholder="Search events"
@@ -184,7 +187,7 @@ export function ClubEventFacilitation() {
           </label>
           <label className="flex basis-full flex-col gap-1.5 text-sm font-medium sm:basis-auto">
             Event date
-            <select className={control} value={scope} onChange={(event) => {
+            <select data-vin-control="scope" className={control} value={scope} onChange={(event) => {
               setScope(event.target.value as Scope);
               setPage(1);
             }}>
@@ -207,7 +210,7 @@ export function ClubEventFacilitation() {
           <>
             {feed.events.length > 0 ? (
               <div
-                role="region"
+                data-vin-scroll="records" role="region"
                 aria-label="Event results"
                 tabIndex={0}
                 className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-color:#8d9eaf_#f4f6f9] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186] [@media(max-height:40rem)]:flex-none [@media(max-height:40rem)]:overflow-visible"
@@ -233,8 +236,8 @@ export function ClubEventFacilitation() {
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {feed.events.length === 0 && <button type="button" className={button} onClick={() => setPage(1)}>First page</button>}
-                  <button type="button" className={button} disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-                  <button type="button" className={button} disabled={page >= lastPage} onClick={() => setPage(page + 1)}>Next</button>
+                  <button data-vin-control="previous" type="button" className={button} disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+                  <button data-vin-control="next" type="button" className={button} disabled={page >= lastPage} onClick={() => setPage(page + 1)}>Next</button>
                 </div>
               </div>
             )}

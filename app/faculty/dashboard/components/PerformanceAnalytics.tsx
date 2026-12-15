@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
+import { AnalyticsChart } from "./AnalyticsChart";
+import { analyticsSnapshot } from "@/lib/analytics-summary";
 import type { ClubAnalytics } from "@/lib/club-events";
 import type { EquipmentAnalytics, EquipmentAnalyticsPeriod } from "@/lib/equipment-borrowing";
 import type { RepairAnalytics, RepairAnalyticsPeriod } from "@/lib/maintenance-repairs";
@@ -23,26 +26,6 @@ const months = new Intl.DateTimeFormat("en-PH", { month: "short", year: "numeric
 const panel = "min-w-0 rounded-xl border border-[#132337]/10 bg-white";
 const control = "h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#132337] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#376186]";
 const refreshButton = `${control} cursor-pointer font-semibold hover:bg-slate-100 disabled:cursor-default disabled:opacity-50`;
-
-function ActivityBreakdown({ items, scale, accent, emptyMessage = "No records match this date range." }: {
-  items: Breakdown[]; scale: number; accent: string; emptyMessage?: string;
-}) {
-  if (!items.length) return <p className="text-sm text-slate-600">{emptyMessage}</p>;
-
-  return (
-    <ul className="space-y-3">
-      {items.map(({ label, count }) => (
-        <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-sm">
-          <span className="font-medium wrap-anywhere">{label}</span>
-          <span className="font-semibold tabular-nums">{numbers.format(count)}</span>
-          <div aria-hidden="true" className="col-span-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
-            <div className={`h-full rounded-full ${accent}`} style={{ width: `${count / scale * 100}%` }} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 function ChartSkeleton() {
   return (
@@ -106,21 +89,28 @@ function AnalyticsMetrics({ metrics, loading }: { metrics: Metric[]; loading: bo
 }
 
 function monthlyBreakdown(entries: { month: string; count: number }[]): Breakdown[] {
-  return entries.map(({ month, count }) => ({
-    label: months.format(new Date(`${month}-01T00:00:00Z`)),
-    count,
-  }));
+  const sorted = [...entries].sort((a, b) => a.month.localeCompare(b.month));
+  if (!sorted.length) return [];
+  const counts = new Map(sorted.map(entry => [entry.month, entry.count]));
+  const cursor = new Date(`${sorted[0].month}-01T00:00:00Z`);
+  const last = new Date(`${sorted[sorted.length - 1].month}-01T00:00:00Z`);
+  const result: Breakdown[] = [];
+  while (cursor <= last) {
+    result.push({ label: months.format(cursor), count: counts.get(cursor.toISOString().slice(0, 7)) ?? 0 });
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  return result;
 }
 
 function AnalyticsCharts({ charts, loading }: { charts: Chart[]; loading: boolean }) {
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-      {charts.map(({ id, title, detail, items, scale, accent = "bg-[#376186]", emptyMessage }) => (
-        <section key={id} aria-labelledby={id} className={`${panel} px-4 py-5 sm:px-6`}>
+    <div className="grid items-start gap-5 xl:grid-cols-2">
+      {charts.map(({ id, title, detail, items, emptyMessage }) => (
+        <section key={id} aria-labelledby={id} className={`${panel} px-4 py-5 sm:px-6 ${id.endsWith("-month") ? "xl:col-span-2" : ""}`}>
           <h3 id={id} className="font-serif text-xl font-semibold">{title}</h3>
           {detail && <p className="mt-1 text-sm text-slate-600">{detail}</p>}
           <div className="mt-4">
-            {loading ? <ChartSkeleton /> : <ActivityBreakdown items={items} scale={scale} accent={accent} emptyMessage={emptyMessage} />}
+            {loading ? <ChartSkeleton /> : <AnalyticsChart title={title} items={items} monthly={id.endsWith("-month")} status={/status|review|priority/.test(id)} emptyMessage={emptyMessage} />}
           </div>
         </section>
       ))}
@@ -149,6 +139,8 @@ function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scop
 
   return (
     <section data-vin-tour="analytics-content" aria-labelledby="performance-content-heading" className="space-y-5">
+      <VinViewResult loading={loading} error={error} count={data?.eventCount} />
+      {data && <span hidden data-vin-analytics-result={JSON.stringify(analyticsSnapshot("clubs", data, scope === "all" ? "All dates" : scope === "upcoming" ? "Today and later" : "Past dates"))} />}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 id="performance-content-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
@@ -159,13 +151,13 @@ function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scop
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Event date
-            <select className={control} value={scope} onChange={(event) => setScope(event.currentTarget.value as Scope)}>
+            <select data-vin-control="scope" className={control} value={scope} onChange={(event) => setScope(event.currentTarget.value as Scope)}>
               <option value="all">All dates</option>
               <option value="upcoming">Today and later</option>
               <option value="past">Past dates</option>
             </select>
           </label>
-          <button type="button" onClick={refresh} disabled={loading} className={refreshButton}>
+          <button data-vin-control="refresh" type="button" onClick={refresh} disabled={loading} className={refreshButton}>
             Refresh analytics
           </button>
         </div>
@@ -176,32 +168,30 @@ function ClubEventAnalytics({ scope, setScope }: { scope: Scope; setScope: (scop
       {loading && <p role="status" className="sr-only">Loading club analytics…</p>}
       {error && <p role="alert" className={`${panel} px-4 py-4 text-sm text-slate-700`}>{error}</p>}
       {!error && (
-        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          <section aria-labelledby="activity-by-month" className={`${panel} px-4 py-5 sm:px-6`}>
+        <div className="grid items-start gap-5 xl:grid-cols-2">
+          <section aria-labelledby="activity-by-month" className={`${panel} px-4 py-5 sm:px-6 xl:col-span-2`}>
             <h3 id="activity-by-month" className="font-serif text-xl font-semibold">Events by month</h3>
             <p className="mb-5 mt-1 text-sm text-slate-600">Grouped by scheduled event date</p>
             {data ? (
               <>
-                <ActivityBreakdown
+                <AnalyticsChart
+                  title="Events by month"
                   items={monthlyActivity}
-                  scale={monthlyActivity.reduce((max, entry) => Math.max(max, entry.count), 1)}
-                  accent="bg-[#376186]"
+                  monthly
                   emptyMessage="No dated events in this range."
                 />
                 {data.undatedCount > 0 && <p className="mt-4 text-xs text-slate-600">Events without a usable date · {numbers.format(data.undatedCount)}</p>}
               </>
             ) : <ChartSkeleton />}
           </section>
-          <div className="grid gap-5">
             <section aria-labelledby="activity-by-review" className={`${panel} px-4 py-5 sm:px-6`}>
               <h3 id="activity-by-review" className="mb-4 font-serif text-xl font-semibold">Review status</h3>
-              {data ? <ActivityBreakdown items={data.reviews} scale={data.eventCount} accent="bg-[#a87823]" /> : <ChartSkeleton />}
+              {data ? <AnalyticsChart title="Review status" items={data.reviews} status /> : <ChartSkeleton />}
             </section>
             <section aria-labelledby="activity-by-category" className={`${panel} px-4 py-5 sm:px-6`}>
               <h3 id="activity-by-category" className="mb-4 font-serif text-xl font-semibold">Event categories</h3>
-              {data ? <ActivityBreakdown items={data.categories} scale={data.eventCount} accent="bg-[#376186]" /> : <ChartSkeleton />}
+              {data ? <AnalyticsChart title="Event categories" items={data.categories} /> : <ChartSkeleton />}
             </section>
-          </div>
         </div>
       )}
     </section>
@@ -230,6 +220,8 @@ function EquipmentBorrowingAnalytics({ period, setPeriod }: {
 
   return (
     <section data-vin-tour="analytics-content" aria-labelledby="equipment-analytics-heading" className="space-y-5">
+      <VinViewResult loading={loading} error={error} count={data?.requestCount} />
+      {data && <span hidden data-vin-analytics-result={JSON.stringify(analyticsSnapshot("equipment", data, period === "all" ? "All dates" : `Last ${period} days`))} />}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h2 id="equipment-analytics-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
           Equipment borrowing activity
@@ -237,13 +229,13 @@ function EquipmentBorrowingAnalytics({ period, setPeriod }: {
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Request submission date
-            <select className={control} value={period} onChange={(event) => setPeriod(event.currentTarget.value as EquipmentAnalyticsPeriod)}>
+            <select data-vin-control="period" className={control} value={period} onChange={(event) => setPeriod(event.currentTarget.value as EquipmentAnalyticsPeriod)}>
               <option value="all">All dates</option>
               <option value="30">Last 30 days</option>
               <option value="90">Last 90 days</option>
             </select>
           </label>
-          <button type="button" onClick={refresh} disabled={loading} className={refreshButton}>
+          <button data-vin-control="refresh" type="button" onClick={refresh} disabled={loading} className={refreshButton}>
             Refresh analytics
           </button>
         </div>
@@ -282,6 +274,8 @@ function RepairAnalyticsView({ period, setPeriod }: {
 
   return (
     <section data-vin-tour="analytics-content" aria-labelledby="repair-analytics-heading" className="space-y-5">
+      <VinViewResult loading={loading} error={error} count={data?.total} />
+      {data && <span hidden data-vin-analytics-result={JSON.stringify(analyticsSnapshot("maintenance", data, period === "all" ? "All dates" : `Last ${period} days`))} />}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h2 id="repair-analytics-heading" className="font-serif text-2xl font-semibold sm:text-3xl">
           Maintenance and repair activity
@@ -289,13 +283,13 @@ function RepairAnalyticsView({ period, setPeriod }: {
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Report submission date
-            <select className={control} value={period} onChange={(event) => setPeriod(event.currentTarget.value as RepairAnalyticsPeriod)}>
+            <select data-vin-control="period" className={control} value={period} onChange={(event) => setPeriod(event.currentTarget.value as RepairAnalyticsPeriod)}>
               <option value="all">All dates</option>
               <option value="30">Last 30 days</option>
               <option value="90">Last 90 days</option>
             </select>
           </label>
-          <button type="button" onClick={refresh} disabled={loading} className={refreshButton}>
+          <button data-vin-control="refresh" type="button" onClick={refresh} disabled={loading} className={refreshButton}>
             Refresh analytics
           </button>
         </div>
@@ -326,6 +320,7 @@ export function PerformanceAnalytics() {
         {sources.map(([value, label]) => (
           <button
             key={value}
+            data-vin-control={`source-${value}`}
             type="button"
             aria-pressed={source === value}
             onClick={() => setSource(value)}

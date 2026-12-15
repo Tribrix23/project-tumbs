@@ -16,7 +16,7 @@ export function createTourSpeech(options: {
   let attempt = 0;
   const state = (value: SpeechState) => { if (!stopped) options.onState(value); };
   const play = async () => {
-    if (!audio || stopped || paused) return;
+    if (!audio || stopped || paused || completed) return;
     const id = ++attempt;
     try { await audio.play(); if (!stopped && !paused && id === attempt) state("playing"); }
     catch (error) { if (!stopped && !paused && id === attempt) state(error instanceof Error && error.name === "NotAllowedError" ? "blocked" : "unavailable"); }

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ExecutiveActivity, ExecutiveOverview, ExecutivePeriod } from "@/lib/executive-overview";
 import { SETTING_CHOICES, type WorkspaceSettings } from "./workspace-settings";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
 
 const seriesOptions = [
   { key: "requests", system: "maintenance", label: "Repairs", unit: "repair requests", statusTitle: "Repair status", color: "#244a70" },
@@ -245,6 +246,7 @@ export function ExecutiveDashboard({ settings }: {
 
   return (
     <div className="space-y-5 sm:space-y-6">
+      <VinViewResult loading={!current} error={error} count={selectedActivity?.count} />
       <section data-vin-tour="executive-period" aria-labelledby="executive-overview" className="flex flex-col gap-5 rounded-xl bg-[#132337] px-5 py-6 text-white sm:px-7 xl:flex-row xl:items-end xl:justify-between">
         <div>
           <h2 id="executive-overview" className="font-serif text-2xl leading-tight font-semibold sm:text-3xl">Campus operations overview</h2>
@@ -256,7 +258,7 @@ export function ExecutiveDashboard({ settings }: {
           <label className="flex min-w-40 flex-col gap-1.5 text-xs font-semibold text-[#e0eaf3]">
             Reporting period
             <span className="relative">
-              <select value={query.period} onChange={(event) => setQuery({ period: event.currentTarget.value as ExecutivePeriod })}
+              <select data-vin-control="period" value={query.period} onChange={(event) => setQuery({ period: event.currentTarget.value as ExecutivePeriod })}
                 className={`h-10 w-full appearance-none rounded-lg border border-white/20 bg-white ps-3 pe-9 text-sm font-normal text-[#132337] forced-colors:appearance-auto forced-colors:pe-3 ${outline}`}>
                 {Object.entries(SETTING_CHOICES.executivePeriod).map(([period, label]) => <option key={period} value={period}>{label}</option>)}
               </select>
@@ -295,7 +297,7 @@ export function ExecutiveDashboard({ settings }: {
           <p className="mt-1 text-sm text-slate-600">Compare activity by month for connected systems.</p>
           <div role="group" aria-label="Activity metric" className="mt-4 inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-[#eef2f6] p-1">
             {seriesOptions.map((option) => (
-              <button key={option.key} type="button" aria-pressed={series?.key === option.key} disabled={!data?.activity[option.system]}
+              <button data-vin-control={`metric-${option.key}`} key={option.key} type="button" aria-pressed={series?.key === option.key} disabled={!data?.activity[option.system]}
                 onClick={() => setMetric(option.key)}
                 className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold disabled:cursor-default disabled:opacity-50 sm:px-3 ${outline} ${series?.key === option.key ? "bg-white text-[#132337] shadow-sm" : "text-slate-600"}`}>
                 {option.label}

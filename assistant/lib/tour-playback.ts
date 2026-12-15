@@ -4,6 +4,20 @@ const browserClock: Clock = {
   schedule: (callback, delay) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); },
 };
 
+// Audio end, the text timer and a manual Next can race. Each displayed visit
+// owns one advancement; callbacks from an older visit cannot advance a new one.
+export function createTourAdvance() {
+  let claimed = false;
+  return {
+    claim(isCurrent: boolean) {
+      if (claimed || !isCurrent) return false;
+      claimed = true;
+      return true;
+    },
+    done: () => claimed,
+  };
+}
+
 // Explicit controls own playback. Hover and focus never stop this clock.
 export function createTourPlayback(duration: number, onTick: (remaining: number) => void, onComplete: () => void, clock: Clock = browserClock) {
   let remaining = Math.max(0, duration);

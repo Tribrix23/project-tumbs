@@ -6,6 +6,8 @@ import { getFacultySession, isSuperAdministrator } from "@/lib/faculty-session";
 import { isOperationDate, type OperationRecord } from "@/lib/operations-data";
 import { REPORTS, type ReportCell, type ReportKind, type ReportPreview } from "@/lib/operations-reports";
 import { loadOperationSources } from "@/lib/operations-sources";
+import { analyticsReportRows } from "@/lib/report-analytics";
+import { analyticsSnapshot, combineAnalyticsSnapshots } from "@/lib/analytics-summary";
 
 const headers = { "Cache-Control": "private, no-store" };
 const previewLimit = 12;
@@ -52,6 +54,20 @@ function monthRows(records: OperationRecord[]): ReportCell[][] {
 }
 
 async function buildReport(kind: ReportKind, scope: string, from: string, to: string, signal: AbortSignal) {
+  if (kind === "summary") {
+    const readers = [
+      ["clubs", () => import("@/app/api/faculty/club-events/route"), "scope=all"],
+      ["equipment", () => import("@/app/api/faculty/equipment-borrowing/route"), "period=all"],
+      ["maintenance", () => import("@/app/api/faculty/maintenance-repairs/route"), "period=all"],
+    ] as const;
+    const snapshots = await Promise.all(readers.map(async ([system, reader, params]) => {
+      const route = await reader();
+      const response = await route.GET(new Request(`https://vin.internal/analytics?view=analytics&${params}`, { signal }));
+      if (!response.ok) throw new Error("An Analytics source is unavailable.");
+      return analyticsSnapshot(system, await response.json());
+    }));
+    return combineAnalyticsSnapshots(snapshots);
+  }
   if (kind === "audit") {
     const activity = await loadAuditActivity(signal);
     const rows = activity.events.filter((event) => (scope === "all" || event.module === scope) &&
@@ -66,7 +82,7 @@ async function buildReport(kind: ReportKind, scope: string, from: string, to: st
 
   const reads = (await loadOperationSources(signal)).filter(({ source }) => scope === "all" || source.system === scope);
   const records = reads.flatMap(({ records }) => records).filter((record) => inRange(record.date, from, to));
-  const rows = kind === "monthly" ? monthRows(records)
+  const rows = kind === "analytics" ? analyticsReportRows(records) : kind === "monthly" ? monthRows(records)
     : records.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") || a.system.localeCompare(b.system) || a.id.localeCompare(b.id))
       .map((record) => [
         CONNECTED_SITES[record.system], record.title, record.group, record.date, record.category, record.status, participantTarget(record),
@@ -101,7 +117,7 @@ export async function GET(request: Request) {
     const to = params.get("to") ?? "";
     const format = params.get("format") ?? "preview";
     const validScope = scope === "all" || (kind === "audit" ? AUDIT_MODULES.some((module) => module === scope) : isConnectedSite(scope));
-    if (!Object.hasOwn(REPORTS, kind) || !validScope || (format !== "preview" && format !== "csv") ||
+    if (!Object.hasOwn(REPORTS, kind) || !validScope || (kind === "summary" && (scope !== "all" || from || to)) || (format !== "preview" && format !== "csv") ||
       (from && !isOperationDate(from)) || (to && !isOperationDate(to)) || (from && to && from > to)) {
       return fail("Check the report type, source, and date range.", 400);
     }

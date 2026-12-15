@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
 import type { EquipmentBorrowingFeed, EquipmentBorrowingView, EquipmentInventoryItem, EquipmentRequest } from "@/lib/equipment-borrowing";
 
 type Result = { key: string; feed: EquipmentBorrowingFeed } | { key: string; error: string };
@@ -106,6 +107,7 @@ export function EquipmentBorrowing() {
 
   return (
     <section aria-labelledby="equipment-register" className="flex h-full min-h-0 flex-col gap-5 [@media(max-height:40rem)]:overflow-y-auto">
+      <VinViewResult loading={!current} error={error} count={feed?.rows.length} />
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
         <h2 id="equipment-register" className="font-serif text-2xl font-semibold">Borrowing register</h2>
         <button type="button" className={button} disabled={!current} onClick={() => setRefresh((value) => value + 1)}>
@@ -132,6 +134,7 @@ export function EquipmentBorrowing() {
             {views.map(([value, label]) => (
               <button
                 key={value}
+                data-vin-control={`view-${value}`}
                 type="button"
                 aria-pressed={view === value}
                 onClick={() => { if (value !== view) { setView(value); setPage(1); } }}
@@ -148,21 +151,21 @@ export function EquipmentBorrowing() {
           }}>
             <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
               Equipment name
-              <input type="search" className={control} value={input} maxLength={100}
+              <input data-vin-control="search" type="search" className={control} value={input} maxLength={100}
                 placeholder="Search equipment" onChange={(event) => {
                   const value = event.currentTarget.value;
                   setInput(value);
                   if (!value) { setSearch(""); setPage(1); }
                 }} />
             </label>
-            <button type="submit" className={button}>Search</button>
+            <button data-vin-control="searchApply" type="submit" className={button}>Search</button>
           </form>
         </div>
 
         {!current && <p role="status" className="px-4 py-6 text-sm text-slate-600 sm:px-5">Loading equipment borrowing records…</p>}
         {error && <p role="alert" className="px-4 py-6 text-sm text-slate-700 sm:px-5">{error}</p>}
         {feed && (feed.rows.length > 0 ? (
-          <div role="region" aria-label={feed.view === "requests" ? "Borrowing request results" : "Equipment inventory results"}
+          <div data-vin-scroll="records" role="region" aria-label={feed.view === "requests" ? "Borrowing request results" : "Equipment inventory results"}
             tabIndex={0} className="min-h-0 overflow-auto [scrollbar-color:#8d9eaf_#f4f6f9] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#376186] [@media(max-height:40rem)]:max-h-[55dvh]">
             <table className="w-full min-w-[42rem] text-left text-sm">
               <caption className="sr-only">{feed.view === "requests" ? "Borrowing requests" : "Equipment inventory"}</caption>
@@ -195,8 +198,8 @@ export function EquipmentBorrowing() {
             </p>
             <div className="flex flex-wrap gap-2">
               {feed.rows.length === 0 && <button type="button" className={button} onClick={() => setPage(1)}>First page</button>}
-              <button type="button" className={button} disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-              <button type="button" className={button} disabled={page >= lastPage} onClick={() => setPage(page + 1)}>Next</button>
+              <button data-vin-control="previous" type="button" className={button} disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+              <button data-vin-control="next" type="button" className={button} disabled={page >= lastPage} onClick={() => setPage(page + 1)}>Next</button>
             </div>
           </div>
         )}

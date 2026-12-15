@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useVinView } from "@/assistant/components/AdminDataProvider";
+import { useCapturedAnalyticsReport, useVinView } from "@/assistant/components/AdminDataProvider";
+import { analyticsSummaryCsv } from "@/lib/analytics-summary";
+import { VinViewResult } from "@/assistant/components/VinViewResult";
 import { AUDIT_ACTIVITY_LIMIT, AUDIT_MODULES } from "@/lib/audit-activity";
 import { CONNECTED_SITES } from "@/lib/connected-site-admins";
 import { REPORTS, type ReportKind, type ReportPreview } from "@/lib/operations-reports";
@@ -23,22 +25,27 @@ function reportUrl(query: ReportQuery, format: "preview" | "csv") {
 }
 
 export function ReportsAndExports() {
-  const [draft, setDraft] = useState(initialQuery);
-  const [query, setQuery] = useState(initialQuery);
+  const analyticsReport = useCapturedAnalyticsReport()?.report;
+  const [draft, setDraft] = useState<ReportQuery>(() => analyticsReport ? { kind: "summary", scope: "all", from: "", to: "" } : initialQuery);
+  const [query, setQuery] = useState<ReportQuery>(() => analyticsReport ? { kind: "summary", scope: "all", from: "", to: "" } : initialQuery);
   const [result, setResult] = useState<Result | null>(null);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
   const downloadRequest = useRef<AbortController | null>(null);
-  const current = result?.query === query ? result : null;
+  const downloadSequence = useRef(0);
+  const [downloadState, setDownloadState] = useState<{ id: number; status: "loading" | "ready" | "error"; query: ReportQuery; rows?: number; partial?: boolean; message?: string } | null>(null);
+  const captured = query.kind === "summary" && query.scope === "all" && !query.from && !query.to ? analyticsReport : null;
+  const current = captured ? { query, data: { rows: captured.rows.slice(0, 12), totalRows: captured.rows.length, sources: captured.sources } } : result?.query === query ? result : null;
   const report = current && "data" in current ? current.data : null;
   const error = current && "error" in current ? current.error : null;
   const active = REPORTS[query.kind];
-  const scopeOptions = draft.kind === "audit" ? AUDIT_MODULES.map((module) => [module, module]) : Object.entries(CONNECTED_SITES);
+  const scopeOptions = draft.kind === "summary" ? [] : draft.kind === "audit" ? AUDIT_MODULES.map((module) => [module, module]) : Object.entries(CONNECTED_SITES);
   const hasSource = report?.sources.some(({ status }) => status === "available" || status === "partial");
   useVinView("Reports and Exports", query, { loaded: !!report, pendingChanges: JSON.stringify(draft) !== JSON.stringify(query) });
 
   useEffect(() => {
     const controller = new AbortController();
+    if (captured) return () => controller.abort();
     async function preview() {
       try {
         const response = await fetch(reportUrl(query, "preview"), { cache: "no-store", signal: controller.signal });
@@ -53,18 +60,30 @@ export function ReportsAndExports() {
     }
     void preview();
     return () => controller.abort();
-  }, [query]);
+  }, [query, captured]);
 
   useEffect(() => () => downloadRequest.current?.abort(), []);
+  useEffect(() => {
+    const cancel = () => {
+      downloadRequest.current?.abort(); downloadRequest.current = null; setExporting(false);
+      setDownloadState(null);
+    };
+    document.addEventListener("vin:cancel-report-download", cancel);
+    return () => document.removeEventListener("vin:cancel-report-download", cancel);
+  }, []);
 
   async function download() {
     if (!report?.totalRows || downloadRequest.current) return;
     const controller = new AbortController();
     downloadRequest.current = controller;
+    const id = ++downloadSequence.current;
+    setDownloadState({ id, status: "loading", query });
     setExporting(true);
     setNotice(null);
     try {
-      const response = await fetch(reportUrl(query, "csv"), { cache: "no-store", signal: controller.signal });
+      const response = captured ? new Response(analyticsSummaryCsv(captured, REPORTS.summary.columns), { headers: {
+        "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="jdjs-three-system-summary.csv"', "X-Report-Rows": String(captured.rows.length), "X-Report-Partial": "0",
+      } }) : await fetch(reportUrl(query, "csv"), { cache: "no-store", signal: controller.signal });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(typeof body?.error === "string" ? body.error : "The CSV could not be downloaded.");
@@ -82,9 +101,11 @@ export function ReportsAndExports() {
       const rows = Number(response.headers.get("x-report-rows") ?? report.totalRows);
       const partial = response.headers.get("x-report-partial") === "1";
       setNotice({ error: false, text: `CSV prepared with ${number.format(rows)} ${rows === 1 ? "row" : "rows"}${partial ? " from the sources that responded" : ""}.` });
+      setDownloadState({ id, status: "ready", query, rows, partial });
     } catch (error) {
       if (!controller.signal.aborted) {
         setNotice({ error: true, text: error instanceof Error ? error.message : "The CSV could not be downloaded." });
+        setDownloadState({ id, status: "error", query, message: error instanceof Error ? error.message : "The CSV could not be downloaded." });
       }
     } finally {
       if (downloadRequest.current === controller) {
@@ -97,6 +118,9 @@ export function ReportsAndExports() {
   return (
     <section aria-labelledby="reports-title"
       className="flex h-full min-h-0 flex-col gap-5 max-md:overflow-y-auto max-md:overscroll-contain [@media(max-height:46rem)]:overflow-y-auto [@media(max-height:46rem)]:overscroll-contain">
+      <VinViewResult loading={!current} error={error} count={hasSource || query.kind === "audit" ? report?.totalRows : null} />
+      {report && <span hidden data-vin-report-result={JSON.stringify({ query, totalRows: report.totalRows })} />}
+      {downloadState && <span hidden data-vin-report-download={JSON.stringify(downloadState)} />}
       <div className="shrink-0">
         <h2 id="reports-title" className="font-serif text-2xl font-semibold sm:text-3xl">Build a report</h2>
         <p className="mt-1 text-sm text-slate-600">Preview live records and download the results as a CSV.</p>
@@ -109,20 +133,21 @@ export function ReportsAndExports() {
           downloadRequest.current = null;
           setExporting(false);
           setNotice(null);
+          setDownloadState(null);
           setQuery({ ...draft });
         }}>
         <label className={`${label} col-span-2 sm:col-span-1`}>
           Report type
-          <select className={control} value={draft.kind} onChange={(event) => {
+          <select data-vin-control="kind" className={control} value={draft.kind} onChange={(event) => {
             const kind = event.currentTarget.value as ReportKind;
-            setDraft((previous) => ({ ...previous, kind, scope: kind === "audit" || previous.kind === "audit" ? "all" : previous.scope }));
+            setDraft((previous) => kind === "summary" ? { kind, scope: "all", from: "", to: "" } : ({ ...previous, kind, scope: kind === "audit" || previous.kind === "audit" ? "all" : previous.scope }));
           }}>
             {Object.entries(REPORTS).map(([id, report]) => <option key={id} value={id}>{report.label}</option>)}
           </select>
         </label>
         <label className={`${label} col-span-2 sm:col-span-1`}>
           {draft.kind === "audit" ? "Module" : "System"}
-          <select className={control} value={draft.scope} onChange={(event) => {
+          <select data-vin-control="scope" className={control} value={draft.scope} onChange={(event) => {
             const scope = event.currentTarget.value;
             setDraft((previous) => ({ ...previous, scope }));
           }}>
@@ -132,24 +157,25 @@ export function ReportsAndExports() {
         </label>
         <label className={label}>
           From
-          <input className={control} type="date" value={draft.from} max={draft.to || undefined} onChange={(event) => {
+          <input data-vin-control="from" disabled={draft.kind === "summary"} className={control} type="date" value={draft.from} max={draft.to || undefined} onChange={(event) => {
             const from = event.currentTarget.value;
             setDraft((previous) => ({ ...previous, from }));
           }} />
         </label>
         <label className={label}>
           To
-          <input className={control} type="date" value={draft.to} min={draft.from || undefined} onChange={(event) => {
+          <input data-vin-control="to" disabled={draft.kind === "summary"} className={control} type="date" value={draft.to} min={draft.from || undefined} onChange={(event) => {
             const to = event.currentTarget.value;
             setDraft((previous) => ({ ...previous, to }));
           }} />
         </label>
-        <button type="submit" className={`${action} col-span-2 justify-self-start border-[#132337] bg-[#132337] text-white hover:bg-[#24425e] lg:col-span-4 xl:col-span-1`}>
+        <button data-vin-control="apply" type="submit" className={`${action} col-span-2 justify-self-start border-[#132337] bg-[#132337] text-white hover:bg-[#24425e] lg:col-span-4 xl:col-span-1`}>
           Preview report
         </button>
         {draft.kind === "audit" && <p className="col-span-full text-xs text-slate-600">
           Audit dates use Philippine Time. Reports cover up to {AUDIT_ACTIVITY_LIMIT} recent entries per activity type.
         </p>}
+        {draft.kind === "summary" && <p className="col-span-full text-xs text-slate-600">All-date readings from all three Analytics tabs. Inventory figures describe current inventory; each reading has its own timestamp.</p>}
       </form>
 
       <div data-vin-tour="report-preview" className={`${panel} flex min-h-0 flex-1 flex-col overflow-hidden max-md:flex-none [@media(max-height:46rem)]:flex-none`}>
@@ -157,8 +183,9 @@ export function ReportsAndExports() {
           <div>
             <h3 id="report-preview" className="font-serif text-xl font-semibold">{active.label}</h3>
             <p className="mt-0.5 text-sm text-slate-600">{active.description}</p>
+            {captured && <p className="mt-1 text-xs text-slate-600">Captured from the three Analytics tabs. Request a new three-system summary to update these readings.</p>}
           </div>
-          <button type="button" disabled={!report?.totalRows || exporting} onClick={() => void download()}
+          <button data-vin-control="download" type="button" disabled={!report?.totalRows || exporting} onClick={() => void download()}
             className={`${action} border-slate-300 bg-white text-[#132337] hover:bg-slate-100`}>
             {exporting ? "Preparing CSV…" : "Download CSV"}
           </button>

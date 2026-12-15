@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 import headerLogo from "@/assistant/logo.png";
 import { AssistantMascot } from "./AssistantMascot";
@@ -12,42 +13,71 @@ import { readChatEvents, ChatStreamError } from "../lib/chat-stream";
 import { replyActions, contextualReplyActions, conversationTicketPhase, extractTicketDraft, type TicketPhase } from "../lib/reply-actions";
 import { MASCOT_TRAVEL_MS, OPENING_FLIGHT_MS, OPENING_SPIN_MS, REPLY_RISE_MS, TOUR_JUMP_MS, tourJumpFrames } from "./assistant-motion";
 import { isSuperAdminModule, requestedAdminNavigation, type SuperAdminModule } from "../lib/super-admin-navigation";
-import { planGuidedTour, type TourStep } from "../lib/guided-tours";
+import { planGuidedTour, selectTourSteps, type TourStep } from "../lib/guided-tours";
 import { narratedTour } from "../lib/tour-narration";
 import { GuidedTour } from "./GuidedTour";
-import { useVinDataView } from "./AdminDataProvider";
+import { useCapturedAnalyticsReport, useVinDataView } from "./AdminDataProvider";
 import type { ChatEvent } from "../lib/chat-stream";
+import { directViewActions, type AdminUIAction } from "../lib/admin-actions";
+import { actionTarget, executeUIAction, readUIControls, readOlapDemoResult, readViewOutcome, waitForUI } from "./admin-ui";
+import { actionUpdatesResults } from "../lib/view-outcome";
+import { olapDemoActions } from "../lib/olap-demo";
+import { loadOlapFocus } from "./olap-focus";
+import { analyticsReportActions, type AnalyticsReportStep } from "../lib/analytics-report-workflow";
+import { analyticsSnapshotText, type CapturedAnalyticsReport } from "../../lib/analytics-summary";
+import { readAnalyticsSnapshot } from "./admin-ui";
+import { reportActions, requestsReport } from "../lib/report-workflow";
+import { readReportDownload, verifyReportResult } from "./admin-ui";
+import { withControlImpact } from "./control-impact";
+import { explainUpdatedPivot, groundOlapExplanation } from "./olap-explanation";
 import "./admissions-assistant.css";
 
 const admissionsSuggestions = ["How do I apply?", "What are the application steps?", "I already have an account"];
 const adminSuggestions = ["Analyze this data and recommend actions", "Open OLAP Explorer", "Explain this section"];
+const subscribePortal = () => () => {};
 type Message = { id: number; role: "user" | "assistant"; text: string; status?: "streaming" | "complete" | "error"; actions?: string[]; truncated?: boolean };
 class AssistantRequestError extends Error {}
 
-export default function AdmissionsAssistant({ audience = "admissions", activeModule, onNavigate }: {
+export default function AdmissionsAssistant({ audience = "admissions", activeModule, onNavigate, onRevealNavigation }: {
   audience?: "admissions" | "super-admin";
   activeModule?: string;
   onNavigate?: (destination: SuperAdminModule, expectedModule?: string) => boolean;
+  onRevealNavigation?: () => void;
 } = {}) {
   const isSuperAdmin = audience === "super-admin";
   const dataView = useVinDataView();
+  const capturedAnalytics = useCapturedAnalyticsReport();
+  const portalHost = useSyncExternalStore<HTMLElement | null>(subscribePortal, () => document.body, () => null);
   const [dataStatus, setDataStatus] = useState<Extract<ChatEvent, { type: "context" }> | null>(null);
   const suggestions = isSuperAdmin ? adminSuggestions : admissionsSuggestions;
   const welcomeTitle = isSuperAdmin ? "Hi, I’m Vin." : "Hello, future JDJS student!";
   const welcomeDescription = isSuperAdmin ? "Ask me to explain this section’s figures, walk through its containers, recommend next checks, or open another section." : "I’m here to help with your application. What would you like to know?";
   const navigate = useRef(onNavigate);
+  const revealNavigation = useRef(onRevealNavigation);
+  const liveDataView = useRef(dataView);
+  const actionRun = useRef<AbortController | null>(null);
+  const actionWait = useRef<((completed: boolean) => void) | null>(null);
+  const applyingAction = useRef(false);
+  useEffect(() => { liveDataView.current = dataView; revealNavigation.current = onRevealNavigation; }, [dataView, onRevealNavigation]);
   const [navigationNotice, setNavigationNotice] = useState<string | null>(null);
   useEffect(() => { navigate.current = onNavigate; }, [onNavigate]);
   const [tour, setTour] = useState<{ moduleName: SuperAdminModule; steps: TourStep[] } | null>(null);
   const activeTour = tour?.moduleName === activeModule ? tour : null;
   const [tourRevision, setTourRevision] = useState(0);
-  const [tourStep, setTourStep] = useState("");
+  const [tourStep, updateTourStep] = useState("");
+  const currentTourStep = useRef("");
+  const setTourStep = useCallback((id: string) => {
+    currentTourStep.current = id;
+    updateTourStep(id);
+  }, []);
   const [tourLoading, setTourLoading] = useState(false);
   const tourPreparation = useRef<AbortController | null>(null);
   const preparationModule = useRef<SuperAdminModule | null>(null);
   const narrationView = useRef<string | null>(null);
   const viewKey = dataView ? JSON.stringify({ module: dataView.module, filters: dataView.filters, pendingChanges: !!dataView.pendingChanges }) : null;
   const currentModule = useRef(activeModule);
+  const currentViewKey = useRef(viewKey);
+  useEffect(() => { currentViewKey.current = viewKey; }, [viewKey]);
   useEffect(() => {
     currentModule.current = activeModule;
     if (preparationModule.current !== activeModule) tourPreparation.current?.abort();
@@ -101,7 +131,7 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
   const panelId = useId(), titleId = useId(), inputId = useId(), suggestionsId = useId();
 
   useEffect(() => {
-    if (!narrationView.current || narrationView.current === viewKey) return;
+    if (applyingAction.current || !narrationView.current || narrationView.current === viewKey) return;
     narrationView.current = null;
     tourPreparation.current?.abort();
     queueMicrotask(() => {
@@ -111,37 +141,156 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
     });
   }, [viewKey]);
 
-  const finishTour = useCallback((completed: boolean) => {
+  const finishTour = useCallback((completed: boolean, stepId?: string) => {
+    if (stepId && stepId !== currentTourStep.current) return;
+    if (actionWait.current) {
+      const finish = actionWait.current; actionWait.current = null; finish(completed); return;
+    }
+    if (actionRun.current) { if (!completed) actionRun.current.abort(); return; }
+    if (!currentTourStep.current) return;
+    currentTourStep.current = "";
+    tourPreparation.current?.abort();
     narrationView.current = null;
     setTour(null); setOpen(true); setInstant(false); setMascotTarget("composer"); setShowSuggestions(false);
     const id = ++sequence.current;
     setMessages((previous) => [...previous, { id, role: "assistant", status: "complete", text: completed
-      ? "That’s the end of this walkthrough. Ask about any figure, pattern, or suggested next check for more detail."
+      ? `Finished exploring ${currentModule.current ?? "this section"}. You’re back in chat.`
       : "Walkthrough stopped. We can continue here in chat." }]);
     setPresentedReplies((previous) => new Set([...previous, id]));
   }, []);
 
+  const applyWalkthroughAction = useCallback(async (action: AdminUIAction, signal: AbortSignal) => {
+    const moduleName = currentModule.current;
+    if (!isSuperAdminModule(moduleName)) throw new Error("Open a Super Admin section first.");
+    applyingAction.current = true;
+    try {
+      await withControlImpact(action.kind === "scroll" ? null : pose.current, signal, window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        () => executeUIAction(moduleName, action, signal), (animation) => { hop.current?.cancel(); hop.current = animation; });
+      narrationView.current = currentViewKey.current;
+      if (readViewOutcome(moduleName)?.state === "empty") return "There are no records in this updated view for the selected source, period or filters. There is no data here to drill into. Choose a broader view when you want to continue.";
+    } catch (error) { if (!signal.aborted) setRequestError(error instanceof Error ? error.message : "That view could not be updated."); throw error; }
+    finally { applyingAction.current = false; }
+  }, []);
+
+  async function performActions(moduleName: SuperAdminModule, actions: AdminUIAction[] | ((signal: AbortSignal) => AsyncIterable<AnalyticsReportStep>), explainAfter: boolean | (() => boolean), summary?: () => string, explanation = "explain this", explanationStepIds?: string[], explanationFallback?: () => string, preparedExplanation?: () => TourStep) {
+    if (actionRun.current || currentModule.current !== moduleName) throw new Error("The view changed. Please ask again.");
+    const controller = new AbortController(); actionRun.current = controller;
+    let continueTour = false;
+    let stoppedOnEmpty = false;
+    let explainedResults = false;
+    narrationView.current = null;
+    const summaries: string[] = [];
+    const interrupt = (event: Event) => {
+      if (event.isTrusted && event.target instanceof Element && !event.target.closest(".vin-tour-guide,.jdjs-assistant-widget")) {
+        controller.abort(); actionWait.current?.(false); actionWait.current = null;
+      }
+    };
+    document.addEventListener("pointerdown", interrupt, true); document.addEventListener("keydown", interrupt, true); document.addEventListener("wheel", interrupt, { capture: true, passive: true });
+    try {
+      let index = 0;
+      for await (const action of typeof actions === "function" ? actions(controller.signal) : actions) {
+        if (controller.signal.aborted || currentModule.current !== moduleName) throw new Error("Action stopped because the view changed.");
+        if (action.kind === "read-analytics") {
+          if (moduleName !== "Performance Analytics") throw new Error("Analytics reading requires its source tab to be open.");
+          const snapshot = readAnalyticsSnapshot(action.source);
+          const step: TourStep = { id: `read-${action.source}-${index}`, anchors: ["analytics-content"], title: "Reading this system’s analytics", text: analyticsSnapshotText(snapshot), evidence: `Read from this tab at ${new Date(snapshot.readAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })} PHT`, topics: [] };
+          const finished = new Promise<boolean>(resolve => { actionWait.current = resolve; });
+          setTourStep(step.id); setTour({ moduleName, steps: [step] }); setOpen(false);
+          if (!await finished || controller.signal.aborted) throw new Error("The three-system summary was stopped. No incomplete summary was downloaded.");
+          index++; continue;
+        }
+        if (action.kind === "navigate") {
+          revealNavigation.current?.();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        const target = actionTarget(moduleName, action);
+        if (!target || target.matches(":disabled") || target.closest("[inert]")) throw new Error("That control is unavailable in the current view.");
+        const label = action.kind === "navigate" ? action.target : readUIControls(moduleName).find((control) => control.id === action.target)?.label ?? action.target;
+        const finished = new Promise<boolean>((resolve) => { actionWait.current = resolve; });
+        const step: TourStep = { id: `action-${index}-${action.target}`, anchors: [], title: label, text: action.say, topics: [], uiAction: action };
+        setTourStep(step.id); setTour({ moduleName, steps: [step] }); setOpen(false); setInstant(false);
+        const proceed = await finished;
+        if (!proceed || controller.signal.aborted) throw new Error("Action stopped. Your completed view changes were kept.");
+        const heldStep = { ...step, holding: explainAfter ? "Preparing the next explanation…" : "Updating this view…" };
+        setTour({ moduleName, steps: [heldStep] });
+        // Contact and the real UI operation share the same animation beat.
+        await withControlImpact(action.kind === "scroll" ? null : pose.current, controller.signal, window.matchMedia("(prefers-reduced-motion: reduce)").matches, async () => {
+          if (action.kind === "navigate") {
+            if (!isSuperAdminModule(action.target) || !navigate.current?.(action.target, moduleName)) throw new Error("The destination could not be opened.");
+            setTour({ moduleName: action.target, steps: [heldStep] });
+            await waitForUI(action.target, controller.signal);
+            moduleName = action.target;
+          } else await executeUIAction(moduleName, action, controller.signal);
+        }, (animation) => { hop.current?.cancel(); hop.current = animation; });
+        const option = readUIControls(moduleName).find((control) => control.id === action.target)?.options?.find((option) => option.value === action.value)?.label;
+        summaries.push(action.kind === "navigate" ? `Opened ${action.target}.` : action.kind === "select" ? `${label}: ${option ?? action.value}.` : action.kind === "scroll" ? `Scrolled ${action.value}.` : action.kind === "input" ? `Updated ${label}.` : `Selected ${label}.`);
+        if (moduleName === "OLAP Explorer" && action.kind !== "navigate" && actionUpdatesResults(moduleName, action)) {
+          setTour({ moduleName, steps: [{ ...heldStep, holding: "Reading the updated pivot and preparing its explanation…" }] });
+          await explainUpdatedPivot({ view: liveDataView.current, readResult: readOlapDemoResult, signal: controller.signal,
+            present: async (step) => {
+              if (currentModule.current !== moduleName) throw new Error("The view changed before its results could be explained.");
+              const resultStep = { ...step, id: `${step.id}-after-${index}`, continueLabel: "Continue" };
+              const explained = new Promise<boolean>((resolve) => { actionWait.current = resolve; });
+              setTourStep(resultStep.id); setTour({ moduleName, steps: [resultStep] });
+              return explained;
+            } });
+          explainedResults = true;
+        }
+        index++;
+        if (Array.isArray(actions) && actionUpdatesResults(moduleName, action)) {
+          const resultModule = action.kind === "navigate" && isSuperAdminModule(action.target) ? action.target : moduleName;
+          if (readViewOutcome(resultModule)?.state === "empty") {
+            stoppedOnEmpty = true;
+            summaries.push("The updated view has no matching records. I stopped the remaining actions instead of continuing through empty results.");
+            break;
+          }
+        }
+      }
+      const id = ++sequence.current;
+      setMessages((previous) => [...previous, { id, role: "assistant", status: "complete", text: summary?.() ?? summaries.join(" ") }]);
+      setPresentedReplies((previous) => new Set([...previous, id]));
+      continueTour = (typeof explainAfter === "function" ? explainAfter() : explainAfter) && !explainedResults && !stoppedOnEmpty && !controller.signal.aborted;
+    } catch (error) {
+      throw new AssistantRequestError(error instanceof Error ? error.message : "The view action could not finish.");
+    } finally {
+      actionWait.current = null; if (actionRun.current === controller) actionRun.current = null;
+      document.removeEventListener("pointerdown", interrupt, true); document.removeEventListener("keydown", interrupt, true); document.removeEventListener("wheel", interrupt, true);
+      if (mounted.current) {
+        if (!continueTour) { setTour(null); setOpen(true); }
+        setShowSuggestions(false);
+      }
+    }
+    if (continueTour && mounted.current && preparedExplanation) {
+      const step = preparedExplanation(); setTourStep(step.id); setTour({ moduleName, steps: [step] }); setOpen(false); return;
+    }
+    if (continueTour && mounted.current && !beginTour(currentModule.current, explanation, true, explanationStepIds, explanationFallback?.())) {
+      setTour(null); setOpen(true); setRequestError("The page opened, but its walkthrough could not start. Please ask again.");
+    }
+  }
+
   useEffect(() => {
-    if (!tour || tour.moduleName === activeModule) return;
+    if (actionRun.current || !tour || tour.moduleName === activeModule) return;
     const frame = requestAnimationFrame(() => setTour(null));
     return () => cancelAnimationFrame(frame);
   }, [activeModule, tour]);
 
-  function beginTour(moduleName: unknown, question: string) {
+  function beginTour(moduleName: unknown, question: string, keepGuide = false, stepIds?: string[], fallbackText?: string) {
     if (!isSuperAdmin || !isSuperAdminModule(moduleName)) return false;
-    const steps = planGuidedTour(moduleName, question);
+    const steps = stepIds ? selectTourSteps(moduleName, stepIds) : planGuidedTour(moduleName, question);
     if (!steps.length) return false;
     tourPreparation.current?.abort();
     const controller = new AbortController();
     preparationModule.current = moduleName;
-    narrationView.current = dataView?.module === moduleName ? viewKey : null;
+    const registeredView = liveDataView.current;
+    narrationView.current = registeredView?.module === moduleName ? currentViewKey.current : null;
     tourPreparation.current = controller;
-    hoverGreeting.stop(); setDataStatus(null); setTour(null); setTourLoading(true);
-    setOpen(true); setShowSuggestions(false); setInstant(false); setRequestError(null); setNavigationNotice(null);
+    hoverGreeting.stop(); setDataStatus(null); setTourLoading(true);
+    if (!keepGuide) { setTour(null); setOpen(true); }
+    setShowSuggestions(false); setInstant(false); setRequestError(null); setNavigationNotice(null);
     void (async () => {
       try {
         const response = await fetch("/api/faculty/assistant", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ module: moduleName, tour: true, view: dataView?.module === moduleName ? dataView : null,
+          body: JSON.stringify({ module: moduleName, tour: true, ...(stepIds ? { tourStepIds: stepIds } : {}), view: registeredView?.module === moduleName ? registeredView : null,
             messages: [{ role: "user", content: question }] }), signal: controller.signal });
         if (!response.ok || !response.body) throw new Error("Walkthrough unavailable");
         let answer = "", completed = false;
@@ -156,12 +305,20 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
         const evidence = context.status === "available"
           ? `${context.sourceMode === "warehouse-snapshot" ? "Warehouse snapshot" : "Server data"} read at ${new Date(context.fetchedAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })} PHT`
           : "Current figures unavailable; this stop explains controls only.";
-        const prepared = narratedTour(steps, answer, evidence);
+        const prepared = narratedTour(steps, answer, evidence).map((step) => moduleName === "OLAP Explorer" && step.id === "olap-results" ? groundOlapExplanation(step, readOlapDemoResult()) : step);
         if (controller.signal.aborted || !mounted.current || currentModule.current !== moduleName) return;
         setDataStatus(context); setTourStep(prepared[0].id); setTour({ moduleName, steps: prepared }); setOpen(false);
       } catch {
         if (tourPreparation.current === controller) narrationView.current = null;
-        if (!controller.signal.aborted && mounted.current) setRequestError("Vin could not prepare the data walkthrough. Please try “explain it” again.");
+        if (!controller.signal.aborted && mounted.current) {
+          if (fallbackText && currentModule.current === moduleName) {
+            narrationView.current = currentViewKey.current;
+            const prepared = steps.map(step => ({ ...step, text: fallbackText, evidence: "Verified report preview and download response. AI narration was unavailable." }));
+            setTourStep(prepared[0].id); setTour({ moduleName, steps: prepared }); setOpen(false); return;
+          }
+          setTour(null); setOpen(true);
+          setRequestError("Vin could not prepare the data walkthrough. Please try “explain it” again.");
+        }
       } finally {
         if (tourPreparation.current === controller) { tourPreparation.current = null; if (mounted.current) setTourLoading(false); }
       }
@@ -195,7 +352,8 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
     const opening = open && !wasOpen.current;
     wasOpen.current = open;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const tourKey = activeTour ? `${activeTour.moduleName}:${tourStep}` : null;
+    // A held navigation step belongs to the new page without a second takeoff.
+    const tourKey = activeTour ? tourStep : null;
     const newTourStep = !!tourKey && tourKey !== lastTourHop.current;
     if (newTourStep) tourTravelUntil.current = performance.now() + TOUR_JUMP_MS;
     const duration = motion.matches || instant ? 0 : activeTour ? Math.max(0, tourTravelUntil.current - performance.now()) : opening ? OPENING_FLIGHT_MS : MASCOT_TRAVEL_MS;
@@ -341,7 +499,7 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
   useEffect(() => {
     const timers = revealTimers.current;
     mounted.current = true;
-    return () => { mounted.current = false; request.current?.abort(); tourPreparation.current?.abort(); if (scrollTimer.current) clearTimeout(scrollTimer.current); timers.forEach(clearTimeout); timers.clear(); };
+    return () => { mounted.current = false; request.current?.abort(); tourPreparation.current?.abort(); actionRun.current?.abort(); actionWait.current?.(false); if (scrollTimer.current) clearTimeout(scrollTimer.current); timers.forEach(clearTimeout); timers.clear(); };
   }, []);
 
   const close = (event?: MouseEvent<HTMLButtonElement>) => {
@@ -350,9 +508,10 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
   };
   const send = async (question: string) => {
     const text = question.trim().slice(0, 600);
-    if (!text || pending || request.current || tourPreparation.current) return;
+    if (!text || pending || request.current || tourPreparation.current || actionRun.current) return;
     const destination = isSuperAdmin ? requestedAdminNavigation([{ role: "user", content: text }]) : null;
-    if ((!destination || destination === activeModule) && beginTour(activeModule, text)) {
+    const requestsControlAction = isSuperAdmin && directViewActions(activeModule, text, readUIControls(activeModule)).length > 0;
+    if (!requestsReport(text) && !requestsControlAction && (!destination || destination === activeModule) && beginTour(activeModule, text)) {
       const userId = ++sequence.current, replyId = ++sequence.current;
       setMessages((previous) => [...previous, { id: userId, role: "user", text }, {
         id: replyId, role: "assistant", status: "complete", text: "I’ll read this section’s data and prepare a separate explanation for each stop, including the available figures and what they mean.",
@@ -365,6 +524,7 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
     const userId = ++sequence.current, replyId = ++sequence.current;
     const controller = new AbortController();
     const moduleAtRequest = activeModule;
+    const viewAtRequest = dataView?.module === activeModule ? viewKey : null;
     request.current = controller;
     followLatest.current = true;
     const conversation: Array<{ role: "user" | "assistant"; content: string }> = [...messages.filter((message) => message.text.trim() && message.status !== "error").slice(-9).map((message) => ({ role: message.role, content: message.text.slice(0, 1800) })), { role: "user", content: text }];
@@ -373,8 +533,13 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
     setMessages((previous) => [...previous.map(message => ({ ...message, actions: [] })), { id: userId, role: "user", text }]);
     setDraft(""); if (!isMobile) input.current?.focus({ preventScroll: true });
     let started = false, answer = "";
+    let inferredTour: { moduleName: SuperAdminModule; steps: TourStep[] } | null = null;
+    let readContext: Extract<ChatEvent, { type: "context" }> | null = null;
+    let requestedActions: Extract<ChatEvent, { type: "actions" }> | null = null;
+    let requestedDemo = false;
+    let requestedReport: Extract<ChatEvent, { type: "report" }> | null = null;
     try {
-      const response = await fetch(isSuperAdmin ? "/api/faculty/assistant" : "/api/assistant/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: conversation, ticketPhase: nextTicketPhase, ...(isSuperAdmin ? { module: activeModule, view: dataView?.module === activeModule ? dataView : null } : {}) }), signal: controller.signal });
+      const response = await fetch(isSuperAdmin ? "/api/faculty/assistant" : "/api/assistant/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: conversation, ticketPhase: nextTicketPhase, ...(isSuperAdmin ? { module: activeModule, controls: readUIControls(activeModule), tourMode: "auto", view: dataView?.module === activeModule ? dataView : null } : {}) }), signal: controller.signal });
       if (!response.ok) {
         const problem = await response.json().catch(() => ({}));
         throw new AssistantRequestError(typeof problem.error === "string" ? problem.error : "The assistant could not connect. Please try again.");
@@ -383,24 +548,99 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
       for await (const event of readChatEvents(response.body)) {
         if (!mounted.current) return;
         if (event.type === "error") throw new AssistantRequestError(event.message);
-        if (event.type === "context") { setDataStatus(event); continue; }
+        if (event.type === "demo") {
+          if (!isSuperAdmin || event.module !== moduleAtRequest || answer) throw new Error("Unexpected demo request");
+          requestedDemo = true; continue;
+        }
+        if (event.type === "report") {
+          if (!isSuperAdmin || event.module !== moduleAtRequest || answer) throw new Error("Unexpected report request");
+          requestedReport = event; continue;
+        }
+        if (event.type === "actions") {
+          if (!isSuperAdmin || event.module !== moduleAtRequest || answer) throw new Error("Unexpected action plan");
+          requestedActions = event; continue;
+        }
+        if (event.type === "tour") {
+          if (!isSuperAdmin || event.module !== moduleAtRequest || answer) throw new Error("Unexpected walkthrough");
+          inferredTour = { moduleName: event.module, steps: selectTourSteps(event.module, event.stepIds) };
+          setTourLoading(true);
+          continue;
+        }
+        if (event.type === "context") { readContext = event; setDataStatus(event); continue; }
         if (event.type === "done") {
+          if (requestedReport) {
+            if (event.truncated || controller.signal.aborted || currentModule.current !== moduleAtRequest || (viewAtRequest && currentViewKey.current !== viewAtRequest)) throw new AssistantRequestError("The view changed. Please ask again.");
+            const { module: sourceModule } = requestedReport;
+            const visitThreeTabs = requestedReport.plan.kind === "summary" || (requestedReport.plan.kind === "analytics" && requestedReport.plan.scope === "all" && !requestedReport.plan.from && !requestedReport.plan.to);
+            const plan = visitThreeTabs ? { ...requestedReport.plan, kind: "summary" as const } : requestedReport.plan;
+            let combined: CapturedAnalyticsReport | null = null;
+            let reportRows = 0;
+            const selectedAnalyticsSource = liveDataView.current?.module === "Performance Analytics" ? liveDataView.current.filters.source : undefined;
+            const startingSource = selectedAnalyticsSource === "equipment" || selectedAnalyticsSource === "maintenance" ? selectedAnalyticsSource : "clubs";
+            await performActions(sourceModule, () => visitThreeTabs ? analyticsReportActions(sourceModule, readUIControls, readAnalyticsSnapshot,
+              report => { if (!capturedAnalytics) throw new Error("The summary store is unavailable."); combined = report; capturedAnalytics.captureReport(report); },
+              () => verifyReportResult(plan), rows => { reportRows = rows; }, startingSource) : reportActions(plan, sourceModule,
+              () => readUIControls("Reports and Exports"), () => verifyReportResult(plan), (rows) => { reportRows = rows; }), true,
+              () => {
+                if (!reportRows) return "The report preview has no matching rows for these filters. No CSV was downloaded. I’ll explain the empty result.";
+                const download = readReportDownload();
+                return `Prepared the filtered CSV with ${download?.rows ?? reportRows} rows and sent it to your browser’s downloads${download?.partial ? " using the sources that responded; some coverage is unavailable" : ""}. I’ll explain the preview and its selected source and dates next.${combined ? `\n\n${combined.text}` : ""}`;
+              },
+              "Explain the preview results and actual numbers, selected system and date range, any missing source coverage, and whether there are zero matches. Do not repeat instructions or make claims about a file on disk.",
+              ["report-preview"], () => {
+                const source = plan.scope === "all" ? plan.kind === "audit" ? "all available modules" : "all three connected systems" : plan.scope;
+                const format = plan.kind === "analytics" ? "analytics breakdown" : plan.kind === "monthly" ? "monthly summary" : plan.kind === "audit" ? "audit activity" : "individual record";
+                return `${reportRows ? `The ${format} preview contains ${reportRows} rows for ${source}.` : `No rows match this ${format} for ${source}; no CSV was downloaded.`} The date range is ${plan.from || "all earlier dates"} through ${plan.to || "all later dates"}. ${reportRows ? "The CSV response was received and sent to your browser. The preview may show only its first 12 rows." : "Broaden the date range or choose another source to try again."} ${plan.kind === "analytics" ? "Totals, status, category and month are separate breakdowns of the same records; do not add those sections together." : ""} Check the coverage badges for sources that could not respond.`;
+              }, visitThreeTabs ? () => ({ id: "three-system-summary", anchors: ["report-preview"], title: "Combined summary of the three systems", text: combined?.text ?? "The combined summary is unavailable.", topics: [], evidence: "Built from the readings captured on each Analytics tab; read times are included in the CSV." }) : undefined);
+            answer = "Report workflow completed."; break;
+          }
+          if (requestedDemo) {
+            if (controller.signal.aborted || event.truncated || currentModule.current !== "OLAP Explorer") throw new AssistantRequestError("The view changed. Please ask again.");
+            const checks: string[] = [];
+            const assessment = await loadOlapFocus(text, readUIControls("OLAP Explorer"), controller.signal);
+            if (currentModule.current !== "OLAP Explorer" || controller.signal.aborted) throw new AssistantRequestError("The view changed. Please ask again.");
+            checks.push(`Compared ${assessment.sourceMode}: ${assessment.comparison}.`);
+            await performActions("OLAP Explorer", (signal) => olapDemoActions(() => readUIControls("OLAP Explorer"), readOlapDemoResult, signal, (note) => checks.push(note), assessment.focus), () => readOlapDemoResult().records > 0,
+              () => `OLAP view demo finished using warehouse results. ${checks.join(" ")} This checks these view interactions, not the entire system.`, "explain the results");
+            answer = "OLAP demonstration completed."; break;
+          }
+          if (requestedActions) {
+            if (event.truncated || controller.signal.aborted || (viewAtRequest && currentViewKey.current !== viewAtRequest)) throw new AssistantRequestError("The view changed. Please ask again.");
+            await performActions(requestedActions.module, requestedActions.actions, requestedActions.explainAfter);
+            answer = "View actions completed.";
+            break;
+          }
+          if (inferredTour) {
+            if (event.truncated || !readContext || controller.signal.aborted) throw new Error("Incomplete walkthrough");
+            if (currentModule.current !== moduleAtRequest || (viewAtRequest && currentViewKey.current !== viewAtRequest)) {
+              setNavigationNotice("The page changed while I was preparing the walkthrough. Ask again for the current view.");
+              break;
+            }
+            const evidence = readContext.status === "available"
+              ? `${readContext.sourceMode === "warehouse-snapshot" ? "Warehouse snapshot" : "Server data"} read at ${new Date(readContext.fetchedAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })} PHT`
+              : "Current figures unavailable; this stop explains controls only.";
+            const steps = narratedTour(inferredTour.steps, answer, evidence).map((step) => inferredTour?.moduleName === "OLAP Explorer" && step.id === "olap-results" ? groundOlapExplanation(step, readOlapDemoResult()) : step);
+            const narratedModule = inferredTour.moduleName;
+            narrationView.current = viewAtRequest;
+            hoverGreeting.stop(); setTourStep(steps[0].id); setTour({ moduleName: inferredTour.moduleName, steps });
+            setOpen(false); setInstant(false);
+            setMessages((previous) => [...previous, { id: replyId, role: "assistant", status: "complete", text: `I’ll walk through ${narratedModule}, explaining the relevant containers and their available figures.` }]);
+            setPresentedReplies((previous) => new Set([...previous, replyId]));
+            break;
+          }
           const actions = isSuperAdmin ? [] : contextualReplyActions(event.actions, answer, conversation, nextTicketPhase, event.truncated);
           setMessages((previous) => previous.map((message) => message.id === replyId ? { ...message, actions, truncated: !!event.truncated } : message));
           if (actions.includes("proceed_send_ticket")) setTicketPhase("collecting");
           if (event.truncated) setRequestError("The reply reached its length limit. You can ask me to continue.");
           if (isSuperAdmin && !controller.signal.aborted && !event.truncated && isSuperAdminModule(event.navigation) && navigate.current) {
-            const changed = navigate.current(event.navigation, moduleAtRequest);
-            setNavigationNotice(changed ? `Opened ${event.navigation}.` : "You changed sections while I was replying, so I kept your current section.");
-            if (changed) {
-              const touring = beginTour(event.navigation, text);
-              if (!touring && isMobile) close();
-            }
+            if (!isSuperAdminModule(moduleAtRequest)) throw new AssistantRequestError("The section changed. Please ask again.");
+            await performActions(moduleAtRequest, [{ kind: "navigate", target: event.navigation, say: `I’ll open ${event.navigation} from the sidebar so we can work with that section.` }], planGuidedTour(event.navigation, text).length > 0);
           }
           break;
         }
         answer += event.text;
         if (answer.length > 24000) throw new Error("Response too long");
+        if (inferredTour) continue;
         if (!started) {
           started = true;
           setStreamingId(replyId);
@@ -416,7 +656,7 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
       if (started) setMessages((previous) => previous.map((message) => message.id === replyId ? { ...message, actions: [], truncated: true, status: stopped ? "complete" : "error" } : message));
     } finally {
       if (request.current === controller) request.current = null;
-      if (mounted.current) { setPending(false); setStreamingId(null); }
+      if (mounted.current) { setPending(false); setStreamingId(null); setTourLoading(false); }
     }
   };
   const sendTicket = async (sourceMessageId: number, draftText: string) => {
@@ -468,7 +708,7 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
     {showSuggestions ? <div ref={speech} className="jdjs-assistant-speech" id={suggestionsId}><p>Where shall we start?</p><div className="jdjs-assistant-suggestions">{suggestions.map((question) => <button key={question} type="button" disabled={pending} onClick={() => void send(question)}>{question}<span aria-hidden="true">↗</span></button>)}</div></div> : <p className="jdjs-assistant-dock-note">{pending ? "Your JDJS assistant" : "Ask me about JDJS"}</p>}
   </div>;
 
-  return (
+  return portalHost ? createPortal(
     <aside ref={widget} className="jdjs-assistant-widget" data-open={open} data-touring={!!activeTour} data-expanded={expanded} data-instant={instant} data-mascot-target={mascotTarget} aria-label={isSuperAdmin ? "Vin Super Admin help" : "Admissions help"}>
       <section ref={panel} className="jdjs-assistant-panel" id={panelId} role="dialog" aria-modal={isMobile && open} aria-labelledby={titleId} aria-hidden={!open} inert={!open}>
         <header className="jdjs-assistant-header">
@@ -498,8 +738,8 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
               </div>
             </div>)}
           </div>
-          {pending && streamingId === null && <p className="jdjs-assistant-pending" role="status">Thinking about your question…</p>}
-          {tourLoading && <p className="jdjs-assistant-pending" role="status">Reading the data and preparing each walkthrough stop… <button type="button" onClick={() => tourPreparation.current?.abort()}>Cancel</button></p>}
+          {pending && streamingId === null && !tourLoading && <p className="jdjs-assistant-pending" role="status">Thinking about your question…</p>}
+          {tourLoading && <p className="jdjs-assistant-pending" role="status">Reading the data and preparing each walkthrough stop… <button type="button" onClick={() => { tourPreparation.current?.abort(); request.current?.abort(); }}>Cancel</button></p>}
           {requestError && <p className="jdjs-assistant-error" role="alert">{requestError}</p>}
           {navigationNotice && <p className="jdjs-assistant-pending" role="status">{navigationNotice}</p>}
           {isSuperAdmin && dataStatus && <p className="jdjs-assistant-pending" role="status">{dataStatus.status === "available"
@@ -515,11 +755,11 @@ export default function AdmissionsAssistant({ audience = "admissions", activeMod
           </form>
         </div>
       </section>
-      {activeTour && <GuidedTour moduleName={activeTour.moduleName} steps={activeTour.steps} dockRef={tourDock} onDockMoved={refreshTourDock} onStep={setTourStep} onFinish={finishTour} />}
+      {activeTour && <GuidedTour moduleName={activeTour.moduleName} steps={activeTour.steps} dockRef={tourDock} onDockMoved={refreshTourDock} onStep={setTourStep} onFinish={finishTour} onAction={applyWalkthroughAction} />}
       <div ref={base} className="jdjs-assistant-launcher-base"><div ref={flight} className="jdjs-assistant-flight" onPointerEnter={(event) => { if (event.pointerType === "mouse" || event.pointerType === "pen") hoverGreeting.start(); }} onPointerLeave={hoverGreeting.stop} onFocus={hoverGreeting.start} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hoverGreeting.stop(); }}><button ref={launcher} type="button" className="jdjs-assistant-launcher" aria-label={activeTour ? "Stop walkthrough and open chat" : isSuperAdmin ? open ? "Show suggested Super Admin questions" : "Open Vin Super Admin assistant" : open ? "Show suggested admissions questions" : "Open admissions assistant"} aria-expanded={activeTour ? true : open ? showSuggestions : false} aria-controls={activeTour ? "vin-guided-tour" : open ? (showSuggestions ? suggestionsId : undefined) : panelId} onClick={(event) => { if (activeTour) { finishTour(false); return; } hoverGreeting.stop(); setInstant(event.detail === 0); if (open) { setMascotTarget("composer"); setShowSuggestions(!showSuggestions); } else { setShowSuggestions(true); setMascotTarget("composer"); setOpen(true); } }}>
         {!open && !activeTour && <span className="jdjs-assistant-hint">{hoverGreeting.greeting}</span>}
         <div ref={pose} className="jdjs-assistant-pose"><AssistantMascot docked={open || !!activeTour} animateTransition={!instant} /></div>
       </button>{!open && hoverGreeting.needsVoiceClick && <button type="button" className="jdjs-assistant-voice-enable" onClick={hoverGreeting.play} aria-label="Play Vin’s greeting">Hear Vin <span aria-hidden="true">♪</span></button>}</div></div>
-    </aside>
-  );
+    </aside>, portalHost
+  ) : null;
 }

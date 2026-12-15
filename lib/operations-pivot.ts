@@ -1,5 +1,8 @@
 import { CONNECTED_SITES, type ConnectedSite } from "@/lib/connected-site-admins";
 import { isOperationDate, type OperationFact, type OperationSource } from "@/lib/operations-data";
+import { isPercentageMeasure, pivotMeasureAllowed, type PivotMeasure } from "@/lib/pivot-measures";
+export { pivotMeasures, pivotMeasureHelp, pivotMeasureAllowed, isPercentageMeasure, visiblePivotMeasures, formatPivotValue } from "@/lib/pivot-measures";
+export type { PivotMeasure } from "@/lib/pivot-measures";
 
 export const pivotDimensions = {
   system: "System",
@@ -11,13 +14,7 @@ export const pivotDimensions = {
   status: "Status",
 } as const;
 
-export const pivotMeasures = {
-  records: "Record count",
-  participantTarget: "Club event participant target",
-} as const;
-
 export type PivotDimension = keyof typeof pivotDimensions;
-export type PivotMeasure = keyof typeof pivotMeasures;
 
 export type PivotQuery = {
   system: ConnectedSite | "all";
@@ -95,6 +92,7 @@ function labelFor(fact: OperationFact, dimension: PivotDimension) {
 }
 
 export function pivotOperations(facts: OperationFact[], query: PivotQuery, sources: OperationSource[]): PivotResult {
+  if (!pivotMeasureAllowed(query.system, query.measure)) throw new Error("Participant targets apply only to club events. Select Record count for maintenance or equipment.");
   const path = parsePivotPath(query.path);
   if (!path) throw new Error("Invalid pivot path");
   const categories = new Set<string>();
@@ -130,7 +128,7 @@ export function pivotOperations(facts: OperationFact[], query: PivotQuery, sourc
     group.set(rowLabel, cells);
 
     const target = fact.system === "clubs" ? fact.participantTarget : null;
-    const value = query.measure === "records" ? 1 : target;
+    const value = query.measure === "participantTarget" ? target : 1;
     if (value === null || value === undefined || !Number.isFinite(value) || value < 0) continue;
     cells.set(columnLabel, (cells.get(columnLabel) ?? 0) + value);
     columnTotals.set(columnLabel, (columnTotals.get(columnLabel) ?? 0) + value);
@@ -139,14 +137,14 @@ export function pivotOperations(facts: OperationFact[], query: PivotQuery, sourc
   }
 
   const columns = Array.from(columnLabels).sort((a, b) => a.localeCompare(b));
-  const missingValue = query.measure === "records" ? 0 : null;
+  const missingValue = query.measure === "participantTarget" ? null : 0;
   const rows = Array.from(group).sort(([a], [b]) => a.localeCompare(b)).map(([label, cells]) => ({
     label,
     values: columns.map((column) => cells.get(column) ?? missingValue),
     total: cells.size ? [...cells.values()].reduce((sum, value) => sum + value, 0) : missingValue,
   }));
 
-  return {
+  const result: PivotResult = {
     sources, records, measuredRecords, columns, rows,
     columnTotals: columns.map((column) => columnTotals.get(column) ?? missingValue),
     total: measuredRecords ? total : missingValue,
@@ -159,4 +157,17 @@ export function pivotOperations(facts: OperationFact[], query: PivotQuery, sourc
       }])) as Record<ConnectedSite, PivotFilterOptions>,
     },
   };
+  if (isPercentageMeasure(query.measure)) {
+    const share = (count: number | null, denominator: number) => count === null || denominator === 0 ? null : count / denominator * 100;
+    const rawColumnTotals = result.columnTotals;
+    result.rows = result.rows.map((row) => ({
+      ...row,
+      values: row.values.map((value, index) => share(value, query.measure === "percentageRow" ? row.total ?? 0
+        : query.measure === "percentageColumn" ? rawColumnTotals[index] ?? 0 : records)),
+      total: share(row.total, query.measure === "percentageRow" ? row.total ?? 0 : records),
+    }));
+    result.columnTotals = rawColumnTotals.map((value) => share(value, query.measure === "percentageColumn" ? value ?? 0 : records));
+    result.total = records ? 100 : null;
+  }
+  return result;
 }

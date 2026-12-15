@@ -5,6 +5,7 @@
 .jdjs-assistant-launcher { position:relative; display:block; width:100%; height:100%; padding:0; border:0; background:transparent; color:inherit; cursor:pointer; border-radius:24px; pointer-events:auto; -webkit-tap-highlight-color:transparent; }
 .jdjs-assistant-launcher:focus-visible { outline:3px solid #d5a129; outline-offset:3px; }
 .jdjs-assistant-pose,.jdjs-assistant-mascot { display:block; position:relative; width:100%; height:100%; }
+.jdjs-assistant-pose { transform-origin:50% 100%; }
 .jdjs-assistant-mascot { filter:drop-shadow(0 5px 5px #0c182625); }
 .jdjs-assistant-canvas { position:absolute; inset:0; display:block; width:100%; height:100%; pointer-events:none; }
 .jdjs-assistant-canvas canvas { display:block; width:100%; height:100%; }
